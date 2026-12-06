@@ -253,6 +253,8 @@ function isSeat(raw: unknown): raw is PokerSeat {
   if (!isInt(raw.chips, 0, CHIPS) || !isInt(raw.bet, 0, CHIPS) || !isInt(raw.committed, 0, CHIPS)) return false;
   if (!isCards(raw.hole, 2, true)) return false;
   for (const key of ['folded', 'allIn', 'acted', 'out'] as const) if (typeof raw[key] !== 'boolean') return false;
+  // 다시 올릴 수 없는지(locked)는 나중에 생겨서 없을 수도 있다.
+  if (raw.locked !== undefined && typeof raw.locked !== 'boolean') return false;
   if (raw.last === null) return true;
   return isObject(raw.last) && LOG_TYPES.includes(raw.last.type as LastAction['type']) && isInt(raw.last.amount, 0, CHIPS);
 }

@@ -7,6 +7,9 @@
  * - 처음 두 장이 A와 10점짜리면 블랙잭이고 건 칩의 1.5배를 더 받는다.
  * - 딜러는 16 이하면 더 받고 17 이상이면 멈춘다(A를 11로 센 17에서도 멈춘다).
  * - 딜러의 보이는 카드가 A나 10점짜리면 숨긴 카드를 먼저 보고, 블랙잭이면 바로 판이 끝난다.
+ * - 보험: 딜러의 보이는 카드가 A면, 숨긴 카드를 보기 전에 자리마다 건 칩의 절반을 보험으로 걸지 고른다.
+ *   딜러가 블랙잭이면 보험은 2배를 더 받고(2:1), 아니면 보험 칩을 잃고 판을 이어 간다.
+ *   내가 블랙잭일 때 보험을 들면 딜러가 무엇이든 건 칩만큼 이기는 셈이라, 흔히 이븐 머니라고 부른다.
  * - 더블: 처음 두 장일 때 건 만큼 더 걸고 한 장만 더 받는다.
  * - 스플릿: 처음 두 장이 같은 숫자면 건 만큼 더 걸고 두 손으로 나눈다(한 번만). A를 나누면 한 장씩만 받는다.
  * - 칩은 이 게임 안에서만 쓰이고 앱의 코인과는 따로다. 판이 끝날 때 남은 칩이 점수가 된다.
@@ -36,7 +39,7 @@ export const RESHUFFLE_AT = 30;
 export const MAX_HANDS = 2;
 
 export type HandResult = 'blackjack' | 'win' | 'push' | 'lose' | 'bust';
-export type Phase = 'betting' | 'playing' | 'dealer' | 'settled';
+export type Phase = 'betting' | 'insurance' | 'playing' | 'dealer' | 'settled';
 export type Action = 'hit' | 'stand' | 'double' | 'split';
 
 export interface Hand {
@@ -60,6 +63,13 @@ export interface Seat {
   hands: Hand[];
   /** 지금 하는 손 */
   active: number;
+  /**
+   * 이번 딜에 건 보험 칩(들지 않았으면 0). 이 필드가 생기기 전에 저장된 판에는 없으므로 없으면 0으로 본다.
+   * 정산 뒤에도 남겨 두어 화면이 늘고 준 칩을 셀 수 있게 한다.
+   */
+  insurance?: number;
+  /** 보험으로 돌려받은 칩(보험 칩 포함). 딜러가 블랙잭이 아니면 0 */
+  insurancePayout?: number;
 }
 
 export interface Table {
@@ -140,7 +150,14 @@ export function createTable(seatCount = 1, random: () => number = Math.random, c
     shoe: newShoe(random),
     dealer: [],
     holeHidden: true,
-    seats: Array.from({ length: seatCount }, () => ({ chips, bet: Math.min(DEFAULT_BET, chips), hands: [], active: 0 })),
+    seats: Array.from({ length: seatCount }, () => ({
+      chips,
+      bet: Math.min(DEFAULT_BET, chips),
+      hands: [],
+      active: 0,
+      insurance: 0,
+      insurancePayout: 0,
+    })),
     turn: 0,
     phase: 'betting',
     round: 0,
@@ -182,6 +199,8 @@ export interface DealOutcome {
   reshuffled: boolean;
   /** 딜러가 블랙잭이라 바로 끝났는지 */
   dealerBlackjack: boolean;
+  /** 딜러의 보이는 카드가 A라서 보험을 고를 차례인지 */
+  insurance: boolean;
 }
 
 /**
@@ -205,6 +224,8 @@ export function deal(table: Table, random: () => number = Math.random): DealOutc
   for (const seat of table.seats) {
     seat.hands = [];
     seat.active = 0;
+    seat.insurance = 0;
+    seat.insurancePayout = 0;
     if (!canBet(seat)) continue;
     seat.bet = Math.max(minBetFor(seat.chips), Math.min(seat.chips, seat.bet));
     seat.chips -= seat.bet;
@@ -219,19 +240,80 @@ export function deal(table: Table, random: () => number = Math.random): DealOutc
     if (hand && isBlackjack(hand.cards)) hand.done = true;
   }
 
-  const up = table.dealer[0];
-  const peeks = cardValue(up) >= 10;
-  const dealerBlackjack = peeks && isBlackjack(table.dealer);
-  if (dealerBlackjack) {
+  if (table.dealer[0].rank === 1) {
+    // 숨긴 카드를 보기 전에 자리마다 보험을 고른다.
+    table.phase = 'insurance';
+    table.turn = 0;
+    moveToInsuranceSeat(table);
+    return { reshuffled, dealerBlackjack: false, insurance: true };
+  }
+  return { reshuffled, dealerBlackjack: peekAndStart(table), insurance: false };
+}
+
+/**
+ * 딜러의 보이는 카드가 A나 10점이면 숨긴 카드를 본다. 블랙잭이면 바로 정산하고 true,
+ * 아니면 사람들이 할 차례로 넘기고 false.
+ */
+function peekAndStart(table: Table): boolean {
+  const peeks = cardValue(table.dealer[0]) >= 10;
+  if (peeks && isBlackjack(table.dealer)) {
     for (const seat of table.seats) for (const hand of seat.hands) hand.done = true;
     table.holeHidden = false;
     settle(table);
-    return { reshuffled, dealerBlackjack: true };
+    return true;
   }
   table.phase = 'playing';
   table.turn = 0;
   moveToOpenHand(table);
-  return { reshuffled, dealerBlackjack: false };
+  return false;
+}
+
+// ───────── 보험 ─────────
+
+/** 그 자리가 보험으로 걸 칩: 처음 건 칩의 절반(끝수는 버림) */
+export function insuranceCost(seat: Seat): number {
+  const hand = seat.hands[0];
+  return hand ? Math.floor(hand.bet / 2) : 0;
+}
+
+/** 그 자리가 보험을 들 수 있는지: 보험을 고를 차례이고, 절반이 1칩 이상이고, 그만큼 칩이 남았다. */
+export function canInsure(table: Table, seatIndex: number): boolean {
+  const seat = table.seats[seatIndex];
+  if (!seat || table.phase !== 'insurance' || table.turn !== seatIndex) return false;
+  const cost = insuranceCost(seat);
+  return cost > 0 && seat.chips >= cost;
+}
+
+/** 보험을 고를 다음 자리(손이 있는 자리)로 옮긴다. 남은 자리가 없으면 false. */
+function moveToInsuranceSeat(table: Table): boolean {
+  while (table.turn < table.seats.length && table.seats[table.turn].hands.length === 0) table.turn += 1;
+  return table.turn < table.seats.length;
+}
+
+export interface InsuranceOutcome {
+  /** 모든 자리가 골라서 딜러의 숨긴 카드를 봤는지 */
+  resolved: boolean;
+  /** 딜러가 블랙잭이라 바로 정산했는지(resolved일 때만 뜻이 있다) */
+  dealerBlackjack: boolean;
+}
+
+/**
+ * 지금 차례인 자리가 보험을 들지(take) 고른다. 들 수 없는데 들겠다고 하면 null.
+ * 모든 자리가 고르면 딜러가 숨긴 카드를 보고, 블랙잭이면 정산하고 아니면 판을 이어 간다.
+ */
+export function insure(table: Table, take: boolean): InsuranceOutcome | null {
+  if (table.phase !== 'insurance') return null;
+  const seat = table.seats[table.turn];
+  if (!seat) return null;
+  if (take) {
+    if (!canInsure(table, table.turn)) return null;
+    const cost = insuranceCost(seat);
+    seat.chips -= cost;
+    seat.insurance = cost;
+  }
+  table.turn += 1;
+  if (moveToInsuranceSeat(table)) return { resolved: false, dealerBlackjack: false };
+  return { resolved: true, dealerBlackjack: peekAndStart(table) };
 }
 
 /** 지금 차례인 손. 사람이 할 차례가 아니면 null. */
@@ -361,6 +443,17 @@ export function dealerDraw(table: Table, random: () => number = Math.random): Ca
   return card;
 }
 
+/** 보험 칩을 포함해 돌려받는 칩. 딜러가 블랙잭이면 보험의 3배(건 칩 + 2배), 아니면 0. */
+export function insurancePayoutFor(insurance: number, dealer: readonly Card[]): number {
+  return insurance > 0 && isBlackjack(dealer) ? insurance * 3 : 0;
+}
+
+/** 이 딜에서 그 자리가 늘거나 준 칩(손마다의 결과와 보험을 더한다). 정산한 뒤에 부른다. */
+export function seatNet(seat: Seat): number {
+  const hands = seat.hands.reduce((sum, hand) => sum + hand.payout - hand.bet, 0);
+  return hands + (seat.insurancePayout ?? 0) - (seat.insurance ?? 0);
+}
+
 /** 손 하나의 결과. 딜러의 카드를 다 연 뒤에 부른다. */
 export function judgeHand(hand: Hand, dealer: readonly Card[]): HandResult {
   const player = handTotal(hand.cards).total;
@@ -401,15 +494,16 @@ export function settle(table: Table): SeatSummary[] {
   table.holeHidden = false;
   table.phase = 'settled';
   return table.seats.map((seat) => {
-    let net = 0;
     const results: HandResult[] = [];
     for (const hand of seat.hands) {
       hand.result = judgeHand(hand, table.dealer);
       hand.payout = payoutFor(hand.result, hand.bet);
       seat.chips += hand.payout;
-      net += hand.payout - hand.bet;
       results.push(hand.result);
     }
+    seat.insurancePayout = insurancePayoutFor(seat.insurance ?? 0, table.dealer);
+    seat.chips += seat.insurancePayout;
+    const net = seatNet(seat);
     // 다음 딜에 걸 칩이 가진 칩보다 많으면 줄인다.
     seat.bet = Math.max(minBetFor(seat.chips), Math.min(seat.bet, seat.chips));
     return { net, results };

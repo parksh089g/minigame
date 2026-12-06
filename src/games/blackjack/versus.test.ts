@@ -16,6 +16,7 @@ function simpleMove(state: BlackjackMatch) {
   const seat = blackjackTurn(state)!;
   const table = state.table;
   if (table.phase === 'betting' || table.phase === 'settled') return { seat, move: { type: 'bet' as const, amount: 10 } };
+  if (table.phase === 'insurance') return { seat, move: { type: 'insurance' as const, take: seat === 0 } };
   const seatHands = table.seats[seat];
   const hand = seatHands.hands[seatHands.active];
   const can = availableActions(table);
@@ -67,10 +68,30 @@ describe('친구와 하는 블랙잭', () => {
     if (a !== b) expect(room.wins[a > b ? 0 : 1]).toBe(1);
   });
 
+  it('딜러의 보이는 카드가 A면 두 사람이 차례로 보험을 고른다', () => {
+    const state = blackjackVersus.start(seeded(5), 0);
+    const filler = Array.from({ length: 60 }, () => ({ rank: 2, suit: 'club' as const }));
+    // 자리0, 자리1, 딜러, 자리0, 자리1, 딜러: 딜러 A + 7
+    state.table.shoe = [...filler, ...[10, 9, 1, 9, 10, 7].map((rank) => ({ rank, suit: 'spade' as const })).reverse()];
+    blackjackVersus.play(state, 0, { type: 'bet', amount: 20 });
+    blackjackVersus.play(state, 1, { type: 'bet', amount: 20 });
+    expect(state.table.phase).toBe('insurance');
+    expect(blackjackTurn(state)).toBe(0);
+    expect(blackjackVersus.play(state, 1, { type: 'insurance', take: true })).toBe(false);
+    expect(blackjackVersus.play(state, 0, { type: 'insurance', take: true })).toBe(true);
+    expect(blackjackTurn(state)).toBe(1);
+    expect(blackjackVersus.play(state, 1, { type: 'insurance', take: false })).toBe(true);
+    expect(state.table.phase).toBe('playing');
+    expect(state.table.seats[0].chips).toBe(START_CHIPS - 30);
+    expect(readBlackjackView(JSON.parse(JSON.stringify(blackjackVersus.view(state, 0))))).not.toBeNull();
+  });
+
   it('수를 읽을 때 모양이 맞지 않으면 버린다', () => {
     expect(readBlackjackMove({ type: 'bet', amount: 25 })).toEqual({ type: 'bet', amount: 25 });
     expect(readBlackjackMove({ type: 'bet', amount: -1 })).toBeNull();
     expect(readBlackjackMove({ type: 'hit' })).toEqual({ type: 'hit' });
     expect(readBlackjackMove({ type: 'fold' })).toBeNull();
+    expect(readBlackjackMove({ type: 'insurance', take: true })).toEqual({ type: 'insurance', take: true });
+    expect(readBlackjackMove({ type: 'insurance' })).toBeNull();
   });
 });
