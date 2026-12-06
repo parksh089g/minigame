@@ -459,8 +459,8 @@ export class HulaScene extends MiniGameScene {
       );
       return;
     }
-    const single = this.selected.length === 1 && state.turn === 'me' && state.phase === 'play' ? this.selected[0] : null;
-    const targets = new Set(single === null ? [] : attachTargets(state, single));
+    const picking = this.selected.length > 0 && state.turn === 'me' && state.phase === 'play';
+    const targets = new Set(picking ? attachTargets(state, this.selected) : []);
     // 묶음이 적을 때는 손패만 한 크기로, 많아져서 넘치면 그 절반 크기로 놓는다.
     const placed = placeMelds(state.melds.map((m) => m.cards.length), 2, tableTop, tableBottom) ?? placeMelds(state.melds.map((m) => m.cards.length), 1, tableTop, tableBottom, true)!;
     const { scale, spots } = placed;
@@ -605,12 +605,13 @@ export class HulaScene extends MiniGameScene {
       this.say(`가져온 ${cardName(state.taken)}${objectMark(state.taken)} 먼저 내려놓아요`);
       return;
     }
-    if (this.selected.length === 1 && attachTargets(state, this.selected[0]).length > 0) {
-      this.say('빛나는 묶음을 누르면 붙여요. 버려도 돼요');
+    const canStick = this.selected.length > 0 && attachTargets(state, this.selected).length > 0;
+    if (this.selected.length > 0 && canMeld(state, this.selected)) {
+      this.say(canStick ? '등록하거나, 빛나는 묶음에 붙여요' : '등록할 수 있어요!');
       return;
     }
-    if (this.selected.length > 0 && canMeld(state, this.selected)) {
-      this.say('등록할 수 있어요!');
+    if (canStick) {
+      this.say(this.selected.length === 1 ? '빛나는 묶음을 누르면 붙여요. 버려도 돼요' : '빛나는 묶음을 누르면 함께 붙여요');
       return;
     }
     if (this.selected.length === 0) {
@@ -701,14 +702,14 @@ export class HulaScene extends MiniGameScene {
 
   private onLayOff(index: number): void {
     const state = this.state;
-    if (this.match && this.selected.length === 1) {
-      this.sendMove({ type: 'layoff', card: this.selected[0], meld: index }, () => {
+    if (this.match && this.selected.length > 0) {
+      this.sendMove({ type: 'layoff', cards: [...this.selected], meld: index }, () => {
         sfx.coin();
         this.selected = [];
       });
       return;
     }
-    if (!state || this.selected.length !== 1 || !layOff(state, this.selected[0], index)) {
+    if (!state || this.selected.length === 0 || !layOff(state, this.selected, index)) {
       sfx.deny();
       return;
     }
@@ -772,9 +773,9 @@ export class HulaScene extends MiniGameScene {
       this.say('컴퓨터가 등록했어요');
       sfx.coin();
     } else if (step.type === 'layoff') {
-      layOff(state, step.card, step.meld);
-      this.fresh.add(step.card);
-      this.say(`컴퓨터가 ${cardName(step.card)}${objectMark(step.card)} 붙였어요`);
+      layOff(state, step.cards, step.meld);
+      for (const card of step.cards) this.fresh.add(card);
+      this.say(`컴퓨터가 ${cardsPhrase(step.cards)} 붙였어요`);
       sfx.coin();
     } else if (step.type === 'discard') {
       discard(state, step.card);
@@ -1679,10 +1680,17 @@ function placeMelds(
   return { scale, spots };
 }
 
+/** 붙인 카드들을 목적어로: "스페이드 8을", "스페이드 8, 스페이드 9를" */
+function cardsPhrase(cards: readonly number[]): string {
+  const last = cards[cards.length - 1];
+  return `${cards.map(cardName).join(', ')}${objectMark(last)}`;
+}
+
 /** 상대가 한 일에서 탁자나 더미에 새로 놓인 카드 */
 function stepCards(step: HulaStep): number[] {
   if (step.type === 'meld') return step.cards;
-  if (step.type === 'layoff' || step.type === 'discard') return [step.card];
+  if (step.type === 'layoff') return step.cards;
+  if (step.type === 'discard') return [step.card];
   return [];
 }
 
@@ -1697,7 +1705,7 @@ function describeStep(name: string, step: HulaStep): string {
     case 'meld':
       return `${who} 등록했어요`;
     case 'layoff':
-      return `${who} ${cardName(step.card)}${objectMark(step.card)} 붙였어요`;
+      return `${who} ${cardsPhrase(step.cards)} 붙였어요`;
     case 'discard':
       return `${who} ${cardName(step.card)}${objectMark(step.card)} 버렸어요`;
   }

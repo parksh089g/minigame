@@ -2,13 +2,24 @@
  * 훌라의 컴퓨터 상대. AI 서비스 없이 정해 둔 판단 규칙으로 둔다.
  *
  * - 쉬움: 늘 덱에서 뽑고, 손에 다 갖춰진 묶음만 등록한다. 붙이기는 가끔 놓치고, 버릴 카드는 아무렇게나 고른다.
- * - 보통: 버린 카드가 바로 묶음이 되면 가져온다. 가장 점수가 큰 묶음 조합을 등록하고 붙일 수 있는 것은 다 붙인다.
+ * - 보통: 버린 카드가 바로 묶음이 되면 가져온다. 가장 점수가 큰 묶음 조합을 등록하고 붙일 수 있는 것은 다 붙인다
+ *   (혼자 놓인 7에 6·8을 이어 붙이는 것까지).
  *   버릴 때는 짝이 없고 숫자가 큰 카드부터 버린다.
  * - 어려움: 보통에 더해, 이미 나와 버린 카드를 기억해서 더는 짝이 생길 수 없는 카드를 먼저 버리고,
  *   내가 바로 가져가 쓸 수 있는 카드(탁자의 묶음에 붙는 카드, 내가 모으는 숫자 근처의 카드)는 되도록 내주지 않는다.
  *   상대 손이 적게 남으면 큰 카드를 서둘러 버린다.
  */
-import { attachTargets, canDiscard, canMeld, canTakeDiscard, meldsUsing, other, type HulaState, type Level } from './rules';
+import {
+  attachTargets,
+  canDiscard,
+  canMeld,
+  canTakeDiscard,
+  meldsUsing,
+  other,
+  pickupAttaches,
+  type HulaState,
+  type Level,
+} from './rules';
 import { bestMelds, canAttach, cardOf, meldCandidates, pointsOf, rankOf, suitOf, SEVEN, type Suit } from './cards';
 
 /** 컴퓨터가 한 차례에 하는 일 하나. 화면은 이것을 하나씩 보여 준다. */
@@ -16,7 +27,7 @@ export type BotStep =
   | { type: 'draw' }
   | { type: 'take' }
   | { type: 'meld'; cards: number[] }
-  | { type: 'layoff'; card: number; meld: number }
+  | { type: 'layoff'; cards: number[]; meld: number }
   | { type: 'discard'; card: number };
 
 /** 뽑기: 덱에서 뽑을지, 버린 카드를 가져올지 */
@@ -41,15 +52,15 @@ export function choosePlay(state: HulaState, level: Level, random: () => number)
   const allowed = melds.find((m) => canMeld(state, m));
   if (allowed) return { type: 'meld', cards: allowed };
 
-  // 2. 붙이기
+  // 2. 붙이기: 점수가 큰 카드부터. 혼자 놓인 7에 6·8을 이어 붙이는 것도 여기서 한다
+  //    (7은 혼자서도 등록되므로 7 두 장을 함께 붙일 일은 따로 찾지 않는다).
   const order = [...hand].sort((a, b) => pointsOf(b) - pointsOf(a));
   for (const card of order) {
     const targets = attachTargets(state, card);
     if (targets.length === 0) continue;
     if (level === 'easy' && card !== state.taken && random() < 0.4) continue;
-    return { type: 'layoff', card, meld: targets[0] };
+    return { type: 'layoff', cards: [card], meld: targets[0] };
   }
-
   // 3. 버리기
   return { type: 'discard', card: chooseDiscard(state, level, random) };
 }
@@ -79,7 +90,7 @@ export function chooseDiscard(state: HulaState, level: Level, random: () => numb
     let value = level === 'hard' ? hardValue(state, hand, card, seen) : pointsOf(card) - keepValue(hand, card, seen);
     if (level === 'hard') {
       // 상대가 바로 가져가 쓸 수 있는 카드는 내주지 않는다.
-      if (attachTargets(state, card).length > 0 || rankOf(card) === SEVEN) value -= HARD.danger;
+      if (state.melds.some((meld) => pickupAttaches(meld.cards, card)) || rankOf(card) === SEVEN) value -= HARD.danger;
       value -= foeWants(state.pickups[foe], card) * HARD.want;
       // 상대 손이 얼마 안 남았으면 큰 카드를 먼저 털어 낸다.
       if (foeLeft <= 3) value += pointsOf(card) * HARD.rush;
@@ -108,8 +119,8 @@ function hardValue(state: HulaState, hand: readonly number[], card: number, seen
   return pointsOf(card) * HARD.point + outs * HARD.out + (rankOf(card) === SEVEN ? -20 : 0);
 }
 
-/** 어려움의 버리기 판단에 쓰는 무게. 컴퓨터끼리 수천 판을 두어 보며 맞췄다. */
-export const HARD = { point: 1, out: 6, danger: 30, want: 4, rush: 0.8 };
+/** 어려움의 버리기 판단에 쓰는 무게. 컴퓨터끼리 수천 판을 두어 보며 맞췄다(7에 이어 붙이기가 생긴 뒤 out을 다시 맞췄다). */
+export const HARD = { point: 1, out: 10, danger: 30, want: 4, rush: 0.8 };
 
 
 /** 이 카드를 손에 두면 좋은 정도: 같은 숫자 짝, 같은 무늬로 붙거나 한 칸 띈 카드, 7 */
