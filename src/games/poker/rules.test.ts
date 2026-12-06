@@ -306,3 +306,66 @@ describe('컴퓨터', () => {
     expect(chooseMove(other, 1, BOT_STYLES[0], seeded(15))?.type).toBe('fold');
   });
 });
+
+describe('모자란 올인', () => {
+  /** 0번이 버튼, 1번이 스몰, 2번(칩 10개)이 빅 블라인드. 0번이 8로 올리고 1번이 콜한다. */
+  function shortStack(): PokerTable {
+    const table = createTable(['가', '나', '다']);
+    table.seats[2].chips = 10;
+    startHand(table, seeded(3));
+    expect(table.toAct).toBe(0);
+    expect(act(table, 0, { type: 'raise', to: 8 })).toBe(true);
+    expect(act(table, 1, { type: 'call' })).toBe(true);
+    expect(table.toAct).toBe(2);
+    return table;
+  }
+
+  it('레이즈 폭에 못 미치는 올인 뒤에는 이미 한 사람이 다시 올릴 수 없다', () => {
+    const table = shortStack();
+    // 빅 블라인드 4에 남은 6을 더해 10: 앞선 8보다 2만 올라 레이즈 폭(4)에 못 미친다.
+    expect(act(table, 2, { type: 'allin' })).toBe(true);
+    expect(table.currentBet).toBe(10);
+    expect(table.toAct).toBe(0);
+    const can = options(table, 0);
+    expect(can.call).toBe(2);
+    expect(can.raise).toBeNull();
+    expect(can.allIn).toBe(0);
+    expect(act(table, 0, { type: 'raise', to: 20 })).toBe(false);
+    expect(act(table, 0, { type: 'allin' })).toBe(false);
+    expect(act(table, 0, { type: 'call' })).toBe(true);
+    expect(options(table, 1).raise).toBeNull();
+    expect(act(table, 1, { type: 'call' })).toBe(true);
+    // 다음 거리에서는 다시 올릴 수 있다.
+    expect(table.street).toBe('flop');
+    expect(options(table, table.toAct!).raise).not.toBeNull();
+  });
+
+  it('제대로 된 레이즈 폭만큼 올인하면 다시 올릴 수 있다', () => {
+    const table = shortStack();
+    table.seats[2].chips = 20;
+    // 4 + 20 = 24: 8에서 16을 올려 제대로 된 레이즈다.
+    expect(act(table, 2, { type: 'allin' })).toBe(true);
+    expect(options(table, 0).raise).not.toBeNull();
+  });
+
+  it('아직 하지 않은 사람은 모자란 올인 뒤에도 올릴 수 있다', () => {
+    const table = createTable(['가', '나', '다', '라']);
+    table.seats[0].chips = 6;
+    startHand(table, seeded(4));
+    // 버튼 0, 스몰 1, 빅 2, 처음은 3번
+    expect(table.toAct).toBe(3);
+    expect(act(table, 3, { type: 'call' })).toBe(true);
+    // 0번이 6으로 올인: 4에서 2만 올라 모자란 올인
+    expect(act(table, 0, { type: 'allin' })).toBe(true);
+    expect(table.currentBet).toBe(6);
+    expect(table.toAct).toBe(1);
+    expect(options(table, 1).raise).not.toBeNull();
+    expect(act(table, 1, { type: 'call' })).toBe(true);
+    // 빅 블라인드는 아직 자기 차례를 하지 않았으니 올릴 수 있다.
+    expect(options(table, 2).raise).not.toBeNull();
+    expect(act(table, 2, { type: 'call' })).toBe(true);
+    // 3번은 이미 했으니 콜이나 폴드만
+    expect(table.toAct).toBe(3);
+    expect(options(table, 3).raise).toBeNull();
+  });
+});

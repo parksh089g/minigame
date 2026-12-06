@@ -15,6 +15,7 @@ import {
   addToBet,
   availableActions,
   BLACKJACK_GAME_ID,
+  canInsure,
   CHIP_STEPS,
   deal,
   dealerDraw,
@@ -23,10 +24,14 @@ import {
   createTable,
   handTotal,
   hit,
+  insuranceCost,
+  insure,
+  isBlackjack,
   minBetFor,
   RESULT_LABEL,
   ROUNDS,
   runOver,
+  seatNet,
   setBet,
   settle,
   split,
@@ -134,6 +139,9 @@ export class BlackjackScene extends MiniGameScene {
   private clearButton!: PixelButton;
   private dealButton!: PixelButton;
   private actionButtons = new Map<Action, PixelButton>();
+  /** 딜러의 보이는 카드가 A일 때: 보험 들기와 안 들기 */
+  private insureButton!: PixelButton;
+  private declineButton!: PixelButton;
 
   constructor() {
     super(SCENE.blackjack);
@@ -416,6 +424,47 @@ export class BlackjackScene extends MiniGameScene {
         }),
       );
     }
+
+    // 보험: 딜러의 보이는 카드가 A일 때만 나온다.
+    this.insureButton = new PixelButton(this, {
+      x: MARGIN,
+      y: top,
+      width: half,
+      height: BUTTON_H * 2 + 6,
+      label: '보험 들기',
+      style: 'yellow',
+      onTap: () => this.chooseInsurance(true),
+    });
+    this.declineButton = new PixelButton(this, {
+      x: MARGIN + half + 6,
+      y: top,
+      width: half,
+      height: BUTTON_H * 2 + 6,
+      label: '안 들기',
+      onTap: () => this.chooseInsurance(false),
+    });
+    this.showInsurance(false);
+  }
+
+  /** 보험 버튼을 보이거나 숨긴다. 보일 때는 걸 칩과 들 수 있는지를 맞춘다. */
+  private showInsurance(visible: boolean): void {
+    this.insureButton.setVisible(visible);
+    this.declineButton.setVisible(visible);
+    if (!visible) return;
+    const seat = this.seat;
+    const evenMoney = !!seat.hands[0] && isBlackjack(seat.hands[0].cards);
+    this.insureButton.setLabel(`${evenMoney ? '이븐 머니' : '보험 들기'} · ${insuranceCost(seat)}칩`);
+    this.insureButton.setEnabled(canInsure(this.table, this.me));
+  }
+
+  /** 보험을 고르라고 알린다 */
+  private sayInsurance(who: string): void {
+    const seat = this.seat;
+    const evenMoney = !!seat.hands[0] && isBlackjack(seat.hands[0].cards);
+    const head = who ? `${who} 차례 · ` : '';
+    if (evenMoney) this.say(`${head}딜러가 A! 이븐 머니 할까요?`, PX_CSS.accent);
+    else if (canInsure(this.table, this.me)) this.say(`${head}딜러가 A! 보험을 들까요?`, PX_CSS.accent);
+    else this.say(`${head}딜러가 A! 보험 칩이 없어요`, PX_CSS.sub);
   }
 
   // ───────── 카드 ─────────
@@ -685,6 +734,12 @@ export class BlackjackScene extends MiniGameScene {
     this.refreshTop();
     this.say(outcome.reshuffled && this.table.round > 1 ? '카드를 새로 섞었어요' : '', PX_CSS.sub);
     this.render(() => {
+      if (outcome.insurance) {
+        this.busy = false;
+        this.sayInsurance('');
+        this.showInsurance(true);
+        return;
+      }
       if (outcome.dealerBlackjack) {
         this.say('딜러가 블랙잭이에요', PX_CSS.bad);
         this.time.delayedCall(450, () => this.onSettled());
@@ -692,6 +747,35 @@ export class BlackjackScene extends MiniGameScene {
       }
       this.afterMove();
     });
+  }
+
+  /** 보험을 들지 고른다. 다 고르면 딜러가 숨긴 카드를 본다. */
+  private chooseInsurance(take: boolean): void {
+    if (this.versus) {
+      if (!this.friends.myTurn() || this.table.phase !== 'insurance' || (take && !canInsure(this.table, this.me))) {
+        sfx.deny();
+        return;
+      }
+      this.sendMove({ type: 'insurance', take });
+      return;
+    }
+    if (!this.playing || this.busy || this.table.phase !== 'insurance') return;
+    const outcome = insure(this.table, take);
+    if (!outcome) {
+      sfx.deny();
+      return;
+    }
+    this.busy = true;
+    this.showInsurance(false);
+    this.refreshTop();
+    if (take) this.showBet((this.seat.hands[0]?.bet ?? 0) + (this.seat.insurance ?? 0));
+    if (outcome.dealerBlackjack) {
+      this.say('딜러가 블랙잭이에요', PX_CSS.bad);
+      this.render(() => this.time.delayedCall(450, () => this.onSettled()));
+      return;
+    }
+    this.say(take ? '딜러 블랙잭 아님 · 보험은 잃어요' : '딜러는 블랙잭이 아니에요', PX_CSS.sub);
+    this.time.delayedCall(700, () => this.afterMove());
   }
 
   // ───────── 판 ─────────
@@ -769,9 +853,8 @@ export class BlackjackScene extends MiniGameScene {
 
   private onSettled(): void {
     const seat = this.seat;
-    let net = 0;
+    const net = seatNet(seat);
     for (const hand of seat.hands) {
-      net += hand.payout - hand.bet;
       if (hand.result === 'win' || hand.result === 'blackjack') this.wins += 1;
       if (hand.result === 'blackjack') this.blackjacks += 1;
     }
@@ -792,7 +875,8 @@ export class BlackjackScene extends MiniGameScene {
             : 'lose';
     const amount = net > 0 ? `+${net}` : net < 0 ? `${net}` : '±0';
     const dealerBust = handTotal(this.table.dealer).total > 21;
-    const head = best === 'win' && dealerBust ? '딜러 버스트! 이겼어요' : RESULT_LABEL[best];
+    const insured = (seat.insurancePayout ?? 0) > 0;
+    const head = insured ? '보험으로 지켰어요' : best === 'win' && dealerBust ? '딜러 버스트! 이겼어요' : RESULT_LABEL[best];
     this.say(`${head}  ${amount}칩`, RESULT_COLOR[best]);
     this.floatChips(amount, RESULT_COLOR[best]);
     if (best === 'blackjack') {
@@ -837,6 +921,7 @@ export class BlackjackScene extends MiniGameScene {
     this.betting = false;
     this.showBetting(false);
     this.showActions(false);
+    this.showInsurance(false);
     if (broke) this.say('칩을 다 잃었어요. 다음엔 100개로 다시!', PX_CSS.bad);
     else this.say(`${ROUNDS}판 끝! 남은 칩 ${this.seat.chips}개`, PX_CSS.accent);
     this.finish(1400);
@@ -989,7 +1074,7 @@ export class BlackjackScene extends MiniGameScene {
   private dealLine(): string {
     return this.table.seats
       .map((seat, index) => {
-        const net = seat.hands.reduce((sum, hand) => sum + hand.payout - hand.bet, 0);
+        const net = seatNet(seat);
         return `${this.friends.nameOf(index as RoomSeat)} ${net > 0 ? `+${net}` : net < 0 ? `${net}` : '±0'}`;
       })
       .join('  ·  ');
@@ -1002,7 +1087,7 @@ export class BlackjackScene extends MiniGameScene {
     const betting = table.phase === 'settled' || table.phase === 'betting';
     const who = this.friends.kind === 'local' ? this.friends.nameOf(room.seat) : '내';
     if (betting && newMoves && table.phase === 'settled' && table.round > 0) {
-      const net = this.seat.hands.reduce((sum, hand) => sum + hand.payout - hand.bet, 0);
+      const net = seatNet(this.seat);
       if (net > 0) sfx.coin();
       else if (net < 0) sfx.miss();
     }
@@ -1015,7 +1100,15 @@ export class BlackjackScene extends MiniGameScene {
       this.say(`${head}${who} 차례! 칩을 걸어요`, PX_CSS.text);
       return;
     }
+    if (mine && table.phase === 'insurance') {
+      this.showBetting(false);
+      this.showActions(false);
+      this.showInsurance(true);
+      this.sayInsurance(who);
+      return;
+    }
     if (mine && table.phase === 'playing') {
+      this.showInsurance(false);
       this.showBetting(false);
       this.showActions(true);
       this.showBet(null);
@@ -1028,12 +1121,14 @@ export class BlackjackScene extends MiniGameScene {
     this.hideControls();
     const foe = turn === null ? '' : this.friends.nameOf(turn);
     const head = betting && table.phase === 'settled' && table.round > 0 ? `${this.dealLine()}\n` : '';
-    this.say(turn === null ? '' : `${head}${withSubject(foe)} ${betting ? '칩을 거는 중' : '하는 중'}…`, PX_CSS.sub);
+    const doing = betting ? '칩을 거는 중' : table.phase === 'insurance' ? '보험을 고르는 중' : '하는 중';
+    this.say(turn === null ? '' : `${head}${withSubject(foe)} ${doing}…`, PX_CSS.sub);
   }
 
   private hideControls(): void {
     this.showBetting(false);
     this.showActions(false);
+    this.showInsurance(false);
   }
 
   private versusAddChips(step: number): void {
@@ -1084,6 +1179,7 @@ export class BlackjackScene extends MiniGameScene {
   protected override finishEarly(): void {
     this.showBetting(false);
     this.showActions(false);
+    this.showInsurance(false);
     this.finish(300);
   }
 }
