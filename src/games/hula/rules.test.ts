@@ -172,7 +172,7 @@ function playOut(seed: number, levels: Record<Side, Level>): HulaState {
     for (let steps = 0; steps < 30 && state.phase === 'play'; steps += 1) {
       const step = choosePlay(state, level, random);
       if (step.type === 'meld') expect(meld(state, step.cards)).toBe(true);
-      else if (step.type === 'layoff') expect(layOff(state, step.card, step.meld)).toBe(true);
+      else if (step.type === 'layoff') expect(layOff(state, step.cards, step.meld)).toBe(true);
       else if (step.type === 'discard') {
         expect(discard(state, step.card)).toBe(true);
         break;
@@ -205,5 +205,72 @@ describe('컴퓨터 상대', () => {
     };
     expect(wins('normal', 'easy')).toBeGreaterThan(150);
     expect(wins('hard', 'normal')).toBeGreaterThan(150);
+  });
+});
+
+describe('혼자 놓인 7과 여러 장 붙이기', () => {
+  /** 뽑기를 마친 뒤(play) 상태의 판 */
+  function playing(me: number[], melds: number[][]): HulaState {
+    const state = fixed(me, [cardOf(H, 2), cardOf(H, 3)], cardOf(D, 1));
+    state.phase = 'play';
+    for (const cards of melds) state.melds.push({ cards, owner: 'cpu', kind: meldKindOf(cards)! });
+    return state;
+  }
+
+  it('7에 같은 무늬 6·8을 붙여 이어 가고, 다른 무늬나 7 한 장은 붙지 않는다', () => {
+    const state = playing([cardOf(S, 8), cardOf(S, 9), cardOf(S, 6), cardOf(H, 8), cardOf(H, 7), cardOf(C, 13)], [[cardOf(S, 7)]]);
+    expect(attachTargets(state, cardOf(H, 8))).toEqual([]);
+    expect(attachTargets(state, cardOf(H, 7))).toEqual([]);
+    expect(attachTargets(state, cardOf(S, 9))).toEqual([]);
+    expect(layOff(state, cardOf(S, 8), 0)).toBe(true);
+    expect(state.melds[0]).toMatchObject({ cards: [cardOf(S, 7), cardOf(S, 8)], kind: 'run' });
+    expect(layOff(state, cardOf(S, 9), 0)).toBe(true);
+    expect(layOff(state, cardOf(S, 6), 0)).toBe(true);
+    expect(state.melds[0].cards).toEqual([cardOf(S, 6), cardOf(S, 7), cardOf(S, 8), cardOf(S, 9)]);
+  });
+
+  it('여러 장을 한꺼번에 붙인다: 7에 8·9, 7에 다른 7 두 장, 묶음 양 끝', () => {
+    const state = playing(
+      [cardOf(S, 8), cardOf(S, 9), cardOf(H, 7), cardOf(D, 7), cardOf(C, 3), cardOf(C, 7), cardOf(C, 13)],
+      [[cardOf(S, 7)], [cardOf(C, 4), cardOf(C, 5), cardOf(C, 6)]],
+    );
+    expect(attachTargets(state, [cardOf(S, 8), cardOf(S, 9)])).toEqual([0]);
+    expect(attachTargets(state, [cardOf(H, 7), cardOf(D, 7)])).toEqual([0]);
+    expect(attachTargets(state, [cardOf(C, 3), cardOf(C, 7)])).toEqual([1]);
+    expect(layOff(state, [cardOf(H, 7), cardOf(D, 7)], 0)).toBe(true);
+    expect(state.melds[0].kind).toBe('set');
+    expect(layOff(state, [cardOf(C, 3), cardOf(C, 7)], 1)).toBe(true);
+    expect(state.melds[1].cards).toHaveLength(5);
+    expect(layOff(state, [cardOf(S, 8), cardOf(S, 9)], 0)).toBe(false);
+  });
+
+  it('7과 바로 옆 숫자 2장은 손에서 바로 등록할 수 있다', () => {
+    const state = playing([cardOf(S, 7), cardOf(S, 8), cardOf(H, 6), cardOf(H, 7), cardOf(C, 13)], []);
+    expect(meldKindOf([cardOf(S, 8), cardOf(S, 9)])).toBeNull();
+    expect(meld(state, [cardOf(S, 7), cardOf(S, 8)])).toBe(true);
+    expect(meld(state, [cardOf(H, 6), cardOf(H, 7)])).toBe(true);
+    expect(state.melds.map((m) => m.kind)).toEqual(['run', 'run']);
+  });
+
+  it('버린 6·8은 혼자 놓인 7에 붙이려고는 가져올 수 없지만, 7-8에 9를 붙이려면 가져온다', () => {
+    const lone = fixed([cardOf(C, 13), cardOf(D, 2)], [cardOf(H, 2)], cardOf(S, 8));
+    lone.melds.push({ cards: [cardOf(S, 7)], owner: 'cpu', kind: 'seven' });
+    expect(canTakeDiscard(lone)).toBe(false);
+    const pair = fixed([cardOf(C, 13), cardOf(D, 2)], [cardOf(H, 2)], cardOf(S, 9));
+    pair.melds.push({ cards: [cardOf(S, 7), cardOf(S, 8)], owner: 'cpu', kind: 'run' });
+    expect(canTakeDiscard(pair)).toBe(true);
+  });
+
+  it('컴퓨터도 혼자 놓인 7에 같은 무늬 6·8을 이어 붙인다', () => {
+    for (const level of ['normal', 'hard'] as Level[]) {
+      const state = fixed([cardOf(H, 2)], [cardOf(S, 8), cardOf(C, 13), cardOf(D, 2)], cardOf(D, 1), 'cpu');
+      state.phase = 'play';
+      state.melds.push({ cards: [cardOf(S, 7)], owner: 'me', kind: 'seven' });
+      expect(choosePlay(state, level, () => 0.5)).toEqual({ type: 'layoff', cards: [cardOf(S, 8)], meld: 0 });
+    }
+  });
+
+  it('컴퓨터는 7과 바로 옆 카드를 함께 등록해 점수를 더 덜어 낸다', () => {
+    expect(bestMelds([cardOf(S, 7), cardOf(S, 8), cardOf(C, 2)])).toEqual([[cardOf(S, 7), cardOf(S, 8)]]);
   });
 });

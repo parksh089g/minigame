@@ -104,3 +104,37 @@ it('훌라: 상대를 고르고 덱에서 뽑아 버리면 컴퓨터가 두고 �
   await expect.poll(async () => (await view(page))?.phase, WAIT).toBe('over');
   await waitForScene(page, 'Result');
 });
+
+it('훌라: 탁자에 혼자 놓인 7에 같은 무늬 8·9를 골라 한꺼번에 붙인다', async ({ page }) => {
+  await openApp(page);
+  await startScene(page, HULA_SCENE);
+  await tapText(page, HULA_SCENE, '보통');
+  await expect.poll(async () => {
+    const v = await view(page);
+    return v ? `${v.turn}/${v.phase}` : null;
+  }, WAIT).toBe('me/draw');
+  // 탁자에 컴퓨터가 낸 7♠ 하나, 내 손에 8♠ 9♠ 와 다른 카드 둘을 둔다.
+  await page.evaluate((key) => {
+    const scene = window.__pocketArcade?.scene.getScene(key) as unknown as HulaView & { render(): void };
+    const state = scene.state!;
+    const wanted = [7, 8, 14, 41];
+    const all = [...state.stock, ...state.hands.me, ...state.hands.cpu, ...state.discard].filter((card) => card !== 6 && !wanted.includes(card));
+    state.melds = [{ cards: [6], owner: 'cpu', kind: 'seven' } as never];
+    state.hands.me = [...wanted];
+    state.hands.cpu = all.splice(0, 5);
+    state.discard = [all.pop()!];
+    state.stock = all;
+    scene.render();
+  }, HULA_SCENE);
+  await tapAt(page, ...(Object.values(await page.evaluate((key) => (window.__pocketArcade?.scene.getScene(key) as unknown as HulaView).points.stock, HULA_SCENE)) as [number, number]));
+  await expect.poll(async () => (await view(page))?.phase, WAIT).toBe('play');
+  for (const card of [7, 8]) {
+    const p = await handPoint(page, card);
+    await tapAt(page, p!.x, p!.y);
+  }
+  const target = await page.evaluate((key) => (window.__pocketArcade?.scene.getScene(key) as unknown as { points: { melds: { x: number; y: number }[] } }).points.melds[0], HULA_SCENE);
+  await tapAt(page, target.x, target.y);
+  const melds = await page.evaluate((key) => (window.__pocketArcade?.scene.getScene(key) as unknown as HulaView).state!.melds.map((m) => m.cards), HULA_SCENE);
+  expect(melds).toEqual([[6, 7, 8]]);
+  expect((await view(page))!.hand).not.toContain(7);
+});
