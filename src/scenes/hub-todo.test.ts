@@ -7,7 +7,8 @@ import { AWAY, COMPANY_GAME_ID } from '../games/sprout-company/data';
 import { createGoals } from '../games/sprout-company/goals';
 import { createCompany } from '../games/sprout-company/rules';
 import { createMeta as createTowerMeta, createRun as createTowerRun } from '../games/cloud-tower/run';
-import { companyTodo, gardenTodo, lanternTodo, slotTodo, towerTodo, weeklyTodo } from './hub-todo';
+import { createMeta as createDragonMeta } from '../games/dragon-flock/store';
+import { companyTodo, dragonTodo, gardenTodo, lanternTodo, slotTodo, towerTodo, weeklyTodo } from './hub-todo';
 
 describe('등불지기의 오늘 할 일', () => {
   it('멈춰 둔 판이 있으면 지난 시간과 함께 이어 하라고 한다', () => {
@@ -157,5 +158,14 @@ describe('구름 탑 모험의 할 일', () => {
     // 7층 대장을 물리쳤으면 업적을 받으라고 하고, 도감의 업적 쪽을 연다.
     expect(towerTodo({ ...meta, runs: 1, best: 7 })).toEqual({ text: '업적 받기', start: { mode: 'codex', codexTab: 3 } });
     expect(towerTodo({ ...meta, runs: 1, best: 7, claimed: ['boss1'] })).toBeNull();
+  });
+});
+
+describe('아기 용 비행대의 할 일', () => {
+  it('별사탕으로 올릴 수 있는 건물이 있을 때만 알리고, 누르면 용 마을을 연다', () => {
+    const meta = createDragonMeta();
+    expect(dragonTodo(meta)).toBeNull();
+    expect(dragonTodo({ ...meta, candy: 40 })).toEqual({ text: '강화 가능', start: { village: true } });
+    expect(dragonTodo({ ...meta, candy: 9999, nests: { rock: 5, fire: 5, bolt: 5, hatch: 5, candy: 5 } })).toBeNull();
   });
 });

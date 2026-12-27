@@ -233,7 +233,7 @@ export class ResultScene extends Phaser.Scene implements BackAware {
       y: buttonY,
       width: PANEL_WIDTH,
       height: BUTTON_HEIGHT,
-      label: '다시 하기',
+      label: data.retryLabel ?? '다시 하기',
       style: 'pink',
       onTap: () => this.scene.start(data.sceneKey, data.retry),
     });

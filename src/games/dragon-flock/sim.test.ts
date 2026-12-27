@@ -1,0 +1,130 @@
+import { describe, expect, it } from 'vitest';
+import { playEndless, playStage } from './bot';
+import { MAX_KIND, NEST_MAX, nestCost, NESTS, NO_NESTS, RAINBOW, STAGES } from './data';
+import { applyGate, candyOf, createRun, flockSize, progressOf, rainbowReady, scoreOf, segmentsOf, starsOf, step } from './sim';
+import { buyNest, canBuy, createMeta, endlessOpen, normalizeMeta, openStage, withStars } from './store';
+
+const stages = STAGES.map((_, i) => i + 1);
+
+describe('관문', () => {
+  const flock = { rock: 4, fire: 3, bolt: 2 };
+
+  it('더하기와 곱하기는 그 갈래만 늘리고, 한 갈래의 끝을 넘지 않는다', () => {
+    expect(applyGate(flock, { kind: 'fire', op: 'add', value: 5 })).toEqual({ rock: 4, fire: 8, bolt: 2 });
+    expect(applyGate(flock, { kind: 'rock', op: 'mul', value: 2 })).toEqual({ rock: 8, fire: 3, bolt: 2 });
+    expect(applyGate({ ...flock, bolt: 39 }, { kind: 'bolt', op: 'add', value: 9 }).bolt).toBe(MAX_KIND);
+  });
+});
+
+describe('판', () => {
+  it('같은 단계를 같은 손놀림으로 하면 언제나 똑같이 흘러간다', () => {
+    // 난수 함수까지 든 상태라 값만 글로 옮겨 견준다.
+    expect(JSON.stringify(playStage(3, 'casual'))).toBe(JSON.stringify(playStage(3, 'casual')));
+  });
+
+  it.each(stages)('%i단계는 잘 고르고 잘 피하면 깰 수 있다', (stage) => {
+    const run = playStage(stage, 'keen');
+    expect(run.phase).toBe('won');
+    expect(starsOf(run)).toBeGreaterThanOrEqual(1);
+    expect(scoreOf(run)).toBe(stage * 100);
+    expect(flockSize(run.flock)).toBeGreaterThan(0);
+    // 휴대폰으로 잠깐 하는 게임이라 한 판이 2분 반을 넘지 않는다.
+    expect(run.t).toBeLessThan(150);
+  });
+
+  it.each(stages.slice(2))('%i단계는 가만히 있으면 깰 수 없다', (stage) => {
+    const run = playStage(stage, 'idle');
+    expect(run.phase).toBe('lost');
+    expect(starsOf(run)).toBe(0);
+    expect(scoreOf(run)).toBeGreaterThanOrEqual((stage - 1) * 100);
+    expect(scoreOf(run)).toBeLessThan(stage * 100);
+    expect(progressOf(run)).toBeLessThan(1);
+  });
+
+  it('비행대는 길 밖으로 나가지 않는다', () => {
+    const run = createRun(1);
+    for (let i = 0; i < 120; i += 1) step(run, { target: 99 }, 1 / 60);
+    expect(run.x).toBeLessThanOrEqual(3.5);
+    expect(run.z).toBeGreaterThan(10);
+  });
+
+  it('세 갈래가 모두 모여야 무지개 숨결이 찬다', () => {
+    const need = RAINBOW.need;
+    expect(rainbowReady({ rock: need, fire: need, bolt: need })).toBe(true);
+    expect(rainbowReady({ rock: 40, fire: 40, bolt: need - 1 })).toBe(false);
+  });
+});
+
+describe('끝없는 비행', () => {
+  it('구간이 계속 이어지고, 아무리 잘해도 언젠가는 끝난다', () => {
+    const run = playEndless('keen', 1);
+    expect(run.phase).toBe('lost');
+    expect(run.boss).toBeNull();
+    expect(segmentsOf(run)).toBeGreaterThan(STAGES[0].waves.length);
+    expect(run.gates.length).toBeGreaterThan(segmentsOf(run));
+    expect(progressOf(run)).toBeLessThan(1);
+    expect(candyOf(run, false)).toBe(segmentsOf(run) * 10);
+  });
+
+  it('용 마을을 다 올리면 더 멀리 간다', () => {
+    const full = { rock: NEST_MAX, fire: NEST_MAX, bolt: NEST_MAX, hatch: NEST_MAX, candy: NEST_MAX };
+    const total = (nests: typeof full): number => [1, 2, 3].reduce((sum, seed) => sum + segmentsOf(playEndless('casual', seed, 900, nests)), 0);
+    expect(total(full)).toBeGreaterThan(total({ ...NO_NESTS }));
+  });
+});
+
+describe('용 마을', () => {
+  it('출발하는 용과 방패, 받는 별사탕이 레벨만큼 늘어난다', () => {
+    const plain = createRun(1);
+    const strong = createRun(1, { rock: 2, fire: 0, bolt: 0, hatch: 3, candy: 5 });
+    expect(flockSize(strong.flock)).toBe(flockSize(plain.flock) + 3);
+    expect(strong.shield).toBeGreaterThanOrEqual(plain.shield + 2);
+    plain.phase = 'won';
+    strong.phase = 'won';
+    expect([candyOf(plain, true), candyOf(plain, false), candyOf(strong, true)]).toEqual([50, 25, 75]);
+  });
+
+  it('별사탕이 모자라거나 다 올린 건물은 살 수 없고, 사면 값만큼 줄어든다', () => {
+    const poor = { ...createMeta(), candy: nestCost(1) - 1 };
+    expect(buyNest(poor, 'fire')).toBe(poor);
+    const bought = buyNest({ ...createMeta(), candy: nestCost(1) + 5 }, 'fire');
+    expect(bought.candy).toBe(5);
+    expect(bought.nests.fire).toBe(1);
+    const full = { ...createMeta(), candy: 9999, nests: { rock: 5, fire: 5, bolt: 5, hatch: 5, candy: 5 } };
+    expect(NESTS.some((nest) => canBuy(full, nest))).toBe(false);
+  });
+});
+
+describe('저장', () => {
+  it('별만 있던 예전 저장도 그대로 읽고, 넘치는 값은 잘라 낸다', () => {
+    expect(normalizeMeta({ stars: [3, 2] })).toEqual({ ...createMeta(), stars: [3, 2, 0, 0, 0, 0, 0, 0] });
+    const odd = normalizeMeta({ stars: [], candy: -5, endless: '9', nests: { rock: 99, fire: 2.7, bolt: null } });
+    expect(odd).toEqual({ ...createMeta(), nests: { rock: 5, fire: 2, bolt: 0, hatch: 0, candy: 0 } });
+  });
+
+  it('4단계를 깨면 끝없는 비행이 열린다', () => {
+    expect(endlessOpen(normalizeMeta({ stars: [1, 1, 1] }))).toBe(false);
+    expect(endlessOpen(normalizeMeta({ stars: [1, 1, 1, 1] }))).toBe(true);
+  });
+
+  it('깬 다음 단계까지만 열리고, 별은 더 많이 받았을 때만 바뀐다', () => {
+    let meta = createMeta();
+    expect(openStage(meta)).toBe(1);
+    expect(withStars(meta, 2, 3)).toEqual(meta);
+    meta = withStars(meta, 1, 2);
+    expect(openStage(meta)).toBe(2);
+    expect(withStars(meta, 1, 1).stars[0]).toBe(2);
+    expect(withStars(meta, 1, 3).stars[0]).toBe(3);
+  });
+
+  it('마지막 단계까지 깨도 없는 단계는 열리지 않는다', () => {
+    expect(openStage({ ...createMeta(), stars: STAGES.map(() => 3) })).toBe(STAGES.length);
+  });
+
+  it('망가진 값은 처음 상태나 맞는 데까지만 읽는다', () => {
+    expect(normalizeMeta(undefined)).toEqual(createMeta());
+    expect(normalizeMeta({ stars: 'x' })).toEqual(createMeta());
+    expect(normalizeMeta({ stars: [9, 1.5, 0, 3] }).stars.slice(0, 4)).toEqual([3, 1, 0, 0]);
+    expect(normalizeMeta({ stars: [Number.NaN, 2] })).toEqual(createMeta());
+  });
+});

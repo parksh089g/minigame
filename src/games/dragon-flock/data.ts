@@ -1,0 +1,164 @@
+/**
+ * 아기 용 비행대의 숫자와 단계표. 화면과 떨어져 있어서 여기만 고치면 난이도가 바뀐다.
+ * 길이는 3D 세계의 단위(용 한 마리의 몸집이 1쯤), 시간은 초다.
+ * 가로(x)는 가운데가 0이고 오른쪽이 +, 앞(z)은 날아가는 쪽이 +다.
+ */
+
+export const DRAGON_GAME_ID = 'dragon-flock';
+export const DRAGON_SCENE = 'DragonFlock';
+
+/** 용의 갈래. 바위 용은 버티고, 불꽃 용은 넓게, 번개 용은 곧고 멀리 쏜다. */
+export const KINDS = ['rock', 'fire', 'bolt'] as const;
+export type Kind = (typeof KINDS)[number];
+
+export const KIND_NAME: Readonly<Record<Kind, string>> = { rock: '바위', fire: '불꽃', bolt: '번개' };
+
+export type Flock = Record<Kind, number>;
+
+export const START_FLOCK: Readonly<Flock> = { rock: 2, fire: 2, bolt: 1 };
+/** 한 갈래가 이보다 많아지지 않는다. */
+export const MAX_KIND = 40;
+
+// ───────── 하늘길 ─────────
+
+/** 비행대의 가운데가 갈 수 있는 가로 끝 */
+export const EDGE = 3.5;
+export const FLY_SPEED = 8;
+/** 손가락을 따라붙는 빠르기. 0.2초쯤이면 거의 다 간다. */
+export const STEER_RATE = 13;
+
+/** 한 구간의 길이. 앞쪽에 관문이 서고 그 뒤로 적이 온다. */
+export const SEGMENT = 96;
+/** 출발해서 첫 관문까지의 거리 */
+export const FIRST_GATE = 26;
+/** 관문에서 그 구간의 첫 적까지의 거리 */
+export const WAVE_AHEAD = 24;
+/** 적이 나타나는(움직이기 시작하는) 거리 */
+export const SIGHT = 44;
+
+// ───────── 쏘기 ─────────
+
+export interface Weapon {
+  /** 쏘는 간격 */
+  every: number;
+  /** 용 한 마리가 한 번에 주는 피해 */
+  damage: number;
+  speed: number;
+  range: number;
+  /** 맞는 폭(반지름) */
+  radius: number;
+}
+
+export const WEAPON: Readonly<Record<Kind, Weapon>> = {
+  rock: { every: 1.5, damage: 0.8, speed: 15, range: 13, radius: 0.55 },
+  fire: { every: 0.5, damage: 0.62, speed: 20, range: 17, radius: 0.42 },
+  bolt: { every: 0.62, damage: 1.15, speed: 38, range: 32, radius: 0.34 },
+};
+
+/** 불꽃은 부채꼴로 많아야 이만큼 갈라지고, 번개는 많아야 이만큼 나란히 나간다. */
+export const FIRE_FAN = { max: 6, spread: 0.62 } as const;
+export const BOLT_ROWS = { max: 3, gap: 0.62 } as const;
+/** 바위가 터지는 넓이 */
+export const ROCK_SPLASH = 1.5;
+
+/** 바위 용의 방패: 한 마리마다 이만큼 막고, 이 시간마다 하나씩 다시 찬다. */
+export const SHIELD = { perRock: 0.5, regen: 2.2 } as const;
+
+/** 무지개 숨결: 세 갈래가 모두 need마리 이상이면 every초마다 앞의 모두를 친다. */
+export const RAINBOW = { need: 5, every: 8, damage: 7, perDragon: 0.35, range: 34 } as const;
+
+// ───────── 적 ─────────
+
+export type FoeKind = 'cloud' | 'stone' | 'egg';
+
+export const FOE: Readonly<Record<FoeKind, { hp: number; radius: number; bite: number }>> = {
+  /** 먹구름: 떼로 몰려와 닿으면 한 마리를 데려간다. */
+  cloud: { hp: 2.2, radius: 0.62, bite: 1 },
+  /** 돌섬: 단단하고 길을 막는다. */
+  stone: { hp: 26, radius: 1.15, bite: 3 },
+  /** 알: 쏘아서 깨면 아기 용이 태어나 합류한다. 닿아도 다치지 않는다. */
+  egg: { hp: 9, radius: 0.8, bite: 0 },
+};
+
+/** 먹구름이 다가오는 빠르기와, 비행대 쪽으로 옆걸음하는 빠르기 */
+export const CLOUD_MOVE = { forward: 2.2, side: 0.9 } as const;
+
+/** 벼락: 바닥에 표시가 먼저 뜨고 warn초 뒤에 떨어진다. */
+export const STRIKE = { warn: 1.1, radius: 1.25, bite: 2 } as const;
+
+// ───────── 단계 ─────────
+
+/** 한 구간에 오는 것. 관문을 고를 때 미리 보여 준다. */
+export type WaveKind = 'clouds' | 'stones' | 'storm';
+
+export const WAVE_LABEL: Readonly<Record<WaveKind, string>> = {
+  clouds: '먹구름 떼',
+  stones: '돌섬 무리',
+  storm: '벼락 구름',
+};
+
+/** 그 무리에 잘 듣는 갈래 */
+export const WAVE_COUNTER: Readonly<Record<WaveKind, Kind>> = { clouds: 'fire', stones: 'bolt', storm: 'rock' };
+
+export interface StageDef {
+  waves: readonly WaveKind[];
+  /** 적의 체력과 수에 곱하는 힘 */
+  power: number;
+  boss: { hp: number; king: boolean };
+  /** 별 둘, 별 셋을 받는 남은 용의 수 */
+  stars: readonly [number, number];
+}
+
+export const STAGES: readonly StageDef[] = [
+  { waves: ['clouds', 'clouds', 'stones'], power: 0.62, boss: { hp: 220, king: false }, stars: [18, 25] },
+  { waves: ['clouds', 'stones', 'clouds', 'stones'], power: 0.82, boss: { hp: 360, king: false }, stars: [22, 31] },
+  { waves: ['clouds', 'storm', 'stones', 'clouds'], power: 1, boss: { hp: 520, king: false }, stars: [22, 32] },
+  { waves: ['stones', 'clouds', 'storm', 'stones', 'clouds'], power: 1.1, boss: { hp: 680, king: false }, stars: [28, 40] },
+  { waves: ['clouds', 'stones', 'storm', 'clouds', 'stones'], power: 1.18, boss: { hp: 850, king: false }, stars: [28, 41] },
+  { waves: ['storm', 'clouds', 'stones', 'storm', 'clouds'], power: 1.28, boss: { hp: 900, king: false }, stars: [26, 38] },
+  { waves: ['clouds', 'stones', 'storm', 'stones', 'clouds', 'storm'], power: 1.36, boss: { hp: 1200, king: false }, stars: [34, 50] },
+  { waves: ['stones', 'clouds', 'storm', 'clouds', 'stones', 'storm'], power: 1.3, boss: { hp: 1150, king: true }, stars: [25, 42] },
+];
+
+// ───────── 끝없는 비행 ─────────
+
+/** 이만큼 깨면 끝없는 비행이 열린다. */
+export const ENDLESS_OPEN = 4;
+/** 끝없는 비행에서 되풀이되는 구간의 차례와 힘. 구간마다 적이 단단해져서 언젠가는 끝난다. */
+export const ENDLESS: StageDef = {
+  waves: ['clouds', 'stones', 'storm', 'clouds', 'storm', 'stones'],
+  power: 1.1,
+  boss: { hp: 1, king: false },
+  stars: [1, 1],
+};
+
+// ───────── 용 마을 ─────────
+
+/** 용 마을의 건물. 별사탕으로 올리고, 올린 만큼 다음 판부터 비행대가 강해진다. */
+export const NESTS = ['rock', 'fire', 'bolt', 'hatch', 'candy'] as const;
+export type Nest = (typeof NESTS)[number];
+export type NestLevels = Readonly<Record<Nest, number>>;
+
+export const NEST_MAX = 5;
+/** 건물을 level로 올리는 값 */
+export const nestCost = (level: number): number => 40 * level;
+
+export const NO_NESTS: NestLevels = { rock: 0, fire: 0, bolt: 0, hatch: 0, candy: 0 };
+
+/** 레벨마다의 효과: 방패 하나, 불꽃과 번개의 힘 8%, 출발하는 용 한 마리, 받는 별사탕 10% */
+export const NEST_STEP = { shield: 1, power: 0.08, dragons: 1, candy: 0.1 } as const;
+/** 알 품는 곳이 더해 주는 용의 차례 */
+export const HATCH_ORDER: readonly Kind[] = ['bolt', 'fire', 'rock', 'bolt', 'fire'];
+
+/** 대장: 앞에서 좌우로 떠다니며 천천히 다가온다. 끝까지 다가오면 비행대가 계속 다친다. */
+export const BOSS = {
+  far: 19,
+  near: 5,
+  /** 다 다가오는 데 걸리는 시간 */
+  approach: 42,
+  radius: 2.2,
+  sway: 2.2,
+  strikeEvery: 2.7,
+  cloudEvery: 4.6,
+  biteEvery: 0.8,
+} as const;

@@ -15,6 +15,7 @@ import {
 import type { SpriteKey } from '../art/sprites';
 import { GARDEN_GAME_ID, GARDEN_SCENE } from './garden-guard/data';
 import { coinsFor as gardenCoins, recordLabel as gardenRecord } from './garden-guard/rules';
+import { DRAGON_GAME_ID, DRAGON_SCENE } from './dragon-flock/data';
 import { LANTERN_GAME_ID, LANTERN_SCENE } from './lantern-keeper/data';
 import { coinsFor as lanternCoins } from './lantern-keeper/rules';
 import { COMPANY_GAME_ID, COMPANY_SCENE } from './sprout-company/data';
@@ -434,6 +435,19 @@ export const GAMES: readonly MiniGameInfo[] = [
     recordLabel: towerRecord,
     // 판이 끝나도 구름 조각과 강화가 남고, 한 판이 길어서 꾸준히 하는 게임 쪽에 둔다.
     steady: '카드로 싸우며 탑을 올라요',
+  },
+  {
+    id: DRAGON_GAME_ID,
+    title: '아기 용 비행대',
+    icon: 'icon-dragon',
+    sceneKey: DRAGON_SCENE,
+    // 점수는 깬 단계마다 100점이라, 한 단계에 5코인쯤이다.
+    coinsFor: (score) => Math.floor(score / 20),
+    // 깬 단계가 쌓이는 게임이라 오늘의 도전에는 넣지 않는다.
+    dailyTargets: [],
+    genre: 'action',
+    recordLabel: (best) => `${Math.floor(best / 100)}단계`,
+    steady: '용을 모아 하늘길을 날아요',
   },
   {
     id: COMPANY_GAME_ID,

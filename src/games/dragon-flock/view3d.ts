@@ -1,0 +1,766 @@
+/**
+ * 아기 용 비행대의 3D 화면. three.js로 화면 밖의 캔버스에 그리고, 씬이 그 캔버스를 Phaser 그림 한 장으로 쓴다.
+ * 그래서 글자, 버튼, 일시정지, 결과 화면은 다른 게임과 똑같이 그 위에 놓인다.
+ * 이 파일과 three.js는 이 게임을 처음 열 때만 읽는다(DragonFlockScene의 import()).
+ *
+ * 비행대가 늘 원점에 있고 세계가 카메라 쪽(+z)으로 흘러온다. 판의 z는 three의 -z다.
+ */
+import {
+  AmbientLight,
+  BufferGeometry,
+  CanvasTexture,
+  CircleGeometry,
+  Color,
+  DirectionalLight,
+  DoubleSide,
+  DynamicDrawUsage,
+  Euler,
+  Fog,
+  HemisphereLight,
+  InstancedBufferAttribute,
+  InstancedMesh,
+  LinearFilter,
+  Material,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  MeshLambertMaterial,
+  PerspectiveCamera,
+  PlaneGeometry,
+  Quaternion,
+  RepeatWrapping,
+  Scene,
+  SRGBColorSpace,
+  Vector3,
+  WebGLRenderer,
+} from 'three';
+import { FONT_FAMILY } from '../../config';
+import { EDGE, KIND_NAME, KINDS, STRIKE, type FoeKind, type Kind } from './data';
+import {
+  bossGeometry,
+  cloudGeometry,
+  dragonGeometry,
+  eggGeometry,
+  islandGeometry,
+  puffGeometry,
+  ringGeometry,
+  shotGeometry,
+  sparkGeometry,
+  stoneGeometry,
+  strikeGeometry,
+} from './models';
+import { flockSize, type Gate, type GateRow, type RunState, type SimEvent } from './sim';
+
+/** 하늘길의 바닥. 비행대와 적은 0 높이에 떠 있고 그림자는 여기에 진다. */
+const FLOOR = -0.95;
+/** 갈래마다 화면에 그리는 가장 많은 수. 더 많으면 아래 칸의 숫자로 안다. */
+const SHOWN = 10;
+const PER_ROW = 5;
+
+/** 단계에 따라 달라지는 하늘빛 */
+interface Mood {
+  top: string;
+  bottom: string;
+  puff: string;
+  light: number;
+}
+const MOODS: readonly Mood[] = [
+  { top: '#6cc3ff', bottom: '#d8f2ff', puff: '#ffffff', light: 1 },
+  { top: '#ff9fa8', bottom: '#ffe6c2', puff: '#fff0e0', light: 0.98 },
+  { top: '#5c5fae', bottom: '#c9b6ea', puff: '#ddd2f5', light: 0.86 },
+];
+export function moodOf(stage: number): number {
+  return stage <= 3 ? 0 : stage <= 6 ? 1 : 2;
+}
+
+const KIND_PANEL: Readonly<Record<Kind, string>> = { rock: '#c9bcf8', fire: '#ffab91', bolt: '#ffe082' };
+const KIND_SPARK: Readonly<Record<Kind, string>> = { rock: '#b6abd6', fire: '#ff8a4d', bolt: '#ffe14d' };
+
+const clock = { value: 0 };
+
+/** 날개를 펄럭이게 하는 재질. 꼭짓점의 wing 값과 마리마다 다른 beat로 움직인다. */
+function flapMaterial(): MeshLambertMaterial {
+  const material = new MeshLambertMaterial({ vertexColors: true });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.clock = clock;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float wing;\nattribute float beat;\nuniform float clock;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        if (wing != 0.0) {
+          float a = (sin(clock * 11.0 + beat) * 0.62 + 0.12) * wing;
+          vec2 hinge = vec2(wing * 0.16, 0.14);
+          vec2 arm = transformed.xy - hinge;
+          transformed.xy = hinge + vec2(arm.x * cos(a) - arm.y * sin(a), arm.x * sin(a) + arm.y * cos(a));
+        }`,
+      );
+  };
+  return material;
+}
+
+const tempMatrix = new Matrix4();
+const tempAt = new Vector3();
+const tempScale = new Vector3();
+const tempTurn = new Quaternion();
+const tempEuler = new Euler();
+const tempColor = new Color();
+
+/** 같은 모양을 여럿 그리는 묶음. 프레임마다 begin(), add()들, end()를 부른다. */
+class Batch {
+  readonly mesh: InstancedMesh;
+  private count = 0;
+
+  constructor(
+    scene: Scene,
+    geometry: BufferGeometry,
+    material: Material,
+    private readonly max: number,
+    tinted = false,
+  ) {
+    this.mesh = new InstancedMesh(geometry, material, max);
+    this.mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.mesh.frustumCulled = false;
+    this.mesh.count = 0;
+    if (tinted) {
+      this.mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(max * 3).fill(1), 3);
+      this.mesh.instanceColor.setUsage(DynamicDrawUsage);
+    }
+    scene.add(this.mesh);
+  }
+
+  begin(): void {
+    this.count = 0;
+  }
+
+  add(x: number, y: number, z: number, size: number | readonly [number, number, number] = 1, turn?: readonly [number, number, number], color?: Color): void {
+    if (this.count >= this.max) return;
+    tempAt.set(x, y, z);
+    if (typeof size === 'number') tempScale.setScalar(size);
+    else tempScale.set(...size);
+    if (turn) tempTurn.setFromEuler(tempEuler.set(...turn));
+    else tempTurn.identity();
+    this.mesh.setMatrixAt(this.count, tempMatrix.compose(tempAt, tempTurn, tempScale));
+    if (this.mesh.instanceColor) this.mesh.setColorAt(this.count, color ?? tempColor.setRGB(1, 1, 1));
+    this.count += 1;
+  }
+
+  end(): void {
+    this.mesh.count = this.count;
+    this.mesh.visible = this.count > 0;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+  }
+}
+
+interface Spark {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  full: number;
+  size: number;
+  color: Color;
+}
+
+interface Bird {
+  x: number;
+  z: number;
+  /** 새로 온 용은 작게 나타나 커진다 */
+  grown: number;
+}
+
+interface GateView {
+  row: GateRow;
+  meshes: Mesh[];
+  panels: Record<'left' | 'right', Mesh>;
+  fade: number;
+}
+
+export class View3d {
+  readonly canvas: HTMLCanvasElement;
+  private readonly renderer: WebGLRenderer;
+  private readonly scene = new Scene();
+  private readonly camera = new PerspectiveCamera(46, 0.5, 0.5, 170);
+  private readonly dragons: Record<Kind | 'leader', Batch>;
+  private readonly foes: Record<FoeKind, Batch>;
+  private readonly shots: Record<Kind, Batch>;
+  private readonly shadows: Batch;
+  private readonly sparks: Batch;
+  private readonly rings: Batch;
+  private readonly bolts: Batch;
+  private readonly puffs: Batch;
+  private readonly islands: readonly Batch[];
+  private readonly bosses: readonly Mesh[];
+  private readonly shield: Mesh;
+  private readonly wave: Mesh;
+  private readonly road: Mesh;
+  private readonly roadTexture: CanvasTexture;
+  private readonly sun: DirectionalLight;
+  private readonly flat = new PlaneGeometry(1, 1);
+  private gates: GateView[] = [];
+  private readonly birds: Record<Kind, Bird[]> = { rock: [], fire: [], bolt: [] };
+  private readonly flying: Spark[] = [];
+  private readonly flashes: Array<{ x: number; z: number; life: number }> = [];
+  private readonly hits = new Map<number, number>();
+  private readonly lastHp = new Map<number, number>();
+  private bossFlash = 0;
+  private bossHp = 0;
+  private bossFade = 0;
+  private waveLife = 0;
+  private shake = 0;
+  private lean = 0;
+  /** 비행대가 얼마나 촘촘하게 서는지(1이면 넉넉하게) */
+  private pack = 1;
+  private lastX = 0;
+  private scroll = 0;
+  private mood = -1;
+  private quietMotion = false;
+
+  constructor() {
+    this.canvas = document.createElement('canvas');
+    // 3D를 못 쓰는 기기인지 먼저 본다. 씬이 받아서 알림 화면을 띄운다.
+    const context = this.canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
+    if (!context) throw new Error('WebGL2를 쓸 수 없다');
+    this.renderer = new WebGLRenderer({ canvas: this.canvas, context, antialias: true, alpha: false });
+    this.renderer.setPixelRatio(1);
+    const scene = this.scene;
+    scene.add(new HemisphereLight('#ffffff', '#b9a9d8', 1.9));
+    scene.add(new AmbientLight('#ffffff', 0.35));
+    this.sun = new DirectionalLight('#fff3d8', 2);
+    this.sun.position.set(-4, 9, 6);
+    scene.add(this.sun);
+
+    const solid = new MeshLambertMaterial({ vertexColors: true });
+    const glow = new MeshBasicMaterial({ vertexColors: true });
+    const dragon = (kind: Kind | 'leader', max: number): Batch => {
+      const geometry = dragonGeometry(kind);
+      const beats = new Float32Array(max);
+      for (let i = 0; i < max; i += 1) beats[i] = i * 1.7;
+      geometry.setAttribute('beat', new InstancedBufferAttribute(beats, 1));
+      return new Batch(scene, geometry, flapMaterial(), max);
+    };
+    // 관문 위에 뜨는 작은 용과, 준비 화면의 용까지 들어갈 만큼 넉넉히 잡는다.
+    this.dragons = { rock: dragon('rock', 32), fire: dragon('fire', 32), bolt: dragon('bolt', 32), leader: dragon('leader', 1) };
+    this.foes = {
+      cloud: new Batch(scene, cloudGeometry(), solid, 90, true),
+      stone: new Batch(scene, stoneGeometry(), solid, 24, true),
+      egg: new Batch(scene, eggGeometry(), solid, 8, true),
+    };
+    this.shots = {
+      rock: new Batch(scene, shotGeometry.rock(), solid, 12),
+      fire: new Batch(scene, shotGeometry.fire(), glow, 60),
+      bolt: new Batch(scene, shotGeometry.bolt(), glow, 24),
+    };
+    const shade = new MeshBasicMaterial({ color: '#4d5f96', transparent: true, opacity: 0.2, depthWrite: false });
+    this.shadows = new Batch(scene, new CircleGeometry(0.5, 14).rotateX(-Math.PI / 2), shade, 150);
+    this.shadows.mesh.renderOrder = 2;
+    this.sparks = new Batch(scene, sparkGeometry(), new MeshBasicMaterial(), 160, true);
+    this.rings = new Batch(scene, ringGeometry(), new MeshBasicMaterial(), 40, true);
+    this.bolts = new Batch(scene, strikeGeometry(), new MeshBasicMaterial({ vertexColors: true, side: DoubleSide }), 10);
+    this.puffs = new Batch(scene, puffGeometry(), solid, 90, true);
+    this.islands = [0, 1].map((variant) => new Batch(scene, islandGeometry(variant), solid, 8));
+    this.bosses = [false, true].map((king) => {
+      const mesh = new Mesh(bossGeometry(king), new MeshLambertMaterial({ vertexColors: true }));
+      mesh.visible = false;
+      scene.add(mesh);
+      return mesh;
+    });
+
+    this.shield = new Mesh(
+      ringGeometry(),
+      new MeshBasicMaterial({ color: '#8fe6ff', transparent: true, opacity: 0.8 }),
+    );
+    scene.add(this.shield);
+    this.wave = new Mesh(
+      this.flat,
+      new MeshBasicMaterial({ map: rainbowTexture(), transparent: true, depthWrite: false, side: DoubleSide }),
+    );
+    this.wave.visible = false;
+    this.wave.renderOrder = 6;
+    scene.add(this.wave);
+
+    this.roadTexture = roadTexture();
+    this.road = new Mesh(this.flat, new MeshBasicMaterial({ map: this.roadTexture, transparent: true, depthWrite: false }));
+    this.road.rotation.x = -Math.PI / 2;
+    this.road.scale.set((EDGE + 1.3) * 2, 110, 1);
+    this.road.position.set(0, FLOOR - 0.02, -44);
+    this.road.renderOrder = 1;
+    scene.add(this.road);
+  }
+
+  /** 그릴 화소 수를 정한다. 느린 기기에서는 작게 그려서 늘려 보인다. */
+  resize(width: number, height: number): void {
+    this.renderer.setSize(Math.round(width), Math.round(height), false);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+  }
+
+  setQuietMotion(quiet: boolean): void {
+    this.quietMotion = quiet;
+  }
+
+  /** 하늘빛을 바꾼다(0 낮, 1 노을, 2 밤). */
+  setSky(index: number): void {
+    if (this.mood === index) return;
+    this.mood = index;
+    const mood = MOODS[index];
+    const canvas = document.createElement('canvas');
+    canvas.width = 4;
+    canvas.height = 256;
+    const c = canvas.getContext('2d');
+    if (c) {
+      const shade = c.createLinearGradient(0, 0, 0, 256);
+      shade.addColorStop(0, mood.top);
+      shade.addColorStop(0.42, mood.bottom);
+      shade.addColorStop(1, mood.bottom);
+      c.fillStyle = shade;
+      c.fillRect(0, 0, 4, 256);
+    }
+    const texture = new CanvasTexture(canvas);
+    texture.colorSpace = SRGBColorSpace;
+    const old = this.scene.background;
+    this.scene.background = texture;
+    if (old instanceof CanvasTexture) old.dispose();
+    this.scene.fog = new Fog(mood.bottom, 42, 92);
+    this.sun.intensity = 2 * mood.light;
+  }
+
+  /** 새 판을 위해 비운다. */
+  reset(stage: number): void {
+    this.setSky(moodOf(stage));
+    for (const gate of this.gates) this.dropGate(gate);
+    this.gates = [];
+    for (const kind of KINDS) this.birds[kind] = [];
+    this.flying.length = 0;
+    this.flashes.length = 0;
+    this.hits.clear();
+    this.lastHp.clear();
+    this.waveLife = 0;
+    this.shake = 0;
+    this.lean = 0;
+    this.lastX = 0;
+    this.bossFade = 0;
+    this.scroll = 0;
+  }
+
+  private dropGate(gate: GateView): void {
+    for (const mesh of gate.meshes) {
+      this.scene.remove(mesh);
+      const material = mesh.material as MeshBasicMaterial;
+      material.map?.dispose();
+      material.dispose();
+    }
+  }
+
+  // ───────── 준비 화면 ─────────
+
+  /** 준비 화면: 대장 용과 세 갈래의 아기 용이 하늘섬 사이에 떠 있다. */
+  renderLobby(time: number, stage: number): void {
+    clock.value = time;
+    this.setSky(moodOf(stage));
+    this.beginAll();
+    this.scroll += 0.03;
+    this.scenery();
+    const bob = (phase: number): number => Math.sin(time * 1.8 + phase) * 0.12;
+    const sway = Math.sin(time * 0.7) * 0.22;
+    this.dragons.leader.add(0, 0.75 + bob(0), 0, 1.75, [0.1, Math.PI + sway, 0]);
+    this.dragons.rock.add(-1.95, -0.35 + bob(1), 0.6, 1.2, [0.1, Math.PI + 0.35 + sway, 0]);
+    this.dragons.fire.add(0, -0.95 + bob(2), 1.5, 1.2, [0.1, Math.PI + sway, 0]);
+    this.dragons.bolt.add(1.95, -0.35 + bob(3), 0.6, 1.2, [0.1, Math.PI - 0.35 + sway, 0]);
+    this.endAll();
+    this.road.visible = false;
+    this.shield.visible = false;
+    this.wave.visible = false;
+    for (const boss of this.bosses) boss.visible = false;
+    this.camera.position.set(0, 1.4, 13.5);
+    // 짧은 화면에서는 아래의 단계 칸이 용을 가리므로 그만큼 위로 올려 보인다.
+    this.camera.lookAt(0, 0.35 - Math.max(0, this.camera.aspect - 0.47) * 13, 0);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  // ───────── 판 ─────────
+
+  /** 이번 걸음에 일어난 일을 불꽃과 흔들림으로 옮긴다. */
+  react(state: RunState, events: readonly SimEvent[]): void {
+    for (const event of events) {
+      if (event.type === 'hit') this.burst(event.x, 0.1, state.z - event.z, KIND_SPARK[event.kind], 2, 3, 0.55);
+      else if (event.type === 'pop') {
+        this.burst(event.x, 0, state.z - event.z, event.foe === 'stone' ? '#c0a08f' : '#aab2e0', event.foe === 'stone' ? 14 : 7, 5, 1);
+      } else if (event.type === 'hatch') this.burst(event.x, 0.2, state.z - event.z, '#fff0b8', 14, 5, 1);
+      else if (event.type === 'gate') this.burst(state.x, 0.4, -0.5, '#ffffff', 12, 6, 0.9);
+      else if (event.type === 'lose') {
+        this.burst(state.x, 0.2, 0, '#ffffff', 6 + event.count * 3, 5, 1);
+        this.shake = Math.max(this.shake, 0.32);
+      } else if (event.type === 'shield') this.burst(event.x, 0.2, -0.8, '#8fe6ff', 8, 5, 0.8);
+      else if (event.type === 'strike') {
+        this.flashes.push({ x: event.x, z: event.z, life: 0.28 });
+        this.burst(event.x, FLOOR + 0.2, state.z - event.z, '#fff27a', 8, 6, 0.8);
+        this.shake = Math.max(this.shake, 0.14);
+      } else if (event.type === 'rainbow') {
+        this.waveLife = 1;
+        this.shake = Math.max(this.shake, 0.2);
+      } else if (event.type === 'win' && state.boss) {
+        this.bossFade = 1;
+        for (const color of ['#aab2e0', '#ffe14d', '#ffffff', '#ff9fb5']) {
+          this.burst(state.boss.x, 0.6, state.z - state.boss.z, color, 16, 9, 1.8);
+        }
+        this.shake = 0.5;
+      }
+    }
+  }
+
+  render(state: RunState, dt: number): void {
+    clock.value += dt;
+    this.beginAll();
+    this.scroll = state.z;
+    this.scenery();
+    this.drawGates(state, dt);
+    this.drawFlock(state, dt);
+    this.drawFoes(state, dt);
+    this.drawBoss(state, dt);
+    this.drawEffects(state, dt);
+    this.endAll();
+
+    this.road.visible = true;
+    this.roadTexture.offset.y = (state.z / 11) % 1;
+
+    this.shake = Math.max(0, this.shake - dt * 1.1);
+    const jolt = this.quietMotion ? 0 : this.shake;
+    const side = state.x * 0.5;
+    this.camera.position.set(side + Math.sin(clock.value * 71) * jolt * 0.5, 10.4 + Math.sin(clock.value * 83) * jolt * 0.5, 15);
+    this.camera.lookAt(side, 0, -5.2);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private batches(): Batch[] {
+    return [
+      ...Object.values(this.dragons),
+      ...Object.values(this.foes),
+      ...Object.values(this.shots),
+      this.shadows,
+      this.sparks,
+      this.rings,
+      this.bolts,
+      this.puffs,
+      ...this.islands,
+    ];
+  }
+
+  private beginAll(): void {
+    for (const batch of this.batches()) batch.begin();
+  }
+
+  private endAll(): void {
+    for (const batch of this.batches()) batch.end();
+  }
+
+  /** 아래에 깔린 구름바다와 길 옆의 하늘섬. 되풀이되는 자리를 흘려보낸다. */
+  private scenery(): void {
+    const puff = tempColorOf(MOODS[Math.max(0, this.mood)].puff);
+    const span = 104;
+    for (let i = 0; i < 84; i += 1) {
+      const lane = ((i * 37) % 21) - 10;
+      const z = -84 + ((i * (span / 84) * 5.3 + this.scroll * 0.8) % span);
+      this.puffs.add(lane * 2.9, -8.4 - ((i * 13) % 5) * 0.5, z, 1.9 + ((i * 7) % 5) * 0.3, [0, i, 0], puff);
+    }
+    for (let i = 0; i < 10; i += 1) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const z = -88 + ((i * 11 + this.scroll) % 110);
+      const x = side * (8.3 + ((i * 5) % 4) * 1.5);
+      this.islands[(i >> 1) % 2].add(x, -3.4 - ((i * 3) % 4) * 0.7, z, 1.1 + ((i * 7) % 3) * 0.25, [0, i * 1.3, 0]);
+    }
+  }
+
+  private drawGates(state: RunState, dt: number): void {
+    for (const row of state.gates) {
+      const ahead = row.z - state.z;
+      if (ahead > 58 || ahead < -8 || this.gates.some((view) => view.row === row)) continue;
+      this.gates.push(this.buildGate(row));
+    }
+    this.gates = this.gates.filter((view) => {
+      const ahead = view.row.z - state.z;
+      if (view.row.passed) view.fade = Math.max(0, view.fade - dt * 3);
+      if (ahead < -8 || view.fade <= 0) {
+        this.dropGate(view);
+        return false;
+      }
+      for (const side of ['left', 'right'] as const) {
+        const x = side === 'left' ? -GATE.x : GATE.x;
+        const picked = view.row.chosen === side;
+        const grow = picked ? 1 + (1 - view.fade) * 0.25 : 1;
+        view.panels[side].scale.set(GATE.width * grow, GATE.height * grow, 1);
+        (view.panels[side].material as MeshBasicMaterial).opacity = view.fade;
+        if (view.fade < 1) continue;
+        const gate = view.row[side];
+        const bob = Math.sin(clock.value * 3 + x) * 0.08;
+        this.dragons[gate.kind].add(x, GATE.height + 0.55 + bob, -ahead, 0.95, [0.25, Math.PI + Math.sin(clock.value * 1.5) * 0.4, 0]);
+      }
+      for (const mesh of view.meshes) mesh.position.z = -ahead;
+      return true;
+    });
+  }
+
+  private buildGate(row: GateRow): GateView {
+    const make = (gate: Gate, x: number): Mesh => {
+      const mesh = new Mesh(this.flat, new MeshBasicMaterial({ map: gateTexture(gate), transparent: true, fog: false }));
+      mesh.position.set(x, GATE.height / 2 - 0.55, 0);
+      mesh.renderOrder = 3;
+      this.scene.add(mesh);
+      return mesh;
+    };
+    const panels = { left: make(row.left, -GATE.x), right: make(row.right, GATE.x) };
+    return { row, panels, meshes: [panels.left, panels.right], fade: 1 };
+  }
+
+  private drawFlock(state: RunState, dt: number): void {
+    const speed = dt > 0 ? (state.x - this.lastX) / dt : 0;
+    this.lastX = state.x;
+    this.lean += (Math.max(-1, Math.min(1, speed * 0.09)) - this.lean) * Math.min(1, dt * 9);
+    const down = state.phase === 'lost';
+    const lift = state.phase === 'won' ? Math.sin(clock.value * 6) * 0.3 + 0.3 : 0;
+    // 떼가 커지면 줄이 길어져 화면 밖으로 나가지 않게 조금씩 작고 촘촘하게 선다.
+    const lines = KINDS.reduce((sum, kind) => sum + Math.ceil(Math.min(SHOWN, state.flock[kind]) / PER_ROW), 0);
+    this.pack += (Math.max(0.6, Math.min(1, 5 / Math.max(1, lines + 0.5))) - this.pack) * Math.min(1, dt * 4);
+    const pack = this.pack;
+    // 대장 용이 맨 앞에 서고, 바위, 불꽃, 번개 차례로 뒤를 따른다.
+    let z = -1.15;
+    if (!down) {
+      this.dragons.leader.add(state.x, 0.12 + lift + Math.sin(clock.value * 5) * 0.06, z, 1.12, [0, -this.lean * 0.35, -this.lean * 0.6]);
+      this.shadows.add(state.x, FLOOR, z, 1.3);
+    }
+    for (const kind of KINDS) {
+      const count = Math.min(SHOWN, state.flock[kind]);
+      const flock = this.birds[kind];
+      while (flock.length < count) flock.push({ x: state.x, z: z + 1, grown: 0.1 });
+      if (flock.length > count) flock.length = count;
+      const rows = Math.ceil(count / PER_ROW);
+      for (let i = 0; i < count; i += 1) {
+        const line = Math.floor(i / PER_ROW);
+        const inLine = Math.min(PER_ROW, count - line * PER_ROW);
+        // 대장 옆자리를 비워 두려고 첫 줄은 대장보다 한 칸 뒤에 선다.
+        const wantX = state.x + ((i % PER_ROW) - (inLine - 1) / 2) * 0.78 * (0.35 + pack * 0.65);
+        const wantZ = z + 0.2 + (0.82 + line * 0.86) * pack;
+        const bird = flock[i];
+        const follow = Math.min(1, dt * (11 - line - (i % 3)));
+        bird.x += (wantX - bird.x) * follow;
+        bird.z += (wantZ - bird.z) * follow;
+        bird.grown = Math.min(1, bird.grown + dt * 3.5);
+        const y = Math.sin(clock.value * 4 + i * 1.3) * 0.09 + lift;
+        this.dragons[kind].add(bird.x, y, bird.z, 0.72 * (0.3 + pack * 0.7) * bird.grown, [0, -this.lean * 0.4, -this.lean * 0.7]);
+        this.shadows.add(bird.x, FLOOR, bird.z, 0.85 * pack * bird.grown);
+      }
+      z += rows * 0.86 * pack;
+    }
+    this.shield.visible = state.shield > 0 && !down;
+    if (this.shield.visible) {
+      const size = 1.5 + Math.min(1, flockSize(state.flock) * 0.03);
+      this.shield.position.set(state.x, -0.35, (z - 1.15) / 2 + 0.4);
+      this.shield.scale.set(size, 1, Math.max(size * 0.8, (z + 1.15) / 2 + 0.9));
+      (this.shield.material as MeshBasicMaterial).opacity = 0.35 + Math.min(0.5, state.shield * 0.1);
+    }
+  }
+
+  private drawFoes(state: RunState, dt: number): void {
+    for (const foe of state.foes) {
+      const z = state.z - foe.z;
+      if (z < -84) continue;
+      const before = this.lastHp.get(foe.id) ?? foe.hp;
+      if (foe.hp < before) this.hits.set(foe.id, 1);
+      this.lastHp.set(foe.id, foe.hp);
+      const flash = Math.max(0, (this.hits.get(foe.id) ?? 0) - dt * 8);
+      this.hits.set(foe.id, flash);
+      const glow = tempColor.setScalar(1 + flash * 1.1);
+      const bob = Math.sin(clock.value * 3.2 + foe.id) * 0.1;
+      const puffed = 1 + flash * 0.12;
+      if (foe.kind === 'cloud') this.foes.cloud.add(foe.x, bob, z, 0.95 * puffed, [-0.35, 0, Math.sin(clock.value * 2 + foe.id) * 0.08], glow);
+      else if (foe.kind === 'stone') this.foes.stone.add(foe.x, -0.1 + bob * 0.4, z, puffed, [-0.28, 0, 0], glow);
+      else this.foes.egg.add(foe.x, 0.1 + bob, z, 1.12 * puffed, [-0.2, 0, Math.sin(clock.value * 5) * 0.08], glow);
+      this.shadows.add(foe.x, FLOOR, z, foe.radius * 2.1);
+    }
+    if (this.hits.size > 400) {
+      this.hits.clear();
+      this.lastHp.clear();
+    }
+    for (const shot of state.shots) {
+      const turn = shot.kind === 'rock' ? ([clock.value * 9, shot.id, 0] as const) : ([0, -Math.atan2(shot.vx, shot.vz), 0] as const);
+      this.shots[shot.kind].add(shot.x, 0.12, state.z - shot.z, shot.kind === 'rock' ? 1.15 : 1, turn);
+    }
+    for (const strike of state.strikes) {
+      if (strike.wait === Infinity) continue;
+      const near = 1 - Math.max(0, strike.wait) / STRIKE.warn;
+      const z = state.z - strike.z;
+      const blink = Math.sin(clock.value * 26) > 0 ? '#ff5a5a' : '#ffd23f';
+      this.rings.add(strike.x, FLOOR + 0.08, z, [STRIKE.radius, 1.4, STRIKE.radius], undefined, tempColorOf(blink));
+      const inner = Math.max(0.05, STRIKE.radius * near);
+      this.rings.add(strike.x, FLOOR + 0.06, z, [inner, 1, inner], undefined, tempColorOf('#ff8a5c'));
+    }
+  }
+
+  private drawBoss(state: RunState, dt: number): void {
+    const boss = state.boss;
+    this.bosses.forEach((mesh, index) => {
+      mesh.visible = boss !== null && (boss.king ? 1 : 0) === index && (boss.hp > 0 || this.bossFade > 0);
+    });
+    if (!boss) return;
+    if (boss.hp < this.bossHp) this.bossFlash = 1;
+    this.bossHp = boss.hp;
+    this.bossFlash = Math.max(0, this.bossFlash - dt * 7);
+    if (boss.hp <= 0) this.bossFade = Math.max(0, this.bossFade - dt * 1.6);
+    const mesh = this.bosses[boss.king ? 1 : 0];
+    const come = Math.min(1, boss.t * 1.4);
+    const drop = (1 - come) * (1 - come) * 9;
+    const size = (boss.king ? 1.18 : 1) * (boss.hp > 0 ? 1 + this.bossFlash * 0.03 : this.bossFade);
+    mesh.scale.setScalar(Math.max(0.001, size));
+    mesh.position.set(boss.x, 0.7 + drop + Math.sin(clock.value * 2) * 0.18, state.z - boss.z);
+    mesh.rotation.set(-0.3, 0, Math.sin(clock.value * 1.3) * 0.06 + (boss.hp > 0 ? 0 : (1 - this.bossFade) * 3));
+    (mesh.material as MeshLambertMaterial).color.setScalar(1 + this.bossFlash * 0.35);
+    if (boss.hp > 0) this.shadows.add(boss.x, FLOOR, state.z - boss.z, 4.6);
+  }
+
+  private burst(x: number, y: number, z: number, color: string, count: number, speed: number, size: number): void {
+    const tint = new Color(color);
+    for (let i = 0; i < count && this.flying.length < 160; i += 1) {
+      const angle = Math.random() * Math.PI * 2;
+      const push = speed * (0.4 + Math.random() * 0.6);
+      const life = 0.3 + Math.random() * 0.3;
+      this.flying.push({
+        x,
+        y,
+        z,
+        vx: Math.cos(angle) * push,
+        vy: push * (0.3 + Math.random() * 0.8),
+        vz: Math.sin(angle) * push,
+        life,
+        full: life,
+        size: size * (0.7 + Math.random() * 0.6),
+        color: tint,
+      });
+    }
+  }
+
+  private drawEffects(state: RunState, dt: number): void {
+    for (let i = this.flying.length - 1; i >= 0; i -= 1) {
+      const spark = this.flying[i];
+      spark.life -= dt;
+      if (spark.life <= 0) {
+        this.flying.splice(i, 1);
+        continue;
+      }
+      spark.vy -= 12 * dt;
+      spark.x += spark.vx * dt;
+      spark.y += spark.vy * dt;
+      spark.z += spark.vz * dt;
+      this.sparks.add(spark.x, spark.y, spark.z, spark.size * (spark.life / spark.full), [spark.life * 9, 0, 0], spark.color);
+    }
+    for (let i = this.flashes.length - 1; i >= 0; i -= 1) {
+      const flash = this.flashes[i];
+      flash.life -= dt;
+      if (flash.life <= 0) this.flashes.splice(i, 1);
+      else this.bolts.add(flash.x, FLOOR, state.z - flash.z, [1 + flash.life * 2, 1, 1]);
+    }
+    this.waveLife = Math.max(0, this.waveLife - dt * 1.5);
+    this.wave.visible = this.waveLife > 0;
+    if (this.wave.visible) {
+      const out = 1 - this.waveLife;
+      this.wave.position.set(state.x * (1 - out), 1.2 + out * 1.4, -2 - out * 34);
+      this.wave.scale.set(7 + out * 12, 4.5 + out * 4, 1);
+      (this.wave.material as MeshBasicMaterial).opacity = Math.min(1, this.waveLife * 2) * 0.85;
+    }
+  }
+}
+
+const GATE = { x: 2.12, width: 3.9, height: 2.1 } as const;
+
+const colors = new Map<string, Color>();
+function tempColorOf(value: string): Color {
+  let color = colors.get(value);
+  if (!color) {
+    color = new Color(value);
+    colors.set(value, color);
+  }
+  return color;
+}
+
+/** 관문에 적는 두 줄 */
+export function gateLines(gate: Gate): readonly [string, string] {
+  if (gate.op === 'swap') return [`${KIND_NAME[gate.from]} 모두`, `${KIND_NAME[gate.kind]}로 +${gate.value}`];
+  return [`${KIND_NAME[gate.kind]} 용`, gate.op === 'mul' ? `x${gate.value}` : `+${gate.value}`];
+}
+
+function canvasTexture(width: number, height: number, draw: (c: CanvasRenderingContext2D) => void): CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const c = canvas.getContext('2d');
+  if (c) draw(c);
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.minFilter = LinearFilter;
+  texture.generateMipmaps = false;
+  return texture;
+}
+
+function gateTexture(gate: Gate): CanvasTexture {
+  const [top, bottom] = gateLines(gate);
+  return canvasTexture(390, 210, (c) => {
+    c.beginPath();
+    c.roundRect(8, 8, 374, 194, 44);
+    c.globalAlpha = 0.9;
+    c.fillStyle = KIND_PANEL[gate.kind];
+    c.fill();
+    c.globalAlpha = 1;
+    c.lineWidth = 14;
+    c.strokeStyle = '#ffffff';
+    c.stroke();
+    c.fillStyle = '#4a3545';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.font = `50px ${FONT_FAMILY}`;
+    c.fillText(top, 195, 62);
+    c.font = `${gate.op === 'swap' ? 70 : 96}px ${FONT_FAMILY}`;
+    c.fillText(bottom, 195, 136);
+  });
+}
+
+function roadTexture(): CanvasTexture {
+  const texture = canvasTexture(128, 256, (c) => {
+    const glow = c.createLinearGradient(0, 0, 128, 0);
+    glow.addColorStop(0, 'rgba(255,255,255,0)');
+    glow.addColorStop(0.07, 'rgba(255,255,255,0.75)');
+    glow.addColorStop(0.13, 'rgba(255,255,255,0.3)');
+    glow.addColorStop(0.87, 'rgba(255,255,255,0.3)');
+    glow.addColorStop(0.93, 'rgba(255,255,255,0.75)');
+    glow.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = glow;
+    c.fillRect(0, 0, 128, 256);
+    // 흘러가는 바람 무늬
+    c.strokeStyle = 'rgba(255,255,255,0.5)';
+    c.lineWidth = 5;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(48, 140);
+    c.lineTo(64, 116);
+    c.lineTo(80, 140);
+    c.stroke();
+  });
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.repeat.set(1, 10);
+  return texture;
+}
+
+function rainbowTexture(): CanvasTexture {
+  return canvasTexture(256, 128, (c) => {
+    ['#ff8f8f', '#ffb86b', '#ffe27a', '#9be3a8', '#8fd0ff', '#b9a6ff'].forEach((color, i) => {
+      c.strokeStyle = color;
+      c.lineWidth = 11;
+      c.beginPath();
+      c.arc(128, 132, 118 - i * 10.5, Math.PI, Math.PI * 2);
+      c.stroke();
+    });
+  });
+}

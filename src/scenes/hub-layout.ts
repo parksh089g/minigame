@@ -41,11 +41,12 @@ export const QUICK_CARD = {
 
 /**
  * 꾸준히 하는 게임의 카드: 자리가 넉넉하면 tall까지 키우고, 모자라도 least 밑으로는 낮추지 않는다.
- * least는 이름과 한 줄 소개(두 줄에 30)가 위아래로 틈을 두고 들어가는 높이다. 가장 짧은 화면에서도 다섯 개가 한 쪽에 들어간다.
+ * least는 이름과 한 줄 소개(두 줄에 30)가 위아래로 틈을 두고 들어가는 높이다. 320×568 화면까지 여섯 개가 한 쪽에 들어가고,
+ * 그보다 짧은 화면에서는 쪽으로 나눈다(요즘 한 게임이 앞에 오므로 하던 게임은 첫 쪽에 있다).
  * 틈을 좁혀야만 다 들어가는 화면에서는 카드 사이를 tightGap으로 좁힌다.
  * 목록 아래에 도움말을 둘 자리는 카드가 roomy보다 낮아지지 않을 때만 비워 둔다.
  */
-export const STEADY_CARD = { tall: 72, roomy: 60, least: 40, gap: 6, tightGap: 4 } as const;
+export const STEADY_CARD = { tall: 72, roomy: 60, least: 36, gap: 6, tightGap: 4 } as const;
 
 const listTop = (compact: boolean): number =>
   HUB_TABS.height + HUB_TABS.depth + (compact ? BELOW_TABS.compact : BELOW_TABS.roomy);
