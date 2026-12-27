@@ -35,6 +35,8 @@ export interface ResultData {
   share?: ShareOverride;
   /** "다시 하기"가 게임 씬을 다시 열 때 넘길 값. 없으면 여느 때처럼 처음부터 연다. */
   retry?: object;
+  /** "다시 하기" 버튼에 대신 적을 이름. 단계를 깨서 다음 단계로 이어지는 판 같은 때에 쓴다. */
+  retryLabel?: string;
   /** 최고 기록에 넣지 않은 판(result.ranked가 false)에서, 최고 기록을 적는 자리에 대신 적을 한 줄 */
   offRecord?: string;
 }
@@ -256,6 +258,11 @@ export abstract class MiniGameScene extends Phaser.Scene implements BackAware {
     return undefined;
   }
 
+  /** 결과 화면의 "다시 하기"에 대신 적을 이름. 기본은 그대로 둔다. */
+  protected retryLabel(): string | undefined {
+    return undefined;
+  }
+
   /**
    * 지금까지의 점수를 기록하고 판을 끝낼 수 있는지. true면 일시정지 화면에 "기록하고 끝내기"가 생기고,
    * 누르면 finishEarly()가 불린다. 스스로 끝낼 길이 없는 게임(시간 제한 없이 이어지는 게임)이 바꿔 쓴다.
@@ -340,6 +347,7 @@ export abstract class MiniGameScene extends Phaser.Scene implements BackAware {
       strip,
       share,
       retry: this.retryData(),
+      retryLabel: this.retryLabel(),
       offRecord: offRecord ?? undefined,
     };
     this.time.delayedCall(resultDelayMs, () => {

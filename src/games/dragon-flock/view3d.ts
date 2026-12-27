@@ -303,7 +303,8 @@ export class View3d {
     this.quietMotion = quiet;
   }
 
-  private setMood(index: number): void {
+  /** 하늘빛을 바꾼다(0 낮, 1 노을, 2 밤). */
+  setSky(index: number): void {
     if (this.mood === index) return;
     this.mood = index;
     const mood = MOODS[index];
@@ -330,7 +331,7 @@ export class View3d {
 
   /** 새 판을 위해 비운다. */
   reset(stage: number): void {
-    this.setMood(moodOf(stage));
+    this.setSky(moodOf(stage));
     for (const gate of this.gates) this.dropGate(gate);
     this.gates = [];
     for (const kind of KINDS) this.birds[kind] = [];
@@ -360,7 +361,7 @@ export class View3d {
   /** 준비 화면: 대장 용과 세 갈래의 아기 용이 하늘섬 사이에 떠 있다. */
   renderLobby(time: number, stage: number): void {
     clock.value = time;
-    this.setMood(moodOf(stage));
+    this.setSky(moodOf(stage));
     this.beginAll();
     this.scroll += 0.03;
     this.scenery();

@@ -120,6 +120,36 @@ export const STAGES: readonly StageDef[] = [
   { waves: ['stones', 'clouds', 'storm', 'clouds', 'stones', 'storm'], power: 1.3, boss: { hp: 1150, king: true }, stars: [25, 42] },
 ];
 
+// ───────── 끝없는 비행 ─────────
+
+/** 이만큼 깨면 끝없는 비행이 열린다. */
+export const ENDLESS_OPEN = 4;
+/** 끝없는 비행에서 되풀이되는 구간의 차례와 힘. 구간마다 적이 단단해져서 언젠가는 끝난다. */
+export const ENDLESS: StageDef = {
+  waves: ['clouds', 'stones', 'storm', 'clouds', 'storm', 'stones'],
+  power: 1.1,
+  boss: { hp: 1, king: false },
+  stars: [1, 1],
+};
+
+// ───────── 용 마을 ─────────
+
+/** 용 마을의 건물. 별사탕으로 올리고, 올린 만큼 다음 판부터 비행대가 강해진다. */
+export const NESTS = ['rock', 'fire', 'bolt', 'hatch', 'candy'] as const;
+export type Nest = (typeof NESTS)[number];
+export type NestLevels = Readonly<Record<Nest, number>>;
+
+export const NEST_MAX = 5;
+/** 건물을 level로 올리는 값 */
+export const nestCost = (level: number): number => 40 * level;
+
+export const NO_NESTS: NestLevels = { rock: 0, fire: 0, bolt: 0, hatch: 0, candy: 0 };
+
+/** 레벨마다의 효과: 방패 하나, 불꽃과 번개의 힘 8%, 출발하는 용 한 마리, 받는 별사탕 10% */
+export const NEST_STEP = { shield: 1, power: 0.08, dragons: 1, candy: 0.1 } as const;
+/** 알 품는 곳이 더해 주는 용의 차례 */
+export const HATCH_ORDER: readonly Kind[] = ['bolt', 'fire', 'rock', 'bolt', 'fire'];
+
 /** 대장: 앞에서 좌우로 떠다니며 천천히 다가온다. 끝까지 다가오면 비행대가 계속 다친다. */
 export const BOSS = {
   far: 19,

@@ -7,12 +7,16 @@ import {
   BOSS,
   CLOUD_MOVE,
   EDGE,
+  ENDLESS,
   FIRE_FAN,
   FIRST_GATE,
   FLY_SPEED,
   FOE,
+  HATCH_ORDER,
   KINDS,
   MAX_KIND,
+  NEST_STEP,
+  NO_NESTS,
   RAINBOW,
   ROCK_SPLASH,
   SEGMENT,
@@ -28,6 +32,7 @@ import {
   type Flock,
   type FoeKind,
   type Kind,
+  type NestLevels,
   type StageDef,
   type WaveKind,
 } from './data';
@@ -139,6 +144,10 @@ export type Phase = 'fly' | 'boss' | 'won' | 'lost';
 export interface RunState {
   stage: number;
   def: StageDef;
+  /** 끝없는 비행인지. 대장 없이 구간이 이어진다. */
+  endless: boolean;
+  /** 용 마을에서 올려 둔 강화 */
+  nests: NestLevels;
   phase: Phase;
   t: number;
   /** 지금까지 날아온 거리. 비행대의 z다. */
@@ -180,8 +189,8 @@ export function flockHalfWidth(size: number): number {
   return Math.min(1.7, 0.5 + 0.2 * Math.sqrt(Math.max(0, size)));
 }
 
-export function maxShield(flock: Flock): number {
-  return Math.ceil(flock.rock * SHIELD.perRock);
+export function maxShield(flock: Flock, nests: NestLevels = NO_NESTS): number {
+  return Math.ceil(flock.rock * SHIELD.perRock) + nests.rock * NEST_STEP.shield;
 }
 
 export function rainbowReady(flock: Flock): boolean {
@@ -210,19 +219,44 @@ function makeGates(random: () => number, index: number, next: WaveKind): { left:
   return random() < 0.5 ? { left: a, right: b } : { left: b, right: a };
 }
 
-export function createRun(stage: number): RunState {
+/** 출발하는 비행대. 알 품는 곳의 레벨만큼 용이 더 있다. */
+export function startFlock(nests: NestLevels): Flock {
+  const flock = { ...START_FLOCK };
+  for (const kind of HATCH_ORDER.slice(0, nests.hatch * NEST_STEP.dragons)) flock[kind] += 1;
+  return flock;
+}
+
+export function createRun(stage: number, nests: NestLevels = NO_NESTS): RunState {
   const def = STAGES[stage - 1];
   if (!def) throw new Error(`없는 단계: ${stage}`);
-  const random = seeded(stage * 7919 + 17);
-  const state: RunState = {
+  const state = emptyRun(stage, def, seeded(stage * 7919 + 17), nests);
+  def.waves.forEach(() => addSegment(state));
+  return state;
+}
+
+/** 끝없는 비행. 길은 seed로 정해지고, 날아가는 만큼 앞의 구간이 이어서 놓인다. */
+export function createEndless(seed: number, nests: NestLevels = NO_NESTS): RunState {
+  const state = emptyRun(STAGES.length, ENDLESS, seeded(seed), nests);
+  state.endless = true;
+  state.bossAt = Infinity;
+  addSegment(state);
+  addSegment(state);
+  return state;
+}
+
+function emptyRun(stage: number, def: StageDef, random: () => number, nests: NestLevels): RunState {
+  const flock = startFlock(nests);
+  return {
     stage,
     def,
+    endless: false,
+    nests,
     phase: 'fly',
     t: 0,
     z: 0,
     x: 0,
-    flock: { ...START_FLOCK },
-    shield: maxShield(START_FLOCK),
+    flock,
+    shield: maxShield(flock, nests),
     shieldIn: SHIELD.regen,
     cooldown: { rock: 0.4, fire: 0.1, bolt: 0.25 },
     rainbowIn: RAINBOW.every,
@@ -238,12 +272,20 @@ export function createRun(stage: number): RunState {
     random,
     events: [],
   };
-  def.waves.forEach((wave, index) => {
-    const z = FIRST_GATE + index * SEGMENT;
-    state.gates.push({ z, ...makeGates(random, index, wave), next: wave, passed: false, chosen: null });
-    placeWave(state, wave, index, z + WAVE_AHEAD);
-  });
-  return state;
+}
+
+/** 마지막 구간 뒤에 한 구간을 잇는다: 관문 하나와 그 뒤의 적들 */
+function addSegment(state: RunState): void {
+  const index = state.gates.length;
+  const wave = state.def.waves[index % state.def.waves.length];
+  const z = FIRST_GATE + index * SEGMENT;
+  state.gates.push({ z, ...makeGates(state.random, index, wave), next: wave, passed: false, chosen: null });
+  placeWave(state, wave, index, z + WAVE_AHEAD);
+}
+
+/** 지나온 구간 수. 끝없는 비행의 기록이다. */
+export function segmentsOf(state: RunState): number {
+  return Math.max(0, Math.floor((state.z - FIRST_GATE) / SEGMENT));
 }
 
 function addFoe(state: RunState, kind: FoeKind, x: number, z: number, scale: number, awake = false): Foe {
@@ -259,7 +301,10 @@ function placeWave(state: RunState, wave: WaveKind, index: number, z: number): v
   const { random, def } = state;
   // 첫 구간은 어느 단계나 다섯 마리로 맞으므로 비슷하게 두고, 단계의 힘은 셋째 구간까지 차츰 드러난다.
   const power = Math.min(def.power, 0.62 + (def.power - 0.62) * Math.min(1, (index + 1) / 3));
-  const tough = power * (1 + index * 0.34);
+  // 끝없는 비행에서는 용의 수가 끝에 닿은 뒤에도 적이 계속 단단해진다.
+  const tough = power * (1 + index * 0.34) * (state.endless ? 1.16 ** index : 1);
+  // 구간이 늘어도 한 화면에 그릴 수 있는 만큼만 몰려온다.
+  const crowd = Math.min(index, 8);
   const across = (): number => (random() * 2 - 1) * (EDGE + 0.3);
   const swarm = (at: number, count: number, scale: number): void => {
     const middle = across() * 0.7;
@@ -270,7 +315,7 @@ function placeWave(state: RunState, wave: WaveKind, index: number, z: number): v
   };
   if (wave === 'clouds') {
     for (let group = 0; group < 4; group += 1) {
-      swarm(z + group * 14, Math.round((6 + index * 1.6) * (0.6 + 0.4 * power)), tough);
+      swarm(z + group * 14, Math.round((6 + crowd * 1.6) * (0.6 + 0.4 * power)), tough);
     }
   } else if (wave === 'stones') {
     for (let row = 0; row < 4; row += 1) {
@@ -281,7 +326,7 @@ function placeWave(state: RunState, wave: WaveKind, index: number, z: number): v
     }
   } else {
     for (let group = 0; group < 3; group += 1) {
-      swarm(z + 4 + group * 18, Math.round((4 + index) * (0.6 + 0.4 * power)), tough);
+      swarm(z + 4 + group * 18, Math.round((4 + crowd) * (0.6 + 0.4 * power)), tough);
     }
     for (let row = 0; row < 5; row += 1) {
       const at = z + 6 + row * 10.5;
@@ -315,6 +360,7 @@ export function step(state: RunState, input: Input, dt: number): void {
   state.z += FLY_SPEED * dt;
 
   passGates(state);
+  if (state.endless && state.z > state.gates[state.gates.length - 1].z - SEGMENT) addSegment(state);
   if (state.phase === 'fly' && state.z >= state.bossAt) startBoss(state);
   regenShield(state, dt);
   shoot(state, dt);
@@ -335,13 +381,13 @@ function passGates(state: RunState): void {
     const before = flockSize(state.flock);
     state.flock = applyGate(state.flock, gate);
     // 새로 온 바위 용의 방패는 바로 찬다.
-    state.shield = Math.max(state.shield, Math.min(maxShield(state.flock), state.shield + 1));
+    state.shield = Math.max(state.shield, Math.min(maxShield(state.flock, state.nests), state.shield + 1));
     state.events.push({ type: 'gate', side: row.chosen, gate, before, after: flockSize(state.flock) });
   }
 }
 
 function regenShield(state: RunState, dt: number): void {
-  const cap = maxShield(state.flock);
+  const cap = maxShield(state.flock, state.nests);
   if (state.shield >= cap) {
     state.shield = cap;
     state.shieldIn = SHIELD.regen;
@@ -362,7 +408,7 @@ function shoot(state: RunState, dt: number): void {
     state.cooldown[kind] += weapon.every;
     if (state.cooldown[kind] < 0) state.cooldown[kind] = 0;
     if (count <= 0) continue;
-    const total = count * weapon.damage;
+    const total = count * weapon.damage * (kind === 'rock' ? 1 : 1 + state.nests[kind] * NEST_STEP.power);
     const fire = (x: number, angle: number, damage: number): void => {
       state.shots.push({
         id: state.nextId++,
@@ -587,8 +633,9 @@ function sweep(state: RunState): void {
 
 // ───────── 끝난 뒤 ─────────
 
-/** 판이 얼마나 나아갔는지(0~1). 대장은 마지막 4분의 1이다. */
+/** 판이 얼마나 나아갔는지(0~1). 대장은 마지막 4분의 1이다. 끝없는 비행에서는 지금 구간에서 나아간 만큼이다. */
 export function progressOf(state: RunState): number {
+  if (state.endless) return Math.max(0, (state.z - FIRST_GATE) / SEGMENT - segmentsOf(state));
   if (state.phase === 'won') return 1;
   if (!state.boss) return Math.min(0.75, (state.z / state.bossAt) * 0.75);
   return 0.75 + 0.25 * (1 - state.boss.hp / state.boss.max);
@@ -604,4 +651,17 @@ export function starsOf(state: RunState): number {
 export function scoreOf(state: RunState): number {
   if (state.phase === 'won') return state.stage * 100;
   return (state.stage - 1) * 100 + Math.floor(progressOf(state) * 99);
+}
+
+/** 이 판에서 받는 별사탕. first는 이 단계를 처음 깼는지이고, 못 깬 판도 나아간 만큼 받는다. */
+export function candyOf(state: RunState, first: boolean): number {
+  const full = 40 + state.stage * 10;
+  const base = state.endless
+    ? segmentsOf(state) * 10
+    : state.phase === 'won'
+      ? first
+        ? full
+        : full / 2
+      : (full / 4) * progressOf(state);
+  return Math.round(base * (1 + state.nests.candy * NEST_STEP.candy));
 }

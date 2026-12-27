@@ -3,8 +3,8 @@
  * keen은 다음에 올 것을 보고 관문을 고르고 벼락과 돌섬을 피하고, casual은 큰 수만 보고 고르며 늦게 피하고,
  * idle은 가운데에 가만히 있는다.
  */
-import { EDGE, FLY_SPEED, KINDS, RAINBOW, STRIKE, WAVE_COUNTER, WEAPON, type Flock } from './data';
-import { applyGate, createRun, flockHalfWidth, flockSize, seeded, step, type GateRow, type RunState, type Side } from './sim';
+import { EDGE, FLY_SPEED, KINDS, RAINBOW, STRIKE, WAVE_COUNTER, WEAPON, type Flock, type NestLevels } from './data';
+import { applyGate, createEndless, createRun, flockHalfWidth, flockSize, seeded, step, type GateRow, type RunState, type Side } from './sim';
 
 export type BotStyle = 'keen' | 'casual' | 'idle';
 
@@ -60,8 +60,16 @@ export function botTarget(state: RunState, style: BotStyle): number {
 }
 
 /** seed를 바꾸면 손이 조금씩 다르게 흔들린다. 같은 단계를 여러 사람이 하는 셈이다. */
-export function playStage(stage: number, style: BotStyle, seed = 1, limit = 240): RunState {
-  const state = createRun(stage);
+export function playStage(stage: number, style: BotStyle, seed = 1, limit = 240, nests?: NestLevels): RunState {
+  return play(createRun(stage, nests), style, seed, limit);
+}
+
+/** 끝없는 비행을 지칠 때까지 한다. */
+export function playEndless(style: BotStyle, seed = 1, limit = 900, nests?: NestLevels): RunState {
+  return play(createEndless(seed, nests), style, seed, limit);
+}
+
+function play(state: RunState, style: BotStyle, seed: number, limit: number): RunState {
   const hand = seeded(seed);
   const shake = style === 'keen' ? 0.35 : style === 'casual' ? 1.1 : 0;
   let target = 0;

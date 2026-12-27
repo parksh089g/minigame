@@ -1,30 +1,46 @@
 /**
- * 아기 용 비행대의 저장: 깬 단계와 단계마다 받은 별.
+ * 아기 용 비행대의 저장: 단계마다 받은 별, 별사탕, 용 마을의 강화, 끝없는 비행의 기록.
  * 허브 세이브(core/save.ts)와 따로 기기 안에 둬서 공용 세이브 구조를 건드리지 않는다.
- * 같은 기기의 다른 탭과 서로 덮어쓰지 않게, 읽을 때마다 단계별로 더 많은 별을 남긴다.
+ * 같은 기기의 다른 탭과 서로 덮어쓰지 않게, 저장할 때마다 기기의 가장 새것을 읽어 그 위에 고친다.
  */
 import { createStore, get, set, type UseStore } from 'idb-keyval';
 import { registerSavePart } from '../../core/bundle';
-import { DRAGON_GAME_ID, STAGES } from './data';
+import { DRAGON_GAME_ID, ENDLESS_OPEN, NEST_MAX, NESTS, NO_NESTS, nestCost, STAGES, type Nest } from './data';
 
 export interface DragonMeta {
   /** 단계마다 받은 가장 많은 별(0이면 아직 깨지 못함). 첫 칸이 1단계다. */
   stars: number[];
+  /** 용 마을에서 쓰는 별사탕 */
+  candy: number;
+  /** 용 마을 건물의 레벨 */
+  nests: Record<Nest, number>;
+  /** 끝없는 비행에서 가장 멀리 간 구간 수 */
+  endless: number;
 }
 
 export function createMeta(): DragonMeta {
-  return { stars: STAGES.map(() => 0) };
+  return { stars: STAGES.map(() => 0), candy: 0, nests: { ...NO_NESTS }, endless: 0 };
 }
+
+const countOf = (value: unknown, most: number): number =>
+  typeof value === 'number' && value >= 1 ? Math.min(most, Math.floor(value)) : 0;
 
 /** 저장된 값을 맞는 모양으로 다듬는다. 앞 단계를 깨지 않고 깬 단계는 없는 것으로 본다. */
 export function normalizeMeta(raw: unknown): DragonMeta {
   const meta = createMeta();
-  const stars: unknown = typeof raw === 'object' && raw !== null ? (raw as { stars?: unknown }).stars : undefined;
-  if (!Array.isArray(stars)) return meta;
-  for (let i = 0; i < meta.stars.length; i += 1) {
-    const value: unknown = stars[i];
-    if (typeof value !== 'number' || !(value >= 1)) break;
-    meta.stars[i] = Math.min(3, Math.floor(value));
+  if (typeof raw !== 'object' || raw === null) return meta;
+  const from = raw as { stars?: unknown; candy?: unknown; nests?: unknown; endless?: unknown };
+  if (Array.isArray(from.stars)) {
+    for (let i = 0; i < meta.stars.length; i += 1) {
+      const value = countOf(from.stars[i], 3);
+      if (value === 0) break;
+      meta.stars[i] = value;
+    }
+  }
+  meta.candy = countOf(from.candy, 999_999);
+  meta.endless = countOf(from.endless, 9_999);
+  if (typeof from.nests === 'object' && from.nests !== null) {
+    for (const nest of NESTS) meta.nests[nest] = countOf((from.nests as Record<string, unknown>)[nest], NEST_MAX);
   }
   return meta;
 }
@@ -38,7 +54,23 @@ export function openStage(meta: DragonMeta): number {
 /** 단계를 깬 기록을 넣는다. 별은 더 많이 받았을 때만 바뀐다. */
 export function withStars(meta: DragonMeta, stage: number, count: number): DragonMeta {
   if (stage < 1 || stage > openStage(meta)) return meta;
-  return { stars: meta.stars.map((old, i) => (i === stage - 1 ? Math.max(old, Math.min(3, count)) : old)) };
+  return { ...meta, stars: meta.stars.map((old, i) => (i === stage - 1 ? Math.max(old, Math.min(3, count)) : old)) };
+}
+
+export function endlessOpen(meta: DragonMeta): boolean {
+  return meta.stars[ENDLESS_OPEN - 1] > 0;
+}
+
+export function canBuy(meta: DragonMeta, nest: Nest): boolean {
+  const level = meta.nests[nest];
+  return level < NEST_MAX && meta.candy >= nestCost(level + 1);
+}
+
+/** 건물을 한 레벨 올린다. 별사탕이 모자라거나 다 올렸으면 그대로다. */
+export function buyNest(meta: DragonMeta, nest: Nest): DragonMeta {
+  if (!canBuy(meta, nest)) return meta;
+  const level = meta.nests[nest] + 1;
+  return { ...meta, candy: meta.candy - nestCost(level), nests: { ...meta.nests, [nest]: level } };
 }
 
 const KEY = 'meta';
@@ -47,6 +79,8 @@ const FALLBACK_KEY = 'pocket-arcade:dragon-meta';
 class DragonStore {
   data: DragonMeta = createMeta();
   private idb: UseStore | null = null;
+  /** 아직 기기에 적지 못한 고침의 수 */
+  private pending = 0;
   private writes: Promise<void> = Promise.resolve();
 
   /** 기기에 저장된 것을 읽어 온다. 화면을 열 때마다 부른다. */
@@ -60,15 +94,19 @@ class DragonStore {
     this.writes = this.writes.then(() => this.write(next));
   }
 
-  /** 단계를 깬 기록을 남긴다. 그사이 다른 탭이 남긴 별은 지우지 않는다. */
-  clear(stage: number, count: number): void {
-    this.data = withStars(this.data, stage, count);
-    const mine = this.data;
+  /**
+   * 지금 것을 고친다. 화면에는 바로 보이고, 저장할 때는 기기의 가장 새것에 같은 고침을 한 번 더 해서
+   * 그사이 다른 탭이 남긴 별이나 별사탕을 지우지 않는다.
+   */
+  update(change: (meta: DragonMeta) => DragonMeta): void {
+    this.data = change(this.data);
+    this.pending += 1;
     this.writes = this.writes.then(async () => {
-      const stored = normalizeMeta(await this.read());
-      const merged = { stars: mine.stars.map((value, i) => Math.max(value, stored.stars[i])) };
-      this.data = merged;
-      await this.write(merged);
+      const raw = await this.read();
+      const next = raw === undefined ? this.data : change(normalizeMeta(raw));
+      await this.write(next);
+      this.pending -= 1;
+      if (this.pending === 0) this.data = next;
     });
   }
 

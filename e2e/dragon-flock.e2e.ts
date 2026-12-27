@@ -27,7 +27,7 @@ const openLobby = async (page: Page): Promise<void> => {
   await expect.poll(async () => (await look(page)).phase, WAIT).toBe('lobby');
 };
 
-it('아기 용 비행대: 3D 화면이 뜨고, 끌면 비행대가 따라오고, 깨면 다음 단계가 열린다', async ({ page }) => {
+it('아기 용 비행대: 3D 화면이 뜨고, 끌면 비행대가 따라오고, 깨면 용 마을에서 강해지고 다음 단계가 열린다', async ({ page }) => {
   await openApp(page);
   await openLobby(page);
   expect(await hiddenTexts(page, DRAGON_SCENE), '준비 화면').toEqual([]);
@@ -55,9 +55,56 @@ it('아기 용 비행대: 3D 화면이 뜨고, 끌면 비행대가 따라오고,
   }, DRAGON_SCENE);
   await waitForScene(page, SCENE.result);
 
+  // 처음 받은 별사탕으로 바로 건물 하나를 올릴 수 있어서, 결과 화면이 용 마을로 이끈다.
+  await expect.poll(() => textPoint(page, SCENE.result, '용 마을 가기'), WAIT).not.toBeNull();
+  await page.waitForTimeout(500);
+  await tapText(page, SCENE.result, '용 마을 가기');
+  await expect.poll(async () => (await look(page)).phase, WAIT).toBe('village');
+  await expect.poll(() => hiddenTexts(page, DRAGON_SCENE), { ...WAIT, message: '용 마을' }).toEqual([]);
+  expect(await textPoint(page, DRAGON_SCENE, '50'), '받은 별사탕').not.toBeNull();
+  await tapText(page, DRAGON_SCENE, '40');
+  await expect.poll(() => textPoint(page, DRAGON_SCENE, '10'), { ...WAIT, message: '건물을 올리고 남은 별사탕' }).not.toBeNull();
+
   await openApp(page);
   await openLobby(page);
   expect(await textPoint(page, DRAGON_SCENE, '2단계 출발!')).not.toBeNull();
+});
+
+it('아기 용 비행대: 4단계를 깬 저장이면 끝없는 비행이 열리고, 허브 카드가 용 마을을 바로 연다', async ({ page }) => {
+  await openApp(page);
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open('pocket-arcade-dragon');
+        open.onupgradeneeded = () => open.result.createObjectStore('kv');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const work = open.result.transaction('kv', 'readwrite');
+          work.objectStore('kv').put({ stars: [3, 3, 2, 1], candy: 500, nests: { fire: 5 }, endless: 7 }, 'meta');
+          work.oncomplete = () => {
+            open.result.close();
+            resolve();
+          };
+        };
+      }),
+  );
+  await openApp(page);
+  await tapText(page, SCENE.hub, '아기 용 비행대');
+  await waitForScene(page, DRAGON_SCENE);
+  await expect.poll(async () => (await look(page)).phase, WAIT).toBe('village');
+  expect(await hiddenTexts(page, DRAGON_SCENE), '용 마을').toEqual([]);
+
+  await openLobby(page);
+  await page.waitForTimeout(400);
+  expect(await hiddenTexts(page, DRAGON_SCENE), '끝없는 비행이 열린 준비 화면').toEqual([]);
+  await tapText(page, DRAGON_SCENE, '끝없는 비행 최고 7');
+  await expect.poll(async () => (await look(page)).phase, WAIT).toBe('run');
+  await page.evaluate((key) => {
+    const scene = window.__pocketArcade?.scene.getScene(key) as unknown as DragonView;
+    if (scene.run) scene.run.phase = 'lost';
+  }, DRAGON_SCENE);
+  await waitForScene(page, SCENE.result);
+  expect(await hiddenTexts(page, SCENE.result), '끝없는 비행의 결과').toEqual([]);
 });
 
 it('아기 용 비행대: 3D를 못 쓰는 기기에서는 알려 주고 돌아갈 수 있다', async ({ page }) => {
