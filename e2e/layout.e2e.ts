@@ -263,21 +263,33 @@ it('허브: 꾸준히 하는 게임과 짧게 즐기는 게임이 탭으로 나�
     }
     expect([...seen].sort(), `${where}: 짧게 즐기는 게임이 모두 한 번씩 나와야 한다`).toEqual(titles(quick));
   };
-  // 꾸준히 하는 게임: 한 쪽에 모두 보이고, 한 줄 소개와 기록 자리의 글(오늘 할 일 포함)이 서로 가리지 않는다.
-  const intros = steady.map((game) => game.steady ?? '');
-  const checkSteady = async (where: string): Promise<void> => {
+  // 꾸준히 하는 게임: 휴대폰에서는 한 쪽에 모두 보이고, 가장 짧은 화면에서는 두 쪽까지 나뉜다.
+  // 어느 쪽에서든 한 줄 소개와 기록 자리의 글(오늘 할 일 포함)이 서로 가리지 않는다.
+  const checkSteady = async (where: string, pages: number): Promise<void> => {
     await tapText(page, SCENE.hub, HUB_GROUP_LABEL.steady);
-    await expect.poll(async () => (await shownTitles(steady)).sort(), WAIT).toEqual(titles(steady));
-    expect(await shownTitles(quick)).toEqual([]);
+    await expect.poll(() => shownTitles(quick), WAIT).toEqual([]);
+    // 최근에 한 게임이 앞에 오므로, 할 일이 있는 두 게임은 첫 쪽에 있다.
     await expect.poll(() => textPoint(page, SCENE.hub, '강화 가능'), { ...WAIT, message: '텃밭 지키기의 할 일' }).not.toBeNull();
     await expect.poll(() => textPoint(page, SCENE.hub, '오늘의 판 아직'), { ...WAIT, message: '등불지기의 할 일' }).not.toBeNull();
-    await page.waitForTimeout(200);
-    expect(await hiddenTexts(page, SCENE.hub), `${where}: 꾸준히 하는 게임`).toEqual([]);
-    expect((await hubTexts(page)).map((item) => item.text), '게임마다 한 줄 소개가 보여야 한다').toEqual(expect.arrayContaining(intros));
-    expect(await shrunk([...intros, ...tabLabels]), `${where}: 한 줄 소개와 탭의 이름은 줄여 적지 않는다`).toEqual([]);
+    const seen: string[] = [];
+    for (let turn = 1; turn <= pages; turn += 1) {
+      await page.waitForTimeout(200);
+      const shown = await shownTitles(steady);
+      seen.push(...shown);
+      const intros = steady.filter((game) => shown.includes(game.title)).map((game) => game.steady ?? '');
+      expect(await hiddenTexts(page, SCENE.hub), `${where}: 꾸준히 하는 게임 ${turn}쪽`).toEqual([]);
+      expect((await hubTexts(page)).map((item) => item.text), '게임마다 한 줄 소개가 보여야 한다').toEqual(expect.arrayContaining(intros));
+      expect(await shrunk([...intros, ...tabLabels]), `${where}: 한 줄 소개와 탭의 이름은 줄여 적지 않는다`).toEqual([]);
+      if (turn === pages) break;
+      const next = await hubNextPage(page);
+      if (!next) throw new Error(`${where}: ${turn + 1}쪽으로 넘기는 버튼이 없다`);
+      await tapAt(page, next.x, next.y);
+      await expect.poll(() => shownTitles(steady), WAIT).not.toEqual(shown);
+    }
+    expect([...seen].sort(), `${where}: 꾸준히 하는 게임이 모두 한 번씩 나와야 한다`).toEqual(titles(steady));
   };
   await walkQuick('휴대폰');
-  await checkSteady('휴대폰');
+  await checkSteady('휴대폰', 1);
 
   // 옆으로 밀면 갈래를 넘나든다: 꾸준히 하는 게임에서 왼쪽으로 밀면 짧게 즐기는 게임의 첫 쪽, 거기서 오른쪽으로 밀면 되돌아온다.
   await swipeHub(page, 1);
@@ -292,7 +304,7 @@ it('허브: 꾸준히 하는 게임과 짧게 즐기는 게임이 탭으로 나�
   await waitForScene(page, SCENE.hub);
   await expect.poll(() => textPoint(page, SCENE.hub, '퍼즐 단계'), WAIT).not.toBeNull();
   await walkQuick('가장 짧은 화면');
-  await checkSteady('가장 짧은 화면');
+  await checkSteady('가장 짧은 화면', 2);
 });
 
 it('허브: 두고 간 판이 있으면 텃밭 지키기와 행운 슬롯의 카드에 "이어하기"가 뜨고, 가장 작은 글자 크기보다 작게 줄지 않는다', async ({
