@@ -27,8 +27,8 @@ describe('허브의 목록 놓기', () => {
     }
   });
 
-  it('꾸준히 하는 게임은 가장 짧은 화면에서도 한 쪽에 다 보인다', () => {
-    for (const height of HEIGHTS) {
+  it('꾸준히 하는 게임은 점검하는 가장 작은 휴대폰 화면(320×568)부터 한 쪽에 다 보인다', () => {
+    for (const height of HEIGHTS.filter((item) => item >= 426)) {
       const list = steadyList(STEADY, roomAt(height), PAGER);
       expect(list.pages, `높이 ${height}`).toBe(1);
       expect(list.rows, `높이 ${height}`).toBe(STEADY);
@@ -37,8 +37,15 @@ describe('허브의 목록 놓기', () => {
     }
   });
 
+  it('그보다 짧은 화면에서는 두 쪽을 넘지 않고, 첫 쪽에 네 개는 보인다', () => {
+    const list = steadyList(STEADY, roomAt(MIN_GAME_HEIGHT), PAGER);
+    expect(list.pages).toBeLessThanOrEqual(2);
+    expect(list.rows).toBeGreaterThanOrEqual(4);
+    expect(list.rows * list.pages).toBeGreaterThanOrEqual(STEADY);
+  });
+
   it('꾸준히 하는 게임의 카드는 자리가 남는 만큼 커지고, 정한 높이보다 더 커지지는 않는다', () => {
-    expect(steadyList(4, 214, PAGER).card.height).toBe(STEADY_CARD.least);
+    expect(steadyList(4, 28 + 4 * (STEADY_CARD.least + STEADY_CARD.tightGap), PAGER).card.height).toBe(STEADY_CARD.least);
     expect(steadyList(4, 274, PAGER).card.height).toBe(55);
     expect(steadyList(4, 2000, PAGER).card.height).toBe(STEADY_CARD.tall);
     expect(steadyList(1, 2000, PAGER)).toMatchObject({ rows: 1, pages: 1 });

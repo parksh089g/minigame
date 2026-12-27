@@ -17,6 +17,7 @@ import { ChosungQuizScene } from './games/chosung-quiz/ChosungQuizScene';
 import { CloudTowerScene } from './games/cloud-tower/CloudTowerScene';
 import { PyramidScene } from './games/pyramid/PyramidScene';
 import { ColorSortScene } from './games/color-sort/ColorSortScene';
+import { DragonFlockScene } from './games/dragon-flock/DragonFlockScene';
 import { DuelScene } from './games/duel/DuelScene';
 import { HulaScene } from './games/hula/HulaScene';
 import { GardenGuardScene } from './games/garden-guard/GardenGuardScene';
@@ -146,6 +147,7 @@ async function boot(): Promise<void> {
       HulaScene,
       LanternKeeperScene,
       GardenGuardScene,
+      DragonFlockScene,
       CloudTowerScene,
       SproutCompanyScene,
       PauseScene,

@@ -1,0 +1,607 @@
+/**
+ * 아기 용 비행대의 판. 화면과 떨어진 순수한 규칙이라, 화면에서 하는 판과 자동 플레이(bot.ts)가 같은 step을 돌린다.
+ * 같은 단계는 언제나 같은 길이 나온다(단계 번호가 씨앗이다).
+ */
+import {
+  BOLT_ROWS,
+  BOSS,
+  CLOUD_MOVE,
+  EDGE,
+  FIRE_FAN,
+  FIRST_GATE,
+  FLY_SPEED,
+  FOE,
+  KINDS,
+  MAX_KIND,
+  RAINBOW,
+  ROCK_SPLASH,
+  SEGMENT,
+  SHIELD,
+  SIGHT,
+  STAGES,
+  START_FLOCK,
+  STEER_RATE,
+  STRIKE,
+  WAVE_AHEAD,
+  WAVE_COUNTER,
+  WEAPON,
+  type Flock,
+  type FoeKind,
+  type Kind,
+  type StageDef,
+  type WaveKind,
+} from './data';
+
+// ───────── 관문 ─────────
+
+/** add: 그 갈래를 더하기, mul: 그 갈래를 곱하기, swap: from을 모두 kind로 바꾸고 몇 마리 더하기 */
+export type Gate =
+  | { op: 'add'; kind: Kind; value: number }
+  | { op: 'mul'; kind: Kind; value: number }
+  | { op: 'swap'; from: Kind; kind: Kind; value: number };
+
+export type Side = 'left' | 'right';
+
+export interface GateRow {
+  z: number;
+  left: Gate;
+  right: Gate;
+  /** 이 관문 뒤에 오는 것 */
+  next: WaveKind;
+  passed: boolean;
+  chosen: Side | null;
+}
+
+export function applyGate(flock: Flock, gate: Gate): Flock {
+  const next = { ...flock };
+  if (gate.op === 'add') next[gate.kind] += gate.value;
+  else if (gate.op === 'mul') next[gate.kind] *= gate.value;
+  else {
+    next[gate.kind] += next[gate.from] + gate.value;
+    next[gate.from] = 0;
+  }
+  next[gate.kind] = Math.min(MAX_KIND, next[gate.kind]);
+  return next;
+}
+
+export function flockSize(flock: Flock): number {
+  return flock.rock + flock.fire + flock.bolt;
+}
+
+// ───────── 판 ─────────
+
+export interface Foe {
+  id: number;
+  kind: FoeKind;
+  x: number;
+  z: number;
+  hp: number;
+  max: number;
+  radius: number;
+  /** 알에서 태어나는 용 */
+  gift?: { kind: Kind; value: number };
+  /** 대장이 부른 것인지. 그런 먹구름은 처음부터 움직인다. */
+  awake: boolean;
+}
+
+export interface Shot {
+  id: number;
+  kind: Kind;
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  damage: number;
+  radius: number;
+  /** 더 날아갈 거리 */
+  left: number;
+}
+
+export interface Strike {
+  id: number;
+  x: number;
+  z: number;
+  /** 떨어지기까지 남은 시간 */
+  wait: number;
+}
+
+export interface Boss {
+  hp: number;
+  max: number;
+  king: boolean;
+  x: number;
+  z: number;
+  /** 나타난 뒤 지난 시간 */
+  t: number;
+  strikeIn: number;
+  cloudIn: number;
+  biteIn: number;
+}
+
+/** 이번 걸음에 일어난 일. 화면과 소리가 쓴다. */
+export type SimEvent =
+  | { type: 'shoot'; kind: Kind }
+  | { type: 'hit'; x: number; z: number; kind: Kind }
+  | { type: 'pop'; foe: FoeKind; x: number; z: number }
+  | { type: 'gate'; side: Side; gate: Gate; before: number; after: number }
+  | { type: 'hatch'; kind: Kind; value: number; x: number; z: number }
+  | { type: 'shield'; x: number }
+  | { type: 'lose'; count: number; x: number }
+  | { type: 'warn'; x: number; z: number }
+  | { type: 'strike'; x: number; z: number }
+  | { type: 'rainbow' }
+  | { type: 'boss' }
+  | { type: 'win' }
+  | { type: 'fail' };
+
+export type Phase = 'fly' | 'boss' | 'won' | 'lost';
+
+export interface RunState {
+  stage: number;
+  def: StageDef;
+  phase: Phase;
+  t: number;
+  /** 지금까지 날아온 거리. 비행대의 z다. */
+  z: number;
+  x: number;
+  flock: Flock;
+  shield: number;
+  shieldIn: number;
+  cooldown: Record<Kind, number>;
+  /** 무지개 숨결까지 남은 시간. 세 갈래가 모자라면 every에서 서 있다. */
+  rainbowIn: number;
+  gates: GateRow[];
+  foes: Foe[];
+  shots: Shot[];
+  strikes: Strike[];
+  boss: Boss | null;
+  bossAt: number;
+  popped: number;
+  hatched: number;
+  nextId: number;
+  random: () => number;
+  events: SimEvent[];
+}
+
+/** mulberry32. 씨앗 하나로 늘 같은 차례의 난수를 준다. */
+export function seeded(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** 비행대가 차지하는 가로 폭의 절반. 많아질수록 커져서 피하기는 어려워진다. */
+export function flockHalfWidth(size: number): number {
+  return Math.min(1.7, 0.5 + 0.2 * Math.sqrt(Math.max(0, size)));
+}
+
+export function maxShield(flock: Flock): number {
+  return Math.ceil(flock.rock * SHIELD.perRock);
+}
+
+export function rainbowReady(flock: Flock): boolean {
+  return KINDS.every((kind) => flock[kind] >= RAINBOW.need);
+}
+
+/** 관문 두 짝. 한쪽은 다음에 오는 것에 잘 듣고, 다른 쪽은 더 많거나 모자란 갈래를 채워 준다. */
+function makeGates(random: () => number, index: number, next: WaveKind): { left: Gate; right: Gate } {
+  const good = WAVE_COUNTER[next];
+  const others = KINDS.filter((kind) => kind !== good);
+  const other = others[Math.floor(random() * others.length)];
+  const base = 3 + Math.floor(index * 0.6);
+  const roll = random();
+  let a: Gate;
+  let b: Gate;
+  if (index > 0 && roll < 0.34) {
+    a = { op: 'mul', kind: good, value: 2 };
+    b = { op: 'add', kind: other, value: base + 2 };
+  } else if (index > 1 && roll < 0.56) {
+    a = { op: 'swap', from: other, kind: good, value: 2 };
+    b = { op: 'add', kind: others.find((kind) => kind !== other) ?? other, value: base + 1 };
+  } else {
+    a = { op: 'add', kind: good, value: base };
+    b = { op: 'add', kind: other, value: base + 2 };
+  }
+  return random() < 0.5 ? { left: a, right: b } : { left: b, right: a };
+}
+
+export function createRun(stage: number): RunState {
+  const def = STAGES[stage - 1];
+  if (!def) throw new Error(`없는 단계: ${stage}`);
+  const random = seeded(stage * 7919 + 17);
+  const state: RunState = {
+    stage,
+    def,
+    phase: 'fly',
+    t: 0,
+    z: 0,
+    x: 0,
+    flock: { ...START_FLOCK },
+    shield: maxShield(START_FLOCK),
+    shieldIn: SHIELD.regen,
+    cooldown: { rock: 0.4, fire: 0.1, bolt: 0.25 },
+    rainbowIn: RAINBOW.every,
+    gates: [],
+    foes: [],
+    shots: [],
+    strikes: [],
+    boss: null,
+    bossAt: FIRST_GATE + def.waves.length * SEGMENT,
+    popped: 0,
+    hatched: 0,
+    nextId: 1,
+    random,
+    events: [],
+  };
+  def.waves.forEach((wave, index) => {
+    const z = FIRST_GATE + index * SEGMENT;
+    state.gates.push({ z, ...makeGates(random, index, wave), next: wave, passed: false, chosen: null });
+    placeWave(state, wave, index, z + WAVE_AHEAD);
+  });
+  return state;
+}
+
+function addFoe(state: RunState, kind: FoeKind, x: number, z: number, scale: number, awake = false): Foe {
+  const spec = FOE[kind];
+  const hp = spec.hp * scale;
+  const foe: Foe = { id: state.nextId++, kind, x, z, hp, max: hp, radius: spec.radius, awake };
+  state.foes.push(foe);
+  return foe;
+}
+
+/** 한 구간의 적을 놓는다. 뒤 구간일수록 비행대가 커져 있으므로 수와 체력을 함께 올린다. */
+function placeWave(state: RunState, wave: WaveKind, index: number, z: number): void {
+  const { random, def } = state;
+  // 첫 구간은 어느 단계나 다섯 마리로 맞으므로 비슷하게 두고, 단계의 힘은 셋째 구간까지 차츰 드러난다.
+  const power = Math.min(def.power, 0.62 + (def.power - 0.62) * Math.min(1, (index + 1) / 3));
+  const tough = power * (1 + index * 0.34);
+  const across = (): number => (random() * 2 - 1) * (EDGE + 0.3);
+  const swarm = (at: number, count: number, scale: number): void => {
+    const middle = across() * 0.7;
+    for (let i = 0; i < count; i += 1) {
+      const x = Math.max(-EDGE - 0.6, Math.min(EDGE + 0.6, middle + (random() * 2 - 1) * 2.4));
+      addFoe(state, 'cloud', x, at + random() * 6, scale);
+    }
+  };
+  if (wave === 'clouds') {
+    for (let group = 0; group < 4; group += 1) {
+      swarm(z + group * 14, Math.round((6 + index * 1.6) * (0.6 + 0.4 * power)), tough);
+    }
+  } else if (wave === 'stones') {
+    for (let row = 0; row < 4; row += 1) {
+      const at = z + row * 14;
+      // 두 줄마다 한 번은 길을 다 막아서 깨고 지나가야 한다. 나머지는 옆으로 피할 수 있다.
+      const spots = row % 2 === 1 ? [-2.9, 0, 2.9] : random() < 0.5 ? [-2.9, -0.6] : [0.6, 2.9];
+      for (const x of spots) addFoe(state, 'stone', x, at, tough * (spots.length === 3 ? 0.72 : 1));
+    }
+  } else {
+    for (let group = 0; group < 3; group += 1) {
+      swarm(z + 4 + group * 18, Math.round((4 + index) * (0.6 + 0.4 * power)), tough);
+    }
+    for (let row = 0; row < 5; row += 1) {
+      const at = z + 6 + row * 10.5;
+      const first = across();
+      state.strikes.push({ id: state.nextId++, x: first, z: at, wait: Infinity });
+      if (def.power > 0.9) {
+        state.strikes.push({ id: state.nextId++, x: first > 0 ? first - 3.4 : first + 3.4, z: at, wait: Infinity });
+      }
+    }
+  }
+  // 구간마다 알 하나. 적과 반대쪽 끝이 아니라 아무 데나 떠 있어서, 먼저 쏠지 피할지를 고르게 된다.
+  const egg = addFoe(state, 'egg', random() < 0.5 ? -2.7 : 2.7, z + 20 + random() * 20, tough);
+  egg.gift = { kind: KINDS[Math.floor(random() * KINDS.length)], value: 2 + (index > 2 ? 1 : 0) };
+}
+
+// ───────── 한 걸음 ─────────
+
+export interface Input {
+  /** 가려는 가로 자리 */
+  target: number;
+}
+
+/** dt초를 나아간다. 이번 걸음에 일어난 일은 state.events에 담긴다. */
+export function step(state: RunState, input: Input, dt: number): void {
+  state.events = [];
+  if (state.phase === 'won' || state.phase === 'lost') return;
+  state.t += dt;
+  const goal = Math.max(-EDGE, Math.min(EDGE, input.target));
+  state.x = goal + (state.x - goal) * Math.exp(-STEER_RATE * dt);
+  // 대장과 겨루는 동안에도 앞으로 날아간다. 대장이 같은 빠르기로 물러나며 앞에 떠 있다.
+  state.z += FLY_SPEED * dt;
+
+  passGates(state);
+  if (state.phase === 'fly' && state.z >= state.bossAt) startBoss(state);
+  regenShield(state, dt);
+  shoot(state, dt);
+  rainbow(state, dt);
+  moveShots(state, dt);
+  moveFoes(state, dt);
+  moveStrikes(state, dt);
+  if (state.boss) stepBoss(state, state.boss, dt);
+  sweep(state);
+}
+
+function passGates(state: RunState): void {
+  for (const row of state.gates) {
+    if (row.passed || state.z < row.z) continue;
+    row.passed = true;
+    row.chosen = state.x < 0 ? 'left' : 'right';
+    const gate = row[row.chosen];
+    const before = flockSize(state.flock);
+    state.flock = applyGate(state.flock, gate);
+    // 새로 온 바위 용의 방패는 바로 찬다.
+    state.shield = Math.max(state.shield, Math.min(maxShield(state.flock), state.shield + 1));
+    state.events.push({ type: 'gate', side: row.chosen, gate, before, after: flockSize(state.flock) });
+  }
+}
+
+function regenShield(state: RunState, dt: number): void {
+  const cap = maxShield(state.flock);
+  if (state.shield >= cap) {
+    state.shield = cap;
+    state.shieldIn = SHIELD.regen;
+    return;
+  }
+  state.shieldIn -= dt;
+  if (state.shieldIn > 0) return;
+  state.shieldIn = SHIELD.regen;
+  state.shield += 1;
+}
+
+function shoot(state: RunState, dt: number): void {
+  for (const kind of KINDS) {
+    state.cooldown[kind] -= dt;
+    const count = state.flock[kind];
+    if (state.cooldown[kind] > 0) continue;
+    const weapon = WEAPON[kind];
+    state.cooldown[kind] += weapon.every;
+    if (state.cooldown[kind] < 0) state.cooldown[kind] = 0;
+    if (count <= 0) continue;
+    const total = count * weapon.damage;
+    const fire = (x: number, angle: number, damage: number): void => {
+      state.shots.push({
+        id: state.nextId++,
+        kind,
+        x,
+        z: state.z + 0.8,
+        vx: Math.sin(angle) * weapon.speed,
+        vz: Math.cos(angle) * weapon.speed + FLY_SPEED,
+        damage,
+        radius: weapon.radius,
+        left: weapon.range,
+      });
+    };
+    if (kind === 'fire') {
+      const rays = Math.min(FIRE_FAN.max, 2 + Math.floor(count / 2));
+      for (let i = 0; i < rays; i += 1) {
+        const at = rays === 1 ? 0 : i / (rays - 1) - 0.5;
+        fire(state.x + at * 0.8, at * FIRE_FAN.spread, (total * 1.5) / rays);
+      }
+    } else if (kind === 'bolt') {
+      const rows = Math.min(BOLT_ROWS.max, 1 + Math.floor(count / 4));
+      for (let i = 0; i < rows; i += 1) fire(state.x + (i - (rows - 1) / 2) * BOLT_ROWS.gap, 0, total / rows);
+    } else {
+      fire(state.x, 0, total);
+    }
+    state.events.push({ type: 'shoot', kind });
+  }
+}
+
+function rainbow(state: RunState, dt: number): void {
+  if (!rainbowReady(state.flock)) {
+    state.rainbowIn = RAINBOW.every;
+    return;
+  }
+  state.rainbowIn -= dt;
+  if (state.rainbowIn > 0) return;
+  // 앞에 아무도 없으면 모아 두었다가, 적이 보일 때 터뜨린다.
+  const near = state.foes.some((foe) => foe.kind !== 'egg' && foe.z > state.z && foe.z < state.z + RAINBOW.range * 0.6);
+  if (!near && !state.boss) {
+    state.rainbowIn = 0;
+    return;
+  }
+  state.rainbowIn = RAINBOW.every;
+  const damage = RAINBOW.damage + flockSize(state.flock) * RAINBOW.perDragon;
+  state.events.push({ type: 'rainbow' });
+  for (const foe of state.foes) {
+    if (foe.z > state.z - 1 && foe.z < state.z + RAINBOW.range) hurt(state, foe, damage);
+  }
+  if (state.boss) hurtBoss(state, state.boss, damage * 2);
+}
+
+function hurt(state: RunState, foe: Foe, damage: number): void {
+  if (foe.hp <= 0) return;
+  foe.hp -= damage;
+  if (foe.hp > 0) return;
+  if (foe.kind === 'egg' && foe.gift) {
+    const { kind, value } = foe.gift;
+    state.flock[kind] = Math.min(MAX_KIND, state.flock[kind] + value);
+    state.hatched += 1;
+    state.events.push({ type: 'hatch', kind, value, x: foe.x, z: foe.z });
+    return;
+  }
+  state.popped += 1;
+  state.events.push({ type: 'pop', foe: foe.kind, x: foe.x, z: foe.z });
+}
+
+function hurtBoss(state: RunState, boss: Boss, damage: number): void {
+  if (boss.hp <= 0) return;
+  boss.hp = Math.max(0, boss.hp - damage);
+  if (boss.hp > 0 || state.phase !== 'boss') return;
+  state.phase = 'won';
+  state.foes = [];
+  state.strikes = [];
+  state.events.push({ type: 'win' });
+}
+
+function moveShots(state: RunState, dt: number): void {
+  for (const shot of state.shots) {
+    const fromZ = shot.z;
+    shot.x += shot.vx * dt;
+    shot.z += shot.vz * dt;
+    shot.left -= (shot.vz - FLY_SPEED) * dt;
+    // 빠른 번개가 한 걸음에 적을 건너뛰지 않게, 지나온 길 전체로 맞았는지 본다.
+    let target: Foe | null = null;
+    for (const foe of state.foes) {
+      if (foe.hp <= 0) continue;
+      const reach = foe.radius + shot.radius;
+      if (Math.abs(foe.x - shot.x) > reach || foe.z < fromZ - reach || foe.z > shot.z + reach) continue;
+      if (!target || foe.z < target.z) target = foe;
+    }
+    if (target) {
+      shot.left = 0;
+      state.events.push({ type: 'hit', x: shot.x, z: target.z - target.radius * 0.6, kind: shot.kind });
+      if (shot.kind === 'rock') {
+        for (const foe of state.foes) {
+          if (Math.hypot(foe.x - target.x, foe.z - target.z) <= ROCK_SPLASH + foe.radius) hurt(state, foe, shot.damage);
+        }
+      } else hurt(state, target, shot.damage);
+      continue;
+    }
+    const boss = state.boss;
+    if (boss && boss.hp > 0 && Math.abs(boss.x - shot.x) < BOSS.radius + shot.radius && shot.z >= boss.z - BOSS.radius * 0.6) {
+      shot.left = 0;
+      state.events.push({ type: 'hit', x: shot.x, z: boss.z - BOSS.radius * 0.8, kind: shot.kind });
+      hurtBoss(state, boss, shot.damage);
+    }
+  }
+}
+
+function moveFoes(state: RunState, dt: number): void {
+  const half = flockHalfWidth(flockSize(state.flock));
+  for (const foe of state.foes) {
+    if (foe.hp <= 0) continue;
+    if (foe.kind === 'cloud' && (foe.awake || foe.z < state.z + SIGHT)) {
+      foe.z -= CLOUD_MOVE.forward * dt;
+      const gap = state.x - foe.x;
+      if (Math.abs(gap) > 0.1) foe.x += Math.sign(gap) * Math.min(Math.abs(gap), CLOUD_MOVE.side * dt);
+    }
+    const bite = FOE[foe.kind].bite;
+    if (bite === 0) continue;
+    // 돌섬은 보이는 것보다 조금 너그럽게 부딪힌다.
+    const reach = half * 0.8 + foe.radius * (foe.kind === 'stone' ? 0.85 : 1);
+    if (Math.abs(foe.x - state.x) > reach || Math.abs(foe.z - state.z) > foe.radius + 0.5) continue;
+    foe.hp = 0;
+    state.events.push({ type: 'pop', foe: foe.kind, x: foe.x, z: foe.z });
+    wound(state, bite, foe.x);
+    if (state.phase === 'lost') return;
+  }
+}
+
+/** 비행대가 다친다. 방패가 먼저 막고, 남은 만큼 가장 많은 갈래부터 한 마리씩 지쳐 떨어진다. */
+function wound(state: RunState, bite: number, x: number): void {
+  const blocked = Math.min(state.shield, bite);
+  if (blocked > 0) {
+    state.shield -= blocked;
+    state.events.push({ type: 'shield', x });
+  }
+  let left = bite - blocked;
+  let lost = 0;
+  while (left > 0 && flockSize(state.flock) > 0) {
+    const most = KINDS.reduce((a, b) => (state.flock[b] > state.flock[a] ? b : a));
+    state.flock[most] -= 1;
+    left -= 1;
+    lost += 1;
+  }
+  if (lost > 0) state.events.push({ type: 'lose', count: lost, x });
+  if (flockSize(state.flock) === 0) {
+    state.phase = 'lost';
+    state.events.push({ type: 'fail' });
+  }
+}
+
+function moveStrikes(state: RunState, dt: number): void {
+  const half = flockHalfWidth(flockSize(state.flock));
+  for (const strike of state.strikes) {
+    if (strike.wait === Infinity) {
+      // 길에 놓인 벼락은 비행대가 닿을 때에 맞춰 표시가 뜬다.
+      if (strike.z - state.z > FLY_SPEED * STRIKE.warn) continue;
+      strike.wait = STRIKE.warn;
+      state.events.push({ type: 'warn', x: strike.x, z: strike.z });
+      continue;
+    }
+    strike.wait -= dt;
+    if (strike.wait > 0) continue;
+    state.events.push({ type: 'strike', x: strike.x, z: strike.z });
+    if (Math.abs(strike.x - state.x) < STRIKE.radius + half * 0.55 && Math.abs(strike.z - state.z) < STRIKE.radius + 0.6) {
+      wound(state, STRIKE.bite, strike.x);
+      if (state.phase === 'lost') return;
+    }
+  }
+}
+
+function startBoss(state: RunState): void {
+  state.phase = 'boss';
+  const { hp, king } = state.def.boss;
+  state.boss = { hp, max: hp, king, x: 0, z: state.z + BOSS.far, t: 0, strikeIn: 2, cloudIn: 3, biteIn: 0 };
+  state.events.push({ type: 'boss' });
+}
+
+function stepBoss(state: RunState, boss: Boss, dt: number): void {
+  if (state.phase !== 'boss') return;
+  boss.t += dt;
+  const near = Math.min(1, boss.t / BOSS.approach);
+  boss.z = state.z + BOSS.far + (BOSS.near - BOSS.far) * near * near;
+  boss.x = Math.sin(boss.t * 0.7) * BOSS.sway;
+
+  boss.strikeIn -= dt;
+  if (boss.strikeIn <= 0) {
+    boss.strikeIn = BOSS.strikeEvery * (boss.king ? 0.8 : 1);
+    // 떨어질 때 비행대가 있을 자리의 앞뒤 거리에, 지금 있는 줄과 그 옆줄을 노린다.
+    const z = state.z + FLY_SPEED * STRIKE.warn;
+    const xs = [state.x];
+    if (boss.king || state.def.power > 0.9) xs.push(state.x > 0 ? state.x - 3.2 : state.x + 3.2);
+    for (const x of xs) {
+      state.strikes.push({ id: state.nextId++, x, z, wait: STRIKE.warn });
+      state.events.push({ type: 'warn', x, z });
+    }
+  }
+  boss.cloudIn -= dt;
+  if (boss.cloudIn <= 0) {
+    boss.cloudIn = BOSS.cloudEvery;
+    const count = boss.king ? 6 : 4;
+    const scale = state.def.power * (1 + state.def.waves.length * 0.3);
+    for (let i = 0; i < count; i += 1) {
+      addFoe(state, 'cloud', (state.random() * 2 - 1) * EDGE, boss.z - 2 + state.random() * 3, scale, true);
+    }
+  }
+  if (near >= 1) {
+    boss.biteIn -= dt;
+    if (boss.biteIn <= 0) {
+      boss.biteIn = BOSS.biteEvery;
+      wound(state, 1, state.x);
+    }
+  }
+}
+
+function sweep(state: RunState): void {
+  state.foes = state.foes.filter((foe) => foe.hp > 0 && foe.z > state.z - 6);
+  state.shots = state.shots.filter((shot) => shot.left > 0);
+  state.strikes = state.strikes.filter((strike) => strike.wait > 0 && strike.z > state.z - 6);
+}
+
+// ───────── 끝난 뒤 ─────────
+
+/** 판이 얼마나 나아갔는지(0~1). 대장은 마지막 4분의 1이다. */
+export function progressOf(state: RunState): number {
+  if (state.phase === 'won') return 1;
+  if (!state.boss) return Math.min(0.75, (state.z / state.bossAt) * 0.75);
+  return 0.75 + 0.25 * (1 - state.boss.hp / state.boss.max);
+}
+
+export function starsOf(state: RunState): number {
+  if (state.phase !== 'won') return 0;
+  const left = flockSize(state.flock);
+  return left >= state.def.stars[1] ? 3 : left >= state.def.stars[0] ? 2 : 1;
+}
+
+/** 점수: 깬 단계마다 100점. 못 깬 판은 앞 단계까지의 점수에 나아간 만큼(99점까지)을 더한다. */
+export function scoreOf(state: RunState): number {
+  if (state.phase === 'won') return state.stage * 100;
+  return (state.stage - 1) * 100 + Math.floor(progressOf(state) * 99);
+}

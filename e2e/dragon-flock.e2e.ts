@@ -1,0 +1,76 @@
+/**
+ * 아기 용 비행대의 화면 점검: 3D 화면이 그려지는지, 끌어서 날 수 있는지, 단계를 깨면 다음 단계가 열리고
+ * 앱을 다시 열어도 남아 있는지 본다.
+ */
+import './app-globals';
+import { expect, type Page } from '@playwright/test';
+import { SCENE } from '../src/config';
+import { DRAGON_SCENE } from '../src/games/dragon-flock/data';
+import { hiddenTexts, it, openApp, startScene, tapText, textPoint, waitForScene } from './app';
+
+const WAIT = { timeout: 20_000 } as const;
+
+interface DragonView {
+  phase: string;
+  run: { x: number; z: number; phase: string; boss: { hp: number } | null } | null;
+  view: { canvas: HTMLCanvasElement } | null;
+}
+
+const look = (page: Page): Promise<{ phase: string; x: number; z: number }> =>
+  page.evaluate((key) => {
+    const scene = window.__pocketArcade?.scene.getScene(key) as unknown as DragonView;
+    return { phase: scene.phase, x: scene.run?.x ?? 0, z: scene.run?.z ?? 0 };
+  }, DRAGON_SCENE);
+
+const openLobby = async (page: Page): Promise<void> => {
+  await startScene(page, DRAGON_SCENE);
+  await expect.poll(async () => (await look(page)).phase, WAIT).toBe('lobby');
+};
+
+it('아기 용 비행대: 3D 화면이 뜨고, 끌면 비행대가 따라오고, 깨면 다음 단계가 열린다', async ({ page }) => {
+  await openApp(page);
+  await openLobby(page);
+  expect(await hiddenTexts(page, DRAGON_SCENE), '준비 화면').toEqual([]);
+
+  await tapText(page, DRAGON_SCENE, '1단계 출발!');
+  await expect.poll(async () => (await look(page)).phase, WAIT).toBe('run');
+  // 3D 화면이 한 가지 색으로 비어 있지 않은지, 화면에 실제로 보이는 그림을 본다.
+  const shot = await page.locator('canvas').screenshot();
+  expect(shot.length, '하늘과 용이 그려져 있어야 한다').toBeGreaterThan(20_000);
+
+  const size = page.viewportSize();
+  if (!size) throw new Error('화면 크기를 모른다');
+  await page.mouse.move(size.width / 2, size.height * 0.7);
+  await page.mouse.down();
+  await page.mouse.move(size.width * 0.8, size.height * 0.7, { steps: 5 });
+  await expect.poll(async () => (await look(page)).x, WAIT).toBeGreaterThan(1.5);
+  await page.mouse.up();
+  await expect.poll(async () => (await look(page)).z, WAIT).toBeGreaterThan(1);
+  expect(await hiddenTexts(page, DRAGON_SCENE), '나는 동안').toEqual([]);
+
+  // 한 판을 끝까지 하면 오래 걸리므로, 대장을 걷어 낸 순간으로 넘긴다.
+  await page.evaluate((key) => {
+    const scene = window.__pocketArcade?.scene.getScene(key) as unknown as DragonView;
+    if (scene.run) scene.run.phase = 'won';
+  }, DRAGON_SCENE);
+  await waitForScene(page, SCENE.result);
+
+  await openApp(page);
+  await openLobby(page);
+  expect(await textPoint(page, DRAGON_SCENE, '2단계 출발!')).not.toBeNull();
+});
+
+it('아기 용 비행대: 3D를 못 쓰는 기기에서는 알려 주고 돌아갈 수 있다', async ({ page }) => {
+  await page.addInitScript(() => {
+    // Phaser의 화면은 문서에 붙은 캔버스를 쓴다. 이 게임이 따로 만든 캔버스에서만 WebGL2를 막는다.
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+      if (type === 'webgl2') return null;
+      return (original as (...args: unknown[]) => unknown).call(this, type, ...rest);
+    } as typeof original;
+  });
+  await openApp(page);
+  await startScene(page, DRAGON_SCENE);
+  await expect.poll(async () => (await look(page)).phase, WAIT).toBe('broken');
+  expect(await textPoint(page, DRAGON_SCENE, '이 기기에서는 3D 화면을 열 수 없어요')).not.toBeNull();
+});

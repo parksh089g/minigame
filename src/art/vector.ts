@@ -956,6 +956,45 @@ const ICONS: Record<string, Art> = {
       roundRect(c, 5, 26.500, 22, 3.600, 1.800, WHITE);
     },
   },
+  /** 아기 용 비행대: 날개를 편 민트색 아기 용의 얼굴 */
+  'icon-dragon': {
+    width: 32,
+    height: 32,
+    draw(c) {
+      for (const side of [-1, 1]) {
+        c.save();
+        c.translate(16, 17);
+        c.scale(side, 1);
+        c.fillStyle = '#3aa98a';
+        c.beginPath();
+        c.moveTo(5, 0);
+        c.lineTo(12, -8);
+        c.lineTo(15, 1);
+        c.lineTo(11.5, 0);
+        c.lineTo(10, 5);
+        c.lineTo(7, 3);
+        c.closePath();
+        c.fill();
+        c.fillStyle = '#fff3d6';
+        c.beginPath();
+        c.moveTo(3, -7);
+        c.lineTo(7, -13.5);
+        c.lineTo(8, -5);
+        c.closePath();
+        c.fill();
+        c.restore();
+      }
+      oval(c, 16, 17, 9.5, 9, '#6fd9b3');
+      oval(c, 16, 21, 6, 4, '#f1ffe6');
+      for (const x of [12, 20]) {
+        oval(c, x, 15, 1.5, 1.9, '#4a3545');
+        oval(c, x + 0.5, 14.3, 0.5, 0.5, WHITE);
+        oval(c, x < 16 ? 9.3 : 22.7, 18.5, 1.5, 1, '#ff9fae');
+      }
+      oval(c, 14.5, 20, 0.6, 0.6, '#4a3545');
+      oval(c, 17.5, 20, 0.6, 0.6, '#4a3545');
+    },
+  },
   /** 오목: 비스듬히 놓인 나무 판 위에 검은 돌과 흰 돌 */
   'icon-omok': {
     width: 32,
