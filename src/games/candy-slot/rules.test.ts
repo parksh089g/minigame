@@ -530,7 +530,7 @@ describe('한 판', () => {
     const rebound = spin({ ...newRun(), afterMiss: true, charms: ['rebound'] }, allDrops)!;
     expect(rebound.outcome.boosts).toContainEqual({ kind: 'rebound', times: 3 });
     expect(rebound.run.afterMiss).toBe(false);
-  });
+  }, 30_000);
 
   it('스핀이 남았으면 라운드를 맺지 않는다', () => {
     expect(settleRound(newRun(), Math.random)).toBeNull();

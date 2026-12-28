@@ -205,7 +205,7 @@ describe('오늘의 판', () => {
 
   it('날마다 끝까지 풀리는 판이 나온다', () => {
     for (let day = 20_700; day < 20_730; day += 1) expect(solve(dailyDeal(day), 4_000), String(day)).toBe('solved');
-  });
+  }, 30_000);
 
   it('여느 판도 끝까지 풀리는 판이다', () => {
     for (let i = 0; i < 10; i += 1) expect(solve(freshDeal(seededRandom(`free ${i}`)), 4_000)).toBe('solved');

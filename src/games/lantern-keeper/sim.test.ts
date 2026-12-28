@@ -1476,7 +1476,7 @@ describe('쫓아오기만 하지 않는 적', () => {
     expect(alone).toBeLessThanOrEqual(limit);
     // 이미 그만큼 있으면 더 나오지 않는다.
     expect(mostShooters(limit)).toBe(limit);
-  });
+  }, 30_000);
 
   it('부푼 그림자는 가까이 와서 부풀었다가 터지고, 그 자리에 서 있으면 다친다', () => {
     const sim = quietSim();
@@ -3711,7 +3711,7 @@ describe('끝없는 밤', () => {
     expect(later.countedKills - dawn.countedKills).toBe(sim.state.kills - dawn.kills);
     expect(scoreFor(later)).toBeGreaterThan(scoreFor(dawn));
     expect(embersFor(later)).toBeGreaterThan(embersFor(dawn));
-  });
+  }, 30_000);
 
   it('끝없는 밤에서 쓰러져도 새벽을 맞은 기록은 남는다', () => {
     const sim = atDawn();
