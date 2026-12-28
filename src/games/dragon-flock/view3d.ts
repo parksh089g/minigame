@@ -35,7 +35,8 @@ import {
   WebGLRenderer,
 } from 'three';
 import { FONT_FAMILY } from '../../config';
-import { EDGE, KIND_NAME, KINDS, PERK_NAME, PERKS, STRIKE, type FoeKind, type Kind, type Perk } from './data';
+import { EDGE, KIND_NAME, KINDS, PERK_NAME, PERKS, STAGES, STRIKE, type FoeKind, type Kind, type Perk } from './data';
+import { Isle, ISLE_DISTANCE, type IsleLayout } from './isle3d';
 import {
   bossGeometry,
   cloudGeometry,
@@ -225,6 +226,8 @@ export class View3d {
   private readonly roadTexture: CanvasTexture;
   private readonly sun: DirectionalLight;
   private readonly flat = new PlaneGeometry(1, 1);
+  /** 하늘섬 화면의 섬들. 처음 열 때 만든다. */
+  private islePlots: Isle | null = null;
   private gates: GateView[] = [];
   private readonly birds: Record<Kind, Bird[]> = { rock: [], fire: [], bolt: [] };
   private readonly flying: Spark[] = [];
@@ -418,14 +421,42 @@ export class View3d {
     this.dragons.fire.add(0, -0.95 + bob(2), 1.5, 1.2, [0.1, Math.PI + sway, 0]);
     this.dragons.bolt.add(1.95, -0.35 + bob(3), 0.6, 1.2, [0.1, Math.PI - 0.35 + sway, 0]);
     this.endAll();
-    this.road.visible = false;
-    this.shield.visible = false;
-    this.wave.visible = false;
-    for (const boss of this.bosses) boss.visible = false;
+    this.hideRun();
+    if (this.islePlots) this.islePlots.group.visible = false;
     this.camera.position.set(0, 1.4, 13.5);
     // 짧은 화면에서는 아래의 단계 칸이 용을 가리므로 그만큼 위로 올려 보인다.
     this.camera.lookAt(0, 0.35 - Math.max(0, this.camera.aspect - 0.47) * 13, 0);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  // ───────── 하늘섬 ─────────
+
+  get isle(): Isle {
+    this.islePlots ??= new Isle(this.scene, STAGES.length);
+    return this.islePlots;
+  }
+
+  /** 하늘섬 화면. 섬의 자리는 화면의 좌표로 받는다(위에 얹는 버튼과 맞추려고). */
+  renderIsle(time: number, dt: number, layout: IsleLayout, sky: number): void {
+    clock.value = time;
+    this.setSky(sky);
+    this.beginAll();
+    this.scroll += 0.02;
+    this.scenery(false);
+    this.endAll();
+    this.hideRun();
+    this.isle.group.visible = true;
+    this.isle.update(time, dt, layout, Math.tan(((this.camera.fov / 2) * Math.PI) / 180) * ISLE_DISTANCE);
+    this.camera.position.set(0, 0, ISLE_DISTANCE);
+    this.camera.lookAt(0, 0, 0);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private hideRun(): void {
+    this.road.visible = false;
+    this.shield.visible = false;
+    this.wave.visible = false;
+    for (const boss of this.bosses) boss.visible = false;
   }
 
   // ───────── 판 ─────────
@@ -470,6 +501,7 @@ export class View3d {
 
   render(state: RunState, dt: number): void {
     clock.value += dt;
+    if (this.islePlots) this.islePlots.group.visible = false;
     this.beginAll();
     this.scroll = state.z;
     this.scenery();
@@ -517,7 +549,7 @@ export class View3d {
   }
 
   /** 아래에 깔린 구름바다와 길 옆의 하늘섬. 되풀이되는 자리를 흘려보낸다. */
-  private scenery(): void {
+  private scenery(withIslands = true): void {
     const puff = tempColorOf(MOODS[Math.max(0, this.mood)].puff);
     const span = 104;
     for (let i = 0; i < 84; i += 1) {
@@ -525,6 +557,7 @@ export class View3d {
       const z = -84 + ((i * (span / 84) * 5.3 + this.scroll * 0.8) % span);
       this.puffs.add(lane * 2.9, -8.4 - ((i * 13) % 5) * 0.5, z, 1.9 + ((i * 7) % 5) * 0.3, [0, i, 0], puff);
     }
+    if (!withIslands) return;
     for (let i = 0; i < 10; i += 1) {
       const side = i % 2 === 0 ? -1 : 1;
       const z = -88 + ((i * 11 + this.scroll) % 110);

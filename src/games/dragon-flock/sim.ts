@@ -23,6 +23,7 @@ import {
   PERK_STEP,
   PERKS,
   RAINBOW,
+  RESIDENT_CANDY,
   ROCK_SPLASH,
   SEGMENT,
   SHIELD,
@@ -775,8 +776,8 @@ export function scoreOf(state: RunState): number {
   return (state.stage - 1) * 100 + Math.floor(progressOf(state) * 99);
 }
 
-/** 이 판에서 받는 별사탕. first는 이 단계를 처음 깼는지이고, 못 깬 판도 나아간 만큼 받는다. */
-export function candyOf(state: RunState, first: boolean): number {
+/** 이 판에서 받는 별사탕. first는 이 단계를 처음 깼는지, residents는 하늘섬에 돌아온 주민의 수이고, 못 깬 판도 나아간 만큼 받는다. */
+export function candyOf(state: RunState, first: boolean, residents = 0): number {
   const full = 40 + state.stage * 10;
   const base = state.endless
     ? segmentsOf(state) * 10
@@ -785,5 +786,7 @@ export function candyOf(state: RunState, first: boolean): number {
         ? full
         : full / 2
       : (full / 4) * progressOf(state);
-  return Math.round(base * (1 + state.nests.candy * NEST_STEP.candy));
+  // 주민의 별사탕은 바로 지는 것으로 모을 수 없게, 못 깬 판에서는 나아간 만큼만 준다.
+  const share = state.endless ? Math.min(1, segmentsOf(state) / 3) : progressOf(state);
+  return Math.round(base * (1 + state.nests.candy * NEST_STEP.candy) + residents * RESIDENT_CANDY * share);
 }

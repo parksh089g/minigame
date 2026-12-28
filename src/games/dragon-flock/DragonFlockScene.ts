@@ -41,7 +41,8 @@ import {
   type RunState,
   type SimEvent,
 } from './sim';
-import { canBuy, dragonStore, endlessOpen, openStage, withStars } from './store';
+import { buildIsle, isleLayout } from './isle';
+import { canBuy, dragonStore, endlessOpen, openStage, residentsOf, villageReady, withStars } from './store';
 import type { View3d } from './view3d';
 import { buildVillage } from './village';
 
@@ -51,11 +52,11 @@ export interface DragonStart {
   stage?: number;
   /** 준비 화면을 건너뛰고 그 단계를 바로 시작한다(결과 화면의 "다음 단계로"). */
   go?: boolean;
-  /** 용 마을을 바로 연다(허브 카드의 "강화 가능"). */
-  village?: boolean;
+  /** 하늘섬을 바로 연다(허브 카드의 "강화 가능", 새 섬을 되찾은 뒤). 'nests'면 용 마을의 둥지까지 연다. */
+  village?: boolean | 'nests';
 }
 
-type Phase = 'loading' | 'broken' | 'lobby' | 'village' | 'run' | 'over';
+type Phase = 'loading' | 'broken' | 'lobby' | 'isle' | 'village' | 'run' | 'over';
 
 const TEXTURE_KEY = 'dragon-flock-view';
 const STEP = 1 / 60;
@@ -157,7 +158,8 @@ export class DragonFlockScene extends MiniGameScene {
         const open = openStage(dragonStore.data);
         this.stage = Math.max(1, Math.min(open, data.stage ?? open));
         music.play(SKY_SONG, { resume: true });
-        if (data.village) this.openVillage();
+        if (data.village === 'nests') this.openVillage();
+        else if (data.village) this.openIsle();
         else {
           this.openLobby();
           if (data.go) this.startRun();
@@ -237,6 +239,49 @@ export class DragonFlockScene extends MiniGameScene {
     return draw;
   }
 
+  /** 하늘섬. 되찾은 섬을 보고, 집을 고치고, 바로 다음 단계로 떠난다. */
+  private openIsle(): void {
+    const view = this.view;
+    if (!view) return;
+    this.clearLobby();
+    this.phase = 'isle';
+    view.reset(this.stage);
+    const { height } = this.scale;
+    const keep = <T extends { destroy(): void }>(item: T): T => {
+      this.lobby.push(item);
+      return item;
+    };
+    keep(this.addBackButton(() => this.openLobby()));
+    const refresh = this.addCandyCount(keep);
+    const nests = keep(
+      new PixelButton(this, {
+        x: 14,
+        y: height - 50,
+        width: 68,
+        height: 36,
+        label: '용 마을',
+        onTap: () => this.openVillage(),
+      }).setDepth(DEPTH.hud),
+    );
+    const draw = (): void => {
+      nests.setStyle(NESTS.some((nest) => canBuy(dragonStore.data, nest)) ? 'pink' : 'neutral');
+      refresh();
+    };
+    draw();
+    keep(
+      new PixelButton(this, {
+        x: 88,
+        y: height - 50,
+        width: GAME_WIDTH - 88 - 14,
+        height: 36,
+        label: `${this.stage}단계 출발!`,
+        style: 'green',
+        onTap: () => this.startRun(),
+      }).setDepth(DEPTH.hud),
+    );
+    buildIsle(this, view.isle, DEPTH.hud, keep, draw);
+  }
+
   /** 용 마을. 준비 화면의 하늘은 그대로 두고 위의 것만 바꾼다. */
   private openVillage(): void {
     this.clearLobby();
@@ -246,7 +291,7 @@ export class DragonFlockScene extends MiniGameScene {
       this.lobby.push(item);
       return item;
     };
-    keep(this.addBackButton(() => this.openLobby()));
+    keep(this.addBackButton(() => this.openIsle()));
     const refresh = this.addCandyCount(keep);
     buildVillage(this, DEPTH.hud, keep, refresh);
   }
@@ -360,23 +405,24 @@ export class DragonFlockScene extends MiniGameScene {
         onTap: () => this.startRun(),
       }).setDepth(DEPTH.hud),
     );
-    const ready = NESTS.some((nest) => canBuy(meta, nest));
+    const ready = villageReady(meta);
     keep(
       new PixelButton(this, {
         x: 14,
         y: height - 50,
         width: 68,
         height: 36,
-        label: '용 마을',
+        label: '하늘섬',
         style: ready ? 'pink' : 'neutral',
-        onTap: () => this.openVillage(),
+        onTap: () => this.openIsle(),
       }).setDepth(DEPTH.hud),
     );
   }
 
   override onBackRequest(): void {
     if (this.phase === 'run') this.pauseGame();
-    else if (this.phase === 'village') this.openLobby();
+    else if (this.phase === 'village') this.openIsle();
+    else if (this.phase === 'isle') this.openLobby();
     else if (this.phase !== 'over') fadeToScene(this, homeScene());
   }
 
@@ -393,7 +439,7 @@ export class DragonFlockScene extends MiniGameScene {
   // ───────── 판 ─────────
 
   private startRun(endless = false): void {
-    if (this.phase !== 'lobby') return;
+    if (this.phase !== 'lobby' && this.phase !== 'isle') return;
     this.clearLobby();
     this.phase = 'run';
     this.playing = true;
@@ -546,6 +592,12 @@ export class DragonFlockScene extends MiniGameScene {
     const dt = Math.min(0.1, delta / 1000);
     this.watchSpeed(delta);
     music.tick();
+    if (this.phase === 'isle') {
+      this.lobbyTime += dt;
+      view.renderIsle(this.lobbyTime, dt, isleLayout(this.scale.height), 0);
+      this.showView();
+      return;
+    }
     if (this.phase === 'lobby' || this.phase === 'village') {
       this.lobbyTime += dt;
       view.renderLobby(this.lobbyTime, this.stage);
@@ -669,7 +721,7 @@ export class DragonFlockScene extends MiniGameScene {
     const won = state.phase === 'won';
     const stars = starsOf(state);
     const first = won && dragonStore.data.stars[state.stage - 1] === 0;
-    const candy = candyOf(state, first);
+    const candy = candyOf(state, first, residentsOf(dragonStore.data));
     // 처음으로 무언가 올릴 수 있게 된 때 한 번은 용 마을로 이끈다.
     const fresh = NESTS.every((nest) => dragonStore.data.nests[nest] === 0);
     dragonStore.update((meta) => {
@@ -677,8 +729,11 @@ export class DragonFlockScene extends MiniGameScene {
       return { ...next, candy: next.candy + candy };
     });
     const last = state.stage >= STAGES.length;
-    if (fresh && NESTS.some((nest) => canBuy(dragonStore.data, nest))) {
-      this.after = { start: { village: true, stage: won && !last ? state.stage + 1 : state.stage }, label: '용 마을 가기' };
+    if (first) {
+      // 섬 한 조각을 되찾았으니, 되살아나는 것을 보고 거기서 바로 다음 단계로 떠난다.
+      this.after = { start: { village: true, stage: last ? state.stage : state.stage + 1 }, label: '하늘섬으로' };
+    } else if (fresh && NESTS.some((nest) => canBuy(dragonStore.data, nest))) {
+      this.after = { start: { village: 'nests', stage: state.stage }, label: '용 마을 가기' };
     } else if (won && !last) this.after = { start: { stage: state.stage + 1, go: true }, label: '다음 단계로' };
     else this.after = { start: { stage: state.stage } };
     if (won) {
@@ -707,7 +762,7 @@ export class DragonFlockScene extends MiniGameScene {
   /** 끝없는 비행의 끝. 단계의 점수와 뜻이 달라서 최고 기록과 랭킹에는 넣지 않고, 이 게임 안에만 남긴다. */
   private endEndless(state: RunState): void {
     const far = segmentsOf(state);
-    const candy = candyOf(state, false);
+    const candy = candyOf(state, false, residentsOf(dragonStore.data));
     const best = Math.max(far, dragonStore.data.endless);
     const record = far > dragonStore.data.endless;
     dragonStore.update((meta) => ({ ...meta, candy: meta.candy + candy, endless: Math.max(meta.endless, far) }));

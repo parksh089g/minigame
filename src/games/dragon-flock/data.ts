@@ -184,6 +184,30 @@ export const NEST_STEP = { shield: 1, power: 0.08, dragons: 1, candy: 0.1 } as c
 /** 알 품는 곳이 더해 주는 용의 차례 */
 export const HATCH_ORDER: readonly Kind[] = ['bolt', 'fire', 'rock', 'bolt', 'fire'];
 
+// ───────── 하늘섬 ─────────
+
+/** 하늘섬에 돌아오는 주민. 단계 하나가 섬 한 조각이고, 그 섬의 집을 고치면 주민이 돌아온다. */
+export interface Resident {
+  name: string;
+  /** 섬을 누르면 하는 말 */
+  words: string;
+}
+export const RESIDENTS: readonly Resident[] = [
+  { name: '토끼 토리', words: '돌아왔어요!' },
+  { name: '오리 뽀동', words: '물이 맑아요' },
+  { name: '고양이 나비', words: '햇볕이 좋아요' },
+  { name: '곰 두리', words: '꿀이 가득해요' },
+  { name: '여우 단풍', words: '바람이 시원해요' },
+  { name: '펭귄 포포', words: '눈사람 만들래요?' },
+  { name: '양 몽실', words: '구름이 하얘요' },
+  { name: '너구리 도담', words: '별이 잘 보여요' },
+];
+
+/** index번째 섬의 집을 고치는 값 */
+export const homeCost = (index: number): number => 20 * (index + 1);
+/** 돌아온 주민 한 명이 판마다 더해 주는 별사탕 */
+export const RESIDENT_CANDY = 3;
+
 /** 대장: 앞에서 좌우로 떠다니며 천천히 다가온다. 끝까지 다가오면 비행대가 계속 다친다. */
 export const BOSS = {
   far: 17,

@@ -22,7 +22,7 @@ import {
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Kind, Perk } from './data';
 
-type Vec = readonly [number, number, number];
+export type Vec = readonly [number, number, number];
 
 interface PartOptions {
   at?: Vec;
@@ -33,7 +33,7 @@ interface PartOptions {
 }
 
 /** 도형 하나를 옮기고 색을 입혀 합칠 수 있는 조각으로 만든다. */
-function part(source: BufferGeometry, color: string, options: PartOptions = {}): BufferGeometry {
+export function part(source: BufferGeometry, color: string, options: PartOptions = {}): BufferGeometry {
   const geometry = source.index ? source.toNonIndexed() : source.clone();
   source.dispose();
   const scale = options.scale ?? 1;
@@ -50,7 +50,7 @@ function part(source: BufferGeometry, color: string, options: PartOptions = {}):
   return geometry;
 }
 
-function merge(parts: BufferGeometry[]): BufferGeometry {
+export function merge(parts: BufferGeometry[]): BufferGeometry {
   const merged = mergeGeometries(parts);
   for (const piece of parts) piece.dispose();
   return merged;

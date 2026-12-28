@@ -5,7 +5,7 @@
  */
 import { createStore, get, set, type UseStore } from 'idb-keyval';
 import { registerSavePart } from '../../core/bundle';
-import { DRAGON_GAME_ID, ENDLESS_OPEN, NEST_MAX, NESTS, NO_NESTS, nestCost, STAGES, type Nest } from './data';
+import { DRAGON_GAME_ID, ENDLESS_OPEN, NEST_MAX, NESTS, NO_NESTS, homeCost, nestCost, STAGES, type Nest } from './data';
 
 export interface DragonMeta {
   /** 단계마다 받은 가장 많은 별(0이면 아직 깨지 못함). 첫 칸이 1단계다. */
@@ -16,10 +16,14 @@ export interface DragonMeta {
   nests: Record<Nest, number>;
   /** 끝없는 비행에서 가장 멀리 간 구간 수 */
   endless: number;
+  /** 섬마다 집을 고쳤는지(1이면 주민이 돌아왔다). 첫 칸이 1단계의 섬이다. */
+  homes: number[];
+  /** 되살아나는 모습을 이미 본 섬의 수 */
+  seen: number;
 }
 
 export function createMeta(): DragonMeta {
-  return { stars: STAGES.map(() => 0), candy: 0, nests: { ...NO_NESTS }, endless: 0 };
+  return { stars: STAGES.map(() => 0), candy: 0, nests: { ...NO_NESTS }, endless: 0, homes: STAGES.map(() => 0), seen: 0 };
 }
 
 const countOf = (value: unknown, most: number): number =>
@@ -29,7 +33,7 @@ const countOf = (value: unknown, most: number): number =>
 export function normalizeMeta(raw: unknown): DragonMeta {
   const meta = createMeta();
   if (typeof raw !== 'object' || raw === null) return meta;
-  const from = raw as { stars?: unknown; candy?: unknown; nests?: unknown; endless?: unknown };
+  const from = raw as { stars?: unknown; candy?: unknown; nests?: unknown; endless?: unknown; homes?: unknown; seen?: unknown };
   if (Array.isArray(from.stars)) {
     for (let i = 0; i < meta.stars.length; i += 1) {
       const value = countOf(from.stars[i], 3);
@@ -42,13 +46,41 @@ export function normalizeMeta(raw: unknown): DragonMeta {
   if (typeof from.nests === 'object' && from.nests !== null) {
     for (const nest of NESTS) meta.nests[nest] = countOf((from.nests as Record<string, unknown>)[nest], NEST_MAX);
   }
+  const revived = clearedCount(meta);
+  // 먹구름이 덮인 섬의 집은 고칠 수 없다.
+  if (Array.isArray(from.homes)) meta.homes = meta.homes.map((_, i) => (i < revived ? countOf((from.homes as unknown[])[i], 1) : 0));
+  meta.seen = countOf(from.seen, revived);
   return meta;
+}
+
+/** 깬 단계의 수. 색을 되찾은 섬의 수이기도 하다. */
+export function clearedCount(meta: DragonMeta): number {
+  return meta.stars.filter((count) => count > 0).length;
+}
+
+/** 하늘섬에 돌아온 주민의 수 */
+export function residentsOf(meta: DragonMeta): number {
+  return meta.homes.filter((home) => home > 0).length;
+}
+
+export function canFix(meta: DragonMeta, index: number): boolean {
+  return meta.stars[index] > 0 && meta.homes[index] === 0 && meta.candy >= homeCost(index);
+}
+
+/** 집을 고쳐 주민을 부른다. 별사탕이 모자라거나 이미 고쳤으면 그대로다. */
+export function fixHome(meta: DragonMeta, index: number): DragonMeta {
+  if (!canFix(meta, index)) return meta;
+  return { ...meta, candy: meta.candy - homeCost(index), homes: meta.homes.map((home, i) => (i === index ? 1 : home)) };
+}
+
+/** 용 마을에서 지금 할 일이 있는지: 올릴 둥지, 고칠 집 */
+export function villageReady(meta: DragonMeta): boolean {
+  return NESTS.some((nest) => canBuy(meta, nest)) || meta.homes.some((_, i) => canFix(meta, i));
 }
 
 /** 할 수 있는 가장 높은 단계 */
 export function openStage(meta: DragonMeta): number {
-  const cleared = meta.stars.filter((count) => count > 0).length;
-  return Math.min(STAGES.length, cleared + 1);
+  return Math.min(STAGES.length, clearedCount(meta) + 1);
 }
 
 /** 단계를 깬 기록을 넣는다. 별은 더 많이 받았을 때만 바뀐다. */

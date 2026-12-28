@@ -27,7 +27,7 @@ const openLobby = async (page: Page): Promise<void> => {
   await expect.poll(async () => (await look(page)).phase, WAIT).toBe('lobby');
 };
 
-it('아기 용 비행대: 3D 화면이 뜨고, 끌면 비행대가 따라오고, 깨면 용 마을에서 강해지고 다음 단계가 열린다', async ({ page }) => {
+it('아기 용 비행대: 3D 화면이 뜨고, 끌면 비행대가 따라오고, 깨면 하늘섬이 되살아나고 다음 단계가 열린다', async ({ page }) => {
   await openApp(page);
   await openLobby(page);
   expect(await hiddenTexts(page, DRAGON_SCENE), '준비 화면').toEqual([]);
@@ -55,22 +55,28 @@ it('아기 용 비행대: 3D 화면이 뜨고, 끌면 비행대가 따라오고,
   }, DRAGON_SCENE);
   await waitForScene(page, SCENE.result);
 
-  // 처음 받은 별사탕으로 바로 건물 하나를 올릴 수 있어서, 결과 화면이 용 마을로 이끈다.
-  await expect.poll(() => textPoint(page, SCENE.result, '용 마을 가기'), WAIT).not.toBeNull();
+  // 섬 한 조각을 되찾았으므로 결과 화면이 하늘섬으로 이끈다. 집을 고치면 주민이 돌아온다.
+  await expect.poll(() => textPoint(page, SCENE.result, '하늘섬으로'), WAIT).not.toBeNull();
   await page.waitForTimeout(500);
-  await tapText(page, SCENE.result, '용 마을 가기');
-  await expect.poll(async () => (await look(page)).phase, WAIT).toBe('village');
-  await expect.poll(() => hiddenTexts(page, DRAGON_SCENE), { ...WAIT, message: '용 마을' }).toEqual([]);
+  await tapText(page, SCENE.result, '하늘섬으로');
+  await expect.poll(async () => (await look(page)).phase, WAIT).toBe('isle');
   expect(await textPoint(page, DRAGON_SCENE, '50'), '받은 별사탕').not.toBeNull();
-  await tapText(page, DRAGON_SCENE, '40');
-  await expect.poll(() => textPoint(page, DRAGON_SCENE, '10'), { ...WAIT, message: '건물을 올리고 남은 별사탕' }).not.toBeNull();
+  await expect.poll(() => textPoint(page, DRAGON_SCENE, '고치기 20'), { ...WAIT, message: '되살아난 섬의 부서진 집' }).not.toBeNull();
+  expect(await hiddenTexts(page, DRAGON_SCENE), '하늘섬').toEqual([]);
+  await tapText(page, DRAGON_SCENE, '고치기 20');
+  await expect.poll(() => textPoint(page, DRAGON_SCENE, '토끼 토리'), { ...WAIT, message: '돌아온 주민' }).not.toBeNull();
+  expect(await textPoint(page, DRAGON_SCENE, '30'), '집을 고치고 남은 별사탕').not.toBeNull();
+  await tapText(page, DRAGON_SCENE, '용 마을');
+  await expect.poll(async () => (await look(page)).phase, WAIT).toBe('village');
 
   await openApp(page);
   await openLobby(page);
   expect(await textPoint(page, DRAGON_SCENE, '2단계 출발!')).not.toBeNull();
+  await tapText(page, DRAGON_SCENE, '하늘섬');
+  await expect.poll(() => textPoint(page, DRAGON_SCENE, '토끼 토리'), { ...WAIT, message: '다시 열어도 있는 주민' }).not.toBeNull();
 });
 
-it('아기 용 비행대: 4단계를 깬 저장이면 끝없는 비행이 열리고, 허브 카드가 용 마을을 바로 연다', async ({ page }) => {
+it('아기 용 비행대: 4단계를 깬 저장이면 끝없는 비행이 열리고, 허브 카드가 하늘섬을 바로 연다', async ({ page }) => {
   await openApp(page);
   await page.evaluate(
     () =>
@@ -91,8 +97,15 @@ it('아기 용 비행대: 4단계를 깬 저장이면 끝없는 비행이 열리
   await openApp(page);
   await tapText(page, SCENE.hub, '아기 용 비행대');
   await waitForScene(page, DRAGON_SCENE);
+  await expect.poll(async () => (await look(page)).phase, WAIT).toBe('isle');
+  await expect.poll(() => textPoint(page, DRAGON_SCENE, '고치기 80'), { ...WAIT, message: '차례로 되살아난 섬들' }).not.toBeNull();
+  expect(await hiddenTexts(page, DRAGON_SCENE), '하늘섬').toEqual([]);
+  await tapText(page, DRAGON_SCENE, '용 마을');
   await expect.poll(async () => (await look(page)).phase, WAIT).toBe('village');
+  await page.waitForTimeout(200);
   expect(await hiddenTexts(page, DRAGON_SCENE), '용 마을').toEqual([]);
+  await tapText(page, DRAGON_SCENE, '40');
+  await expect.poll(() => textPoint(page, DRAGON_SCENE, '460'), { ...WAIT, message: '건물을 올리고 남은 별사탕' }).not.toBeNull();
 
   await openLobby(page);
   await page.waitForTimeout(400);

@@ -1,0 +1,304 @@
+/**
+ * 하늘섬의 3D 모양과 움직임: 단계마다 섬 한 조각이 떠 있고, 먹구름이 덮인 섬은 잿빛이다.
+ * 단계를 깨면 구름이 걷히며 가운데부터 색이 번지고, 집을 고치면 주민이 나와 산다.
+ * 자리는 화면의 논리 좌표(px)로 받아서, 위에 얹는 버튼과 늘 맞는다.
+ */
+import {
+  BoxGeometry,
+  BufferGeometry,
+  ConeGeometry,
+  CylinderGeometry,
+  Group,
+  Mesh,
+  MeshLambertMaterial,
+  Scene,
+  SphereGeometry,
+  TorusGeometry,
+} from 'three';
+import { cloudGeometry, merge, part, type Vec } from './models';
+
+/** 화면에서 섬이 놓일 자리와 크기(px) */
+export interface IsleSpot {
+  x: number;
+  y: number;
+}
+export interface IsleLayout {
+  spots: readonly IsleSpot[];
+  /** 섬 하나의 가로 폭(px) */
+  size: number;
+  width: number;
+  height: number;
+}
+
+/** 섬 하나의 모습 */
+export interface PlotLook {
+  revived: boolean;
+  home: boolean;
+}
+
+/** 카메라에서 섬까지의 거리와, 세로로 보이는 각도의 절반(view3d의 카메라와 같다) */
+export const ISLE_DISTANCE = 16;
+/** 섬의 폭(세계 단위). 크기를 맞출 때 쓴다. */
+const PLOT_WIDTH = 3.9;
+/** 색이 다 번지는 데 걸리는 시간과, 집이 솟는 시간(초) */
+const REVIVE_TIME = 1.3;
+const BUILD_TIME = 0.5;
+
+const ROOFS = ['#ff8f8f', '#6fc3ff', '#ffb35c', '#8a6bd1', '#ff7a5c', '#5fa8e8', '#ff9fc4', '#4fb39a'] as const;
+
+const ball = (detail = 9): SphereGeometry => new SphereGeometry(1, detail, Math.max(6, Math.round(detail * 0.7)));
+
+/** 섬의 땅. 여덟 섬이 조금씩 다르게 나무, 꽃, 연못, 눈을 놓는다. */
+function landGeometry(index: number): BufferGeometry {
+  const snow = index === 5;
+  const grass = snow ? '#eef6ff' : ['#92d67c', '#8ed6a0', '#b6dc7a', '#86cf86', '#d9b45f', '#eef6ff', '#a4dd8c', '#7fc8a4'][index];
+  const light = snow ? '#ffffff' : ['#b0e596', '#b2ebc0', '#d2ee9c', '#a8e2a2', '#efcf84', '#ffffff', '#c6efac', '#a2dfc0'][index];
+  const parts = [
+    part(new CylinderGeometry(1.75, 1, 0.8, 10), '#c79a78', { at: [0, -0.45, 0] }),
+    part(new ConeGeometry(1, 1, 9), '#a97d61', { at: [0, -1.2, 0], turn: [Math.PI, 0, 0], scale: [1, 0.8, 1] }),
+    part(ball(14), grass, { scale: [1.9, 0.32, 1.9] }),
+    part(ball(8), light, { at: [0.75, 0.14, 0.85], scale: [0.62, 0.2, 0.5] }),
+  ];
+  const tree = (x: number, z: number, s: number, color: string, pine = false): void => {
+    parts.push(
+      part(new CylinderGeometry(0.09, 0.12, 0.5, 5), '#9a6b4b', { at: [x, 0.5 * s, z], scale: s }),
+      pine
+        ? part(new ConeGeometry(0.46, 1.2, 7), color, { at: [x, 1.2 * s, z], scale: s })
+        : part(ball(8), color, { at: [x, 1.08 * s, z], scale: [0.5 * s, 0.56 * s, 0.5 * s] }),
+    );
+  };
+  const flower = (x: number, z: number, color: string): void => {
+    parts.push(part(ball(6), color, { at: [x, 0.34, z], scale: [0.13, 0.1, 0.13] }), part(ball(5), '#fff3a8', { at: [x, 0.42, z], scale: 0.055 }));
+  };
+  if (index === 1) {
+    // 오리의 연못
+    parts.push(part(ball(12), '#7fd0f5', { at: [0.85, 0.2, 0.75], scale: [0.72, 0.12, 0.52] }));
+    tree(-1.25, 0.45, 0.8, '#5fbf86');
+  } else if (index === 3) {
+    // 곰의 벌통
+    parts.push(
+      part(ball(8), '#ffcf5c', { at: [1.15, 0.5, 0.45], scale: [0.3, 0.32, 0.3] }),
+      part(new TorusGeometry(0.29, 0.04, 5, 12), '#e0a02e', { at: [1.15, 0.5, 0.45], turn: [Math.PI / 2, 0, 0] }),
+    );
+    tree(-1.2, 0.3, 1, '#4fae72');
+  } else if (snow) {
+    tree(-1.2, 0.3, 0.9, '#8fc4c0', true);
+    tree(1.3, -0.2, 0.75, '#a4d4d0', true);
+  } else if (index === 4) {
+    tree(-1.2, 0.3, 0.95, '#ff9a4a');
+    tree(1.3, -0.2, 0.8, '#ff7a5c');
+  } else if (index === 7) {
+    tree(-1.2, 0.2, 0.95, '#3f9a78', true);
+    tree(1.3, -0.1, 0.8, '#57b08a', true);
+  } else tree(-1.2, 0.35, 0.95, index === 2 ? '#ffb0c4' : '#5fbf86');
+  if (!snow && index !== 1) {
+    flower(0.35, 1.35, index % 2 === 0 ? '#ff9fb5' : '#ffffff');
+    flower(-0.55, 1.4, index % 2 === 0 ? '#ffffff' : '#c9a6ff');
+  }
+  return merge(parts);
+}
+
+const HOUSE: Vec = [0.1, 0, -0.45];
+
+function houseGeometry(index: number): BufferGeometry {
+  const [x, , z] = HOUSE;
+  const roof = ROOFS[index];
+  return merge([
+    part(new BoxGeometry(1.25, 0.95, 1), '#fff4df', { at: [x, 0.7, z] }),
+    part(new ConeGeometry(1, 1, 4), roof, { at: [x, 1.6, z], turn: [0, Math.PI / 4, 0], scale: [1.18, 0.9, 1.1] }),
+    part(new BoxGeometry(0.2, 0.45, 0.2), '#d9a184', { at: [x + 0.42, 1.72, z - 0.1] }),
+    part(new BoxGeometry(0.3, 0.52, 0.06), '#b57b52', { at: [x - 0.25, 0.5, z + 0.51] }),
+    part(ball(5), '#ffd95e', { at: [x - 0.16, 0.5, z + 0.56], scale: 0.035 }),
+    part(new BoxGeometry(0.32, 0.3, 0.06), '#8fd0ff', { at: [x + 0.28, 0.76, z + 0.51] }),
+    part(new BoxGeometry(0.4, 0.08, 0.12), roof, { at: [x + 0.28, 0.57, z + 0.54] }),
+  ]);
+}
+
+/** 부서진 집: 벽은 낮고 지붕은 반쯤 내려앉았으며 판자가 흩어져 있다. */
+function ruinGeometry(index: number): BufferGeometry {
+  const [x, , z] = HOUSE;
+  return merge([
+    part(new BoxGeometry(0.5, 0.75, 1), '#e8dcc6', { at: [x - 0.38, 0.55, z] }),
+    part(new BoxGeometry(0.75, 0.32, 0.9), '#dccfb8', { at: [x + 0.25, 0.36, z] }),
+    part(new ConeGeometry(1, 1, 4), ROOFS[index], { at: [x + 0.18, 0.86, z + 0.05], turn: [0.1, Math.PI / 4, -0.5], scale: [0.9, 0.5, 0.85] }),
+    part(new BoxGeometry(0.75, 0.08, 0.16), '#b57b52', { at: [x + 0.55, 0.36, z + 0.85], turn: [0, 0.5, 0.12] }),
+    part(new BoxGeometry(0.6, 0.08, 0.14), '#a06b45', { at: [x - 0.35, 0.36, z + 0.9], turn: [0, -0.7, 0] }),
+    part(new BoxGeometry(0.14, 0.6, 0.08), '#a06b45', { at: [x - 0.32, 0.6, z + 0.54], turn: [0, 0, 0.8] }),
+    part(new BoxGeometry(0.14, 0.6, 0.08), '#a06b45', { at: [x - 0.32, 0.6, z + 0.55], turn: [0, 0, -0.8] }),
+  ]);
+}
+
+type Ears = 'long' | 'none' | 'point' | 'round' | 'curl';
+const FOLK: ReadonlyArray<{ body: string; belly: string; ears: Ears; nose: string; beak?: boolean; mask?: string }> = [
+  { body: '#fff1e6', belly: '#ffffff', ears: 'long', nose: '#ff8fa3' },
+  { body: '#ffe27a', belly: '#fff6c9', ears: 'none', nose: '#ff9a3c', beak: true },
+  { body: '#f3c79a', belly: '#fff3e2', ears: 'point', nose: '#ff8fa3' },
+  { body: '#b07d5a', belly: '#ecd2b4', ears: 'round', nose: '#4a3545' },
+  { body: '#ff9a5c', belly: '#fff3e2', ears: 'point', nose: '#4a3545' },
+  { body: '#5a6fa8', belly: '#ffffff', ears: 'none', nose: '#ffb03c', beak: true },
+  { body: '#ffffff', belly: '#ffe6d6', ears: 'curl', nose: '#ff8fa3' },
+  { body: '#a3978f', belly: '#e9dfd4', ears: 'round', nose: '#4a3545', mask: '#6a5d5a' },
+];
+
+/** 주민. 카메라 쪽(+z)을 본다. 발이 0 높이에 있다. */
+function folkGeometry(index: number): BufferGeometry {
+  const { body, belly, ears, nose, beak, mask } = FOLK[index];
+  const parts = [
+    part(ball(10), body, { at: [0, 0.32, 0], scale: [0.3, 0.34, 0.27] }),
+    part(ball(8), belly, { at: [0, 0.28, 0.1], scale: [0.21, 0.25, 0.2] }),
+    part(ball(11), body, { at: [0, 0.82, 0.02], scale: [0.38, 0.34, 0.33] }),
+    part(ball(7), belly, { at: [0, 0.73, 0.24], scale: [0.2, 0.14, 0.14] }),
+    beak
+      ? part(new ConeGeometry(0.1, 0.2, 6), nose, { at: [0, 0.76, 0.42], turn: [Math.PI / 2, 0, 0] })
+      : part(ball(6), nose, { at: [0, 0.79, 0.37], scale: [0.055, 0.04, 0.04] }),
+  ];
+  for (const side of [1, -1]) {
+    if (mask) parts.push(part(ball(7), mask, { at: [side * 0.15, 0.87, 0.25], scale: [0.13, 0.1, 0.1] }));
+    parts.push(
+      part(ball(6), '#3d2b45', { at: [side * 0.15, 0.88, 0.32], scale: [0.05, 0.065, 0.035] }),
+      part(ball(5), '#ff9fae', { at: [side * 0.25, 0.76, 0.24], scale: [0.06, 0.04, 0.04] }),
+      part(ball(6), body, { at: [side * 0.13, 0.05, 0.08], scale: [0.1, 0.07, 0.14] }),
+      part(ball(6), body, { at: [side * 0.3, 0.36, 0.06], scale: [0.08, 0.15, 0.08] }),
+    );
+    if (ears === 'long') parts.push(part(ball(7), body, { at: [side * 0.15, 1.28, 0], turn: [0, 0, side * -0.16], scale: [0.09, 0.3, 0.07] }));
+    else if (ears === 'point') parts.push(part(new ConeGeometry(0.13, 0.28, 4), body, { at: [side * 0.22, 1.17, 0], turn: [0, 0, side * -0.25] }));
+    else if (ears === 'round') parts.push(part(ball(7), body, { at: [side * 0.27, 1.1, 0], scale: [0.12, 0.12, 0.08] }));
+    else if (ears === 'curl') {
+      parts.push(
+        part(ball(7), '#ffffff', { at: [side * 0.17, 1.1, 0.02], scale: 0.17 }),
+        part(ball(6), belly, { at: [side * 0.4, 0.88, 0], scale: [0.13, 0.07, 0.08] }),
+      );
+    }
+  }
+  if (ears === 'curl') parts.push(part(ball(7), '#ffffff', { at: [0, 1.16, 0.06], scale: 0.18 }));
+  return merge(parts);
+}
+
+/** 가운데에서 바깥으로 색이 번지는 재질. life가 0이면 잿빛, 1이면 제 색이다. */
+function landMaterial(life: { value: number }): MeshLambertMaterial {
+  const material = new MeshLambertMaterial({ vertexColors: true });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.life = life;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float spread;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nspread = length(position) / 2.6;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float spread;\nuniform float life;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float grey = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+        float bloom = smoothstep(spread - 0.12, spread + 0.12, life * 1.3 - 0.12);
+        diffuseColor.rgb = mix(vec3(0.30, 0.29, 0.40) + grey * 0.30, diffuseColor.rgb, bloom);`,
+      );
+  };
+  return material;
+}
+
+interface Plot {
+  group: Group;
+  house: Mesh;
+  ruin: Mesh;
+  folk: Mesh;
+  cloud: Mesh;
+  life: { value: number };
+  look: PlotLook;
+  /** 되살아나기까지 남은 시간(기다리는 동안은 REVIVE_TIME보다 크다) */
+  reviving: number;
+  /** 집이 솟는 동안 남은 시간 */
+  building: number;
+  /** 눌러서 뛰는 동안 남은 시간 */
+  hop: number;
+}
+
+export class Isle {
+  readonly group = new Group();
+  private readonly plots: Plot[];
+
+  constructor(scene: Scene, count: number) {
+    const cloudShape = cloudGeometry();
+    const solid = new MeshLambertMaterial({ vertexColors: true });
+    this.plots = Array.from({ length: count }, (_, index) => {
+      const life = { value: 0 };
+      const material = landMaterial(life);
+      const group = new Group();
+      const house = new Mesh(houseGeometry(index), material);
+      const ruin = new Mesh(ruinGeometry(index), material);
+      const folk = new Mesh(folkGeometry(index), solid);
+      const cloud = new Mesh(cloudShape, solid);
+      group.add(new Mesh(landGeometry(index), material), house, ruin, folk, cloud);
+      this.group.add(group);
+      return { group, house, ruin, folk, cloud, life, look: { revived: false, home: false }, reviving: 0, building: 0, hop: 0 };
+    });
+    this.group.visible = false;
+    scene.add(this.group);
+  }
+
+  /** 모습을 바로 바꾼다. 움직임 없이 지금 상태로 놓는다. */
+  set(looks: readonly PlotLook[]): void {
+    this.plots.forEach((plot, i) => {
+      plot.look = { ...looks[i] };
+      plot.reviving = 0;
+      plot.building = 0;
+      plot.hop = 0;
+    });
+  }
+
+  /** delay초 뒤에 구름이 걷히고 색이 번진다. */
+  revive(index: number, delay: number): void {
+    const plot = this.plots[index];
+    plot.look.revived = true;
+    plot.reviving = REVIVE_TIME + delay;
+  }
+
+  build(index: number): void {
+    const plot = this.plots[index];
+    plot.look.home = true;
+    plot.building = BUILD_TIME;
+    plot.hop = 1.2;
+  }
+
+  hop(index: number): void {
+    this.plots[index].hop = 0.8;
+  }
+
+  update(time: number, dt: number, layout: IsleLayout, halfHeight: number): void {
+    const unit = (halfHeight * 2) / layout.height;
+    const scale = (layout.size * unit) / PLOT_WIDTH;
+    this.plots.forEach((plot, i) => {
+      const spot = layout.spots[i];
+      const { group, look } = plot;
+      plot.reviving = Math.max(0, plot.reviving - dt);
+      plot.building = Math.max(0, plot.building - dt);
+      plot.hop = Math.max(0, plot.hop - dt);
+      const bob = Math.sin(time * 1.1 + i * 1.9) * 0.05;
+      group.position.set((spot.x - layout.width / 2) * unit, (layout.height / 2 - spot.y) * unit + bob, 0);
+      group.scale.setScalar(scale);
+      // 윗면이 보이게 앞으로 기울이고, 조금씩 흔들린다.
+      group.rotation.set(0.42, Math.sin(time * 0.5 + i) * 0.1, 0);
+
+      const done = look.revived ? 1 - Math.min(1, plot.reviving / REVIVE_TIME) : 0;
+      plot.life.value = done;
+      plot.cloud.visible = done < 0.5;
+      if (plot.cloud.visible) {
+        // 걷히는 구름은 작아지며 위로 달아난다.
+        const away = done * 2;
+        plot.cloud.scale.setScalar(1.75 * (1 - away));
+        plot.cloud.position.set(Math.sin(time * 0.9 + i * 2) * 0.12 + away * 1.4, 1.25 + bob * 2 + away * 2.4, 0.6);
+      }
+      const built = 1 - plot.building / BUILD_TIME;
+      plot.house.visible = look.home;
+      plot.ruin.visible = !look.home;
+      // 살짝 넘쳤다가 제 크기로 돌아온다.
+      const pop = look.home ? Math.max(0.01, built + Math.sin(built * Math.PI) * 0.25) : 1;
+      plot.house.scale.set(1 + (1 - built) * 0.2, pop * 0.84, 1 + (1 - built) * 0.2);
+      plot.folk.visible = look.home && plot.building === 0;
+      if (plot.folk.visible) {
+        const jump = plot.hop > 0 ? Math.abs(Math.sin(plot.hop * 9)) * 0.4 : Math.max(0, Math.sin(time * 2.2 + i * 1.4)) * 0.05;
+        plot.folk.position.set(-0.35 + Math.sin(time * 0.6 + i) * 0.35, 0.28 + jump, 1.0);
+        plot.folk.rotation.y = Math.cos(time * 0.6 + i) * 0.5;
+        plot.folk.scale.setScalar(1.05);
+      }
+    });
+  }
+}

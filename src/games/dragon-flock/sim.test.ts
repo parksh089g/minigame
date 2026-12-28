@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { playEndless, playStage } from './bot';
-import { KINDS, MAX_KIND, NEST_MAX, nestCost, NESTS, NO_NESTS, RAINBOW, STAGES } from './data';
+import { homeCost, KINDS, MAX_KIND, NEST_MAX, nestCost, NESTS, NO_NESTS, RAINBOW, RESIDENT_CANDY, RESIDENTS, STAGES } from './data';
 import { applyGate, canGrow, candyOf, createRun, feedGate, flockSize, progressOf, rainbowReady, scoreOf, segmentsOf, starsOf, step, type Gate } from './sim';
-import { buyNest, canBuy, createMeta, endlessOpen, normalizeMeta, openStage, withStars } from './store';
+import {
+  buyNest,
+  canBuy,
+  canFix,
+  createMeta,
+  endlessOpen,
+  fixHome,
+  normalizeMeta,
+  openStage,
+  residentsOf,
+  villageReady,
+  withStars,
+} from './store';
 
 const stages = STAGES.map((_, i) => i + 1);
 
@@ -170,6 +182,44 @@ describe('용 마을', () => {
     expect(bought.nests.fire).toBe(1);
     const full = { ...createMeta(), candy: 9999, nests: { rock: 5, fire: 5, bolt: 5, hatch: 5, candy: 5 } };
     expect(NESTS.some((nest) => canBuy(full, nest))).toBe(false);
+  });
+});
+
+describe('하늘섬', () => {
+  it('깬 단계의 섬에서만 집을 고칠 수 있고, 고치면 값만큼 줄고 주민이 돌아온다', () => {
+    const covered = { ...createMeta(), candy: 999 };
+    expect(canFix(covered, 0)).toBe(false);
+    const open = withStars({ ...covered, candy: homeCost(0) }, 1, 1);
+    expect(canFix(open, 1)).toBe(false);
+    const fixed = fixHome(open, 0);
+    expect([fixed.candy, fixed.homes[0], residentsOf(fixed)]).toEqual([0, 1, 1]);
+    // 이미 고친 집은 다시 고치지 않는다.
+    expect(fixHome({ ...fixed, candy: 999 }, 0).candy).toBe(999);
+  });
+
+  it('고칠 집만 있어도 허브가 알린다', () => {
+    const meta = withStars({ ...createMeta(), candy: homeCost(0) }, 1, 1);
+    expect(villageReady({ ...meta, stars: createMeta().stars })).toBe(false);
+    expect(villageReady(meta)).toBe(true);
+    expect(villageReady(fixHome(meta, 0))).toBe(false);
+  });
+
+  it('주민은 판마다 별사탕을 더해 주지만, 바로 진 판에서는 주지 않는다', () => {
+    const run = createRun(1);
+    expect(candyOf(run, false, 8)).toBe(0);
+    run.phase = 'won';
+    expect(candyOf(run, false, 2) - candyOf(run, false)).toBe(2 * RESIDENT_CANDY);
+  });
+
+  it('단계마다 주민이 한 명씩 있다', () => {
+    expect(RESIDENTS).toHaveLength(STAGES.length);
+    expect(new Set(RESIDENTS.map(({ name }) => name)).size).toBe(STAGES.length);
+  });
+
+  it('저장을 읽을 때 먹구름이 덮인 섬의 집은 고치지 않은 것으로 본다', () => {
+    const meta = normalizeMeta({ stars: [3, 1], homes: [1, 0, 1], seen: 9 });
+    expect(meta.homes).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
+    expect(meta.seen).toBe(2);
   });
 });
 
