@@ -3,8 +3,8 @@
  * keen은 다음에 올 것을 보고 관문을 고르고 벼락과 돌섬을 피하고, casual은 큰 수만 보고 고르며 늦게 피하고,
  * idle은 가운데에 가만히 있는다.
  */
-import { EDGE, FLY_SPEED, KINDS, RAINBOW, STRIKE, WAVE_COUNTER, WEAPON, type Flock, type NestLevels } from './data';
-import { applyGate, createEndless, createRun, flockHalfWidth, flockSize, seeded, step, type GateRow, type RunState, type Side } from './sim';
+import { EDGE, FLY_SPEED, KINDS, PERK_MAX, RAINBOW, STRIKE, WAVE_COUNTER, WEAPON, type Flock, type NestLevels } from './data';
+import { applyGate, canGrow, createEndless, createRun, flockHalfWidth, flockSize, seeded, step, type Gate, type GateRow, type RunState, type Side } from './sim';
 
 export type BotStyle = 'keen' | 'casual' | 'idle';
 
@@ -19,10 +19,24 @@ function worth(flock: Flock, row: GateRow): number {
   return value + low * 1.4;
 }
 
+/** 지금부터 관문에 닿을 때까지 한쪽만 쏘면 어디까지 자랄지 어림한다. */
+function grown(state: RunState, gate: Gate, ahead: number): Gate {
+  if (!canGrow(gate)) return gate;
+  let damage = 0;
+  for (const kind of KINDS) {
+    const time = Math.min(ahead, WEAPON[kind].range) / FLY_SPEED;
+    damage += ((state.flock[kind] * WEAPON[kind].damage) / WEAPON[kind].every) * (kind === 'fire' ? 1.1 : 0.9) * time;
+  }
+  return { ...gate, value: Math.min(gate.grow.cap, gate.value + Math.floor(damage / gate.grow.need)) };
+}
+
 function pickSide(state: RunState, row: GateRow, style: BotStyle): Side {
-  const left = applyGate(state.flock, row.left);
-  const right = applyGate(state.flock, row.right);
-  if (style === 'casual') return flockSize(left) >= flockSize(right) ? 'left' : 'right';
+  if (style === 'casual') {
+    return flockSize(applyGate(state.flock, row.left)) >= flockSize(applyGate(state.flock, row.right)) ? 'left' : 'right';
+  }
+  const ahead = row.z - state.z;
+  const left = applyGate(state.flock, grown(state, row.left, ahead));
+  const right = applyGate(state.flock, grown(state, row.right, ahead));
   return worth(left, row) >= worth(right, row) ? 'left' : 'right';
 }
 
@@ -30,10 +44,14 @@ function pickSide(state: RunState, row: GateRow, style: BotStyle): Side {
 export function botTarget(state: RunState, style: BotStyle): number {
   if (style === 'idle') return 0;
   const row = state.gates.find((item) => !item.passed);
-  if (row && row.z - state.z < 14) return pickSide(state, row, style) === 'left' ? -1.8 : 1.8;
+  // 잘하는 사람은 앞이 비면 일찍부터 한쪽 관문을 쏘아 키운다.
+  const busy = state.foes.some((foe) => foe.z > state.z && foe.z < state.z + 12 && foe.kind !== 'egg');
+  if (row && row.z - state.z < (style === 'keen' && !busy ? 32 : 14)) return pickSide(state, row, style) === 'left' ? -1.8 : 1.8;
 
   const half = flockHalfWidth(flockSize(state.flock));
   const look = style === 'keen' ? FLY_SPEED * STRIKE.warn : FLY_SPEED * 0.55;
+  // 아래의 셈은 24보다 가까운 적만 본다.
+  const near = state.foes.filter((foe) => foe.z < state.z + 24);
   let best = state.x;
   let bestCost = Infinity;
   const prey = state.boss ? state.boss.x : null;
@@ -43,11 +61,15 @@ export function botTarget(state: RunState, style: BotStyle): number {
       if (strike.wait === Infinity) continue;
       if (Math.abs(strike.z - state.z) < look + 1 && Math.abs(strike.x - x) < STRIKE.radius + half * 0.6 + 0.2) cost += 20;
     }
-    for (const foe of state.foes) {
+    for (const foe of near) {
       const ahead = foe.z - state.z;
       if (ahead < -1) continue;
       if (foe.kind === 'stone' && ahead < look * 1.6 && Math.abs(foe.x - x) < half * 0.8 + foe.radius + 0.1) cost += 6 + foe.hp * 0.1;
       if (foe.kind === 'egg' && ahead < 24) cost += Math.min(3, Math.abs(foe.x - x)) * (style === 'keen' ? 0.9 : 0.3);
+      if (foe.kind === 'gift' && ahead < 24 && foe.perk && state.perks[foe.perk] < PERK_MAX) {
+        // 둘 가운데 가까운 쪽 하나만 노린다.
+        if (Math.sign(foe.x) === (state.x < 0 ? -1 : 1)) cost += Math.min(3, Math.abs(foe.x - x)) * (style === 'keen' ? 0.8 : 0.3);
+      }
       if (foe.kind === 'cloud' && ahead < 14) cost += Math.min(3, Math.abs(foe.x - x)) * 0.12;
     }
     if (prey !== null) cost += Math.abs(prey - x) * 0.5;

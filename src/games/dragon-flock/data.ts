@@ -17,7 +17,7 @@ export type Flock = Record<Kind, number>;
 
 export const START_FLOCK: Readonly<Flock> = { rock: 2, fire: 2, bolt: 1 };
 /** 한 갈래가 이보다 많아지지 않는다. */
-export const MAX_KIND = 40;
+export const MAX_KIND = 200;
 
 // ───────── 하늘길 ─────────
 
@@ -28,7 +28,7 @@ export const FLY_SPEED = 8;
 export const STEER_RATE = 13;
 
 /** 한 구간의 길이. 앞쪽에 관문이 서고 그 뒤로 적이 온다. */
-export const SEGMENT = 96;
+export const SEGMENT = 80;
 /** 출발해서 첫 관문까지의 거리 */
 export const FIRST_GATE = 26;
 /** 관문에서 그 구간의 첫 적까지의 거리 */
@@ -50,26 +50,52 @@ export interface Weapon {
 }
 
 export const WEAPON: Readonly<Record<Kind, Weapon>> = {
-  rock: { every: 1.5, damage: 0.8, speed: 15, range: 13, radius: 0.55 },
+  rock: { every: 1.5, damage: 1.7, speed: 17, range: 17, radius: 0.55 },
   fire: { every: 0.5, damage: 0.62, speed: 20, range: 17, radius: 0.42 },
   bolt: { every: 0.62, damage: 1.15, speed: 38, range: 32, radius: 0.34 },
 };
 
 /** 불꽃은 부채꼴로 많아야 이만큼 갈라지고, 번개는 많아야 이만큼 나란히 나간다. */
-export const FIRE_FAN = { max: 6, spread: 0.62 } as const;
-export const BOLT_ROWS = { max: 3, gap: 0.62 } as const;
+export const FIRE_FAN = { max: 8, spread: 0.62 } as const;
+export const BOLT_ROWS = { max: 5, gap: 0.5 } as const;
 /** 바위가 터지는 넓이 */
 export const ROCK_SPLASH = 1.5;
 
 /** 바위 용의 방패: 한 마리마다 이만큼 막고, 이 시간마다 하나씩 다시 찬다. */
-export const SHIELD = { perRock: 0.5, regen: 2.2 } as const;
+export const SHIELD = { perRock: 0.3, regen: 2.2 } as const;
 
 /** 무지개 숨결: 세 갈래가 모두 need마리 이상이면 every초마다 앞의 모두를 친다. */
 export const RAINBOW = { need: 5, every: 8, damage: 7, perDragon: 0.35, range: 34 } as const;
 
+// ───────── 쏘아서 키우는 관문 ─────────
+
+/**
+ * 관문의 수와 자라는 빠르기. 뒤 구간일수록 비행대가 크므로 함께 커진다.
+ * plain은 자라지 않는 관문이 주는 수, grow는 자라는 관문이 처음 적힌 수, red는 빨간 관문이 처음 데려가는 수,
+ * cap은 자라는 관문의 끝, need는 1이 오르는 데 드는 피해다.
+ */
+export const GATE_NUMBERS = {
+  plain: (index: number): number => 6 + index * 5,
+  grow: (index: number): number => 2 + index * 2,
+  red: (index: number): number => -(4 + index * 4),
+  cap: (index: number): number => 14 + index * 12,
+  need: (index: number): number => 1.5 + index * 1.1,
+} as const;
+
+// ───────── 선물 구름 ─────────
+
+/** 선물 구름에서 얻어 그 판 동안 쓰는 숨결 */
+export const PERKS = ['pierce', 'spread', 'quick'] as const;
+export type Perk = (typeof PERKS)[number];
+export const PERK_NAME: Readonly<Record<Perk, string>> = { pierce: '꿰뚫기', spread: '세 갈래', quick: '빠르게' };
+/** 같은 숨결은 이만큼까지 겹친다. 더 얻으면 대신 용이 합류한다. */
+export const PERK_MAX = 3;
+/** 레벨마다: 꿰뚫는 적의 수, 양옆으로 나가는 숨결의 힘과 벌어진 각도, 쏘는 간격에 곱하는 값 */
+export const PERK_STEP = { pierce: 1, spread: 0.3, angle: 0.2, quick: 0.84 } as const;
+
 // ───────── 적 ─────────
 
-export type FoeKind = 'cloud' | 'stone' | 'egg';
+export type FoeKind = 'cloud' | 'stone' | 'egg' | 'gift';
 
 export const FOE: Readonly<Record<FoeKind, { hp: number; radius: number; bite: number }>> = {
   /** 먹구름: 떼로 몰려와 닿으면 한 마리를 데려간다. */
@@ -78,7 +104,15 @@ export const FOE: Readonly<Record<FoeKind, { hp: number; radius: number; bite: n
   stone: { hp: 26, radius: 1.15, bite: 3 },
   /** 알: 쏘아서 깨면 아기 용이 태어나 합류한다. 닿아도 다치지 않는다. */
   egg: { hp: 9, radius: 0.8, bite: 0 },
+  /** 선물 구름: 둘이 나란히 오고, 하나를 터뜨리면 다른 하나는 날아가 버린다. */
+  gift: { hp: 12, radius: 0.95, bite: 0 },
 };
+
+/** 떼가 이만큼 늘 때마다 부딪힐 때 다치는 용도 한 배씩 는다. 큰 떼도 피하는 보람이 있게 한다. */
+export const BITE_PER = 20;
+
+/** 뒤 구간일수록 비행대가 커지는 만큼, 적의 체력도 구간마다 이만큼씩 단단해진다. */
+export const TOUGHER = 0.85;
 
 /** 먹구름이 다가오는 빠르기와, 비행대 쪽으로 옆걸음하는 빠르기 */
 export const CLOUD_MOVE = { forward: 2.2, side: 0.9 } as const;
@@ -110,14 +144,14 @@ export interface StageDef {
 }
 
 export const STAGES: readonly StageDef[] = [
-  { waves: ['clouds', 'clouds', 'stones'], power: 0.62, boss: { hp: 220, king: false }, stars: [18, 25] },
-  { waves: ['clouds', 'stones', 'clouds', 'stones'], power: 0.82, boss: { hp: 360, king: false }, stars: [22, 31] },
-  { waves: ['clouds', 'storm', 'stones', 'clouds'], power: 1, boss: { hp: 520, king: false }, stars: [22, 32] },
-  { waves: ['stones', 'clouds', 'storm', 'stones', 'clouds'], power: 1.1, boss: { hp: 680, king: false }, stars: [28, 40] },
-  { waves: ['clouds', 'stones', 'storm', 'clouds', 'stones'], power: 1.18, boss: { hp: 850, king: false }, stars: [28, 41] },
-  { waves: ['storm', 'clouds', 'stones', 'storm', 'clouds'], power: 1.28, boss: { hp: 900, king: false }, stars: [26, 38] },
-  { waves: ['clouds', 'stones', 'storm', 'stones', 'clouds', 'storm'], power: 1.36, boss: { hp: 1200, king: false }, stars: [34, 50] },
-  { waves: ['stones', 'clouds', 'storm', 'clouds', 'stones', 'storm'], power: 1.3, boss: { hp: 1150, king: true }, stars: [25, 42] },
+  { waves: ['clouds', 'stones'], power: 0.62, boss: { hp: 480, king: false }, stars: [28, 42] },
+  { waves: ['clouds', 'stones', 'clouds'], power: 0.82, boss: { hp: 900, king: false }, stars: [45, 75] },
+  { waves: ['clouds', 'storm', 'stones'], power: 1, boss: { hp: 1300, king: false }, stars: [48, 72] },
+  { waves: ['stones', 'storm', 'clouds', 'stones', 'clouds'], power: 1.35, boss: { hp: 2400, king: false }, stars: [100, 160] },
+  { waves: ['clouds', 'storm', 'clouds', 'stones', 'storm'], power: 1.6, boss: { hp: 3200, king: false }, stars: [110, 155] },
+  { waves: ['storm', 'clouds', 'stones', 'storm', 'clouds'], power: 1.5, boss: { hp: 3300, king: false }, stars: [100, 150] },
+  { waves: ['clouds', 'stones', 'storm', 'stones', 'clouds', 'storm'], power: 1.7, boss: { hp: 4400, king: false }, stars: [110, 155] },
+  { waves: ['stones', 'clouds', 'storm', 'clouds', 'stones', 'storm'], power: 1.55, boss: { hp: 3900, king: true }, stars: [100, 150] },
 ];
 
 // ───────── 끝없는 비행 ─────────
@@ -127,7 +161,7 @@ export const ENDLESS_OPEN = 4;
 /** 끝없는 비행에서 되풀이되는 구간의 차례와 힘. 구간마다 적이 단단해져서 언젠가는 끝난다. */
 export const ENDLESS: StageDef = {
   waves: ['clouds', 'stones', 'storm', 'clouds', 'storm', 'stones'],
-  power: 1.1,
+  power: 1.35,
   boss: { hp: 1, king: false },
   stars: [1, 1],
 };
@@ -150,12 +184,36 @@ export const NEST_STEP = { shield: 1, power: 0.08, dragons: 1, candy: 0.1 } as c
 /** 알 품는 곳이 더해 주는 용의 차례 */
 export const HATCH_ORDER: readonly Kind[] = ['bolt', 'fire', 'rock', 'bolt', 'fire'];
 
+// ───────── 하늘섬 ─────────
+
+/** 하늘섬에 돌아오는 주민. 단계 하나가 섬 한 조각이고, 그 섬의 집을 고치면 주민이 돌아온다. */
+export interface Resident {
+  name: string;
+  /** 섬을 누르면 하는 말 */
+  words: string;
+}
+export const RESIDENTS: readonly Resident[] = [
+  { name: '토끼 토리', words: '돌아왔어요!' },
+  { name: '오리 뽀동', words: '물이 맑아요' },
+  { name: '고양이 나비', words: '햇볕이 좋아요' },
+  { name: '곰 두리', words: '꿀이 가득해요' },
+  { name: '여우 단풍', words: '바람이 시원해요' },
+  { name: '펭귄 포포', words: '눈사람 만들래요?' },
+  { name: '양 몽실', words: '구름이 하얘요' },
+  { name: '너구리 도담', words: '별이 잘 보여요' },
+];
+
+/** index번째 섬의 집을 고치는 값 */
+export const homeCost = (index: number): number => 20 * (index + 1);
+/** 돌아온 주민 한 명이 판마다 더해 주는 별사탕 */
+export const RESIDENT_CANDY = 3;
+
 /** 대장: 앞에서 좌우로 떠다니며 천천히 다가온다. 끝까지 다가오면 비행대가 계속 다친다. */
 export const BOSS = {
-  far: 19,
+  far: 17,
   near: 5,
   /** 다 다가오는 데 걸리는 시간 */
-  approach: 42,
+  approach: 34,
   radius: 2.2,
   sway: 2.2,
   strikeEvery: 2.7,

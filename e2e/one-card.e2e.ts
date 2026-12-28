@@ -21,7 +21,11 @@ interface OneCardView {
     choosingSuit: boolean;
     players: { hand: Card[]; out: boolean }[];
   } | null;
+  phase: string;
+  busy: boolean;
+  suitOpen: boolean;
   handPoint(index: number): { x: number; y: number } | null;
+  openSuitPicker(): void;
 }
 
 const view = (page: Page): Promise<{ state: OneCardView['state'] }> =>
@@ -80,4 +84,25 @@ it('원카드: 준비 화면에서 시작해 컴퓨터와 차례를 주고받는
     await page.waitForTimeout(500);
   }
   expect(humanTurns).toBeGreaterThan(0);
+});
+
+it('원카드: 무늬 고르기 창에서 그림 아래의 무늬 이름을 눌러도 골라진다', async ({ page }) => {
+  await openApp(page);
+  await startScene(page, ONE_CARD_SCENE, { quick: true });
+  // 7을 내야 뜨는 창이라 패에 따라 안 나올 수 있어서, 내 차례에 바로 연다.
+  await page.waitForFunction(
+    (key) => {
+      const scene = window.__pocketArcade?.scene.getScene(key) as unknown as OneCardView;
+      return scene.state?.turn === 0 && scene.phase === 'play' && !scene.busy;
+    },
+    ONE_CARD_SCENE,
+    { timeout: 30_000 },
+  );
+  await page.evaluate((key) => {
+    const scene = window.__pocketArcade?.scene.getScene(key) as unknown as OneCardView;
+    if (scene.state) scene.state.choosingSuit = true;
+    scene.openSuitPicker();
+  }, ONE_CARD_SCENE);
+  await tapText(page, ONE_CARD_SCENE, '하트');
+  await expect.poll(async () => (await view(page)).state?.choosingSuit, { timeout: 5000 }).toBe(false);
 });

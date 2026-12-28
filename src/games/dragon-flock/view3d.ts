@@ -35,13 +35,18 @@ import {
   WebGLRenderer,
 } from 'three';
 import { FONT_FAMILY } from '../../config';
-import { EDGE, KIND_NAME, KINDS, STRIKE, type FoeKind, type Kind } from './data';
+import { EDGE, KIND_NAME, KINDS, PERK_NAME, PERKS, STAGES, STRIKE, type FoeKind, type Kind, type Perk } from './data';
+import { Isle, ISLE_DISTANCE, type IsleLayout } from './isle3d';
 import {
   bossGeometry,
   cloudGeometry,
   dragonGeometry,
   eggGeometry,
+  giftGeometry,
+  giftTrimGeometry,
   islandGeometry,
+  liteDragonGeometry,
+  PERK_COLOR,
   puffGeometry,
   ringGeometry,
   shotGeometry,
@@ -49,13 +54,28 @@ import {
   stoneGeometry,
   strikeGeometry,
 } from './models';
-import { flockSize, type Gate, type GateRow, type RunState, type SimEvent } from './sim';
+import { canGrow, flockSize, type Gate, type GateRow, type RunState, type SimEvent } from './sim';
 
 /** 하늘길의 바닥. 비행대와 적은 0 높이에 떠 있고 그림자는 여기에 진다. */
 const FLOOR = -0.95;
-/** 갈래마다 화면에 그리는 가장 많은 수. 더 많으면 아래 칸의 숫자로 안다. */
-const SHOWN = 10;
-const PER_ROW = 5;
+/** 갈래마다 화면에 그리는 가장 많은 수. 화질을 내리면 함께 줄인다. 더 많으면 아래 칸의 숫자로 안다. */
+export const CROWD = [56, 36, 22] as const;
+/** 화질마다 아래에 까는 구름의 수와 크기. 적게 깔 때는 크게 그려서 바다가 비지 않게 한다. */
+const PUFFS = [
+  { count: 84, size: 1 },
+  { count: 56, size: 1.2 },
+  { count: 36, size: 1.45 },
+] as const;
+/** 갈래마다 앞의 몇 마리는 자세한 용으로, 나머지는 가벼운 용으로 그린다. */
+const DETAILED = 5;
+
+/** 떼가 서는 모양: 가로 칸 수, 위아래 층 수, 칸 사이, 용의 크기. 많아질수록 촘촘해지고 층이 늘어 하늘을 채운다. */
+function formation(total: number): { columns: number; layers: number; gap: number; size: number } {
+  if (total <= 12) return { columns: 5, layers: 1, gap: 0.8, size: 0.74 };
+  if (total <= 34) return { columns: 6, layers: 1, gap: 0.68, size: 0.64 };
+  if (total <= 80) return { columns: 8, layers: 2, gap: 0.62, size: 0.56 };
+  return { columns: 10, layers: 2, gap: 0.55, size: 0.5 };
+}
 
 /** 단계에 따라 달라지는 하늘빛 */
 interface Mood {
@@ -74,6 +94,8 @@ export function moodOf(stage: number): number {
 }
 
 const KIND_PANEL: Readonly<Record<Kind, string>> = { rock: '#c9bcf8', fire: '#ffab91', bolt: '#ffe082' };
+/** 데려가는 관문의 빨간 판 */
+const RED_PANEL = '#ff6f7d';
 const KIND_SPARK: Readonly<Record<Kind, string>> = { rock: '#b6abd6', fire: '#ff8a4d', bolt: '#ffe14d' };
 
 const clock = { value: 0 };
@@ -105,6 +127,7 @@ const tempScale = new Vector3();
 const tempTurn = new Quaternion();
 const tempEuler = new Euler();
 const tempColor = new Color();
+const giftTint = new Color();
 
 /** 같은 모양을 여럿 그리는 묶음. 프레임마다 begin(), add()들, end()를 부른다. */
 class Batch {
@@ -168,6 +191,7 @@ interface Spark {
 
 interface Bird {
   x: number;
+  y: number;
   z: number;
   /** 새로 온 용은 작게 나타나 커진다 */
   grown: number;
@@ -177,6 +201,10 @@ interface GateView {
   row: GateRow;
   meshes: Mesh[];
   panels: Record<'left' | 'right', Mesh>;
+  /** 지금 판에 적힌 값. 쏘아서 달라지면 다시 그린다. */
+  shown: Record<'left' | 'right', string>;
+  /** 방금 맞아서 부푼 정도 */
+  pulse: Record<'left' | 'right', number>;
   fade: number;
 }
 
@@ -186,6 +214,9 @@ export class View3d {
   private readonly scene = new Scene();
   private readonly camera = new PerspectiveCamera(46, 0.5, 0.5, 170);
   private readonly dragons: Record<Kind | 'leader', Batch>;
+  private readonly lite: Record<Kind, Batch>;
+  private readonly giftTrim: Batch;
+  private readonly tags: Record<Perk, Mesh[]>;
   private readonly foes: Record<FoeKind, Batch>;
   private readonly shots: Record<Kind, Batch>;
   private readonly shadows: Batch;
@@ -201,6 +232,8 @@ export class View3d {
   private readonly roadTexture: CanvasTexture;
   private readonly sun: DirectionalLight;
   private readonly flat = new PlaneGeometry(1, 1);
+  /** 하늘섬 화면의 섬들. 처음 열 때 만든다. */
+  private islePlots: Isle | null = null;
   private gates: GateView[] = [];
   private readonly birds: Record<Kind, Bird[]> = { rock: [], fire: [], bolt: [] };
   private readonly flying: Spark[] = [];
@@ -213,8 +246,9 @@ export class View3d {
   private waveLife = 0;
   private shake = 0;
   private lean = 0;
-  /** 비행대가 얼마나 촘촘하게 서는지(1이면 넉넉하게) */
-  private pack = 1;
+  private crowd: number = CROWD[0];
+  private sea: (typeof PUFFS)[number] = PUFFS[0];
+  private birdSize = 0.74;
   private lastX = 0;
   private scroll = 0;
   private mood = -1;
@@ -236,27 +270,43 @@ export class View3d {
 
     const solid = new MeshLambertMaterial({ vertexColors: true });
     const glow = new MeshBasicMaterial({ vertexColors: true });
-    const dragon = (kind: Kind | 'leader', max: number): Batch => {
-      const geometry = dragonGeometry(kind);
+    const dragon = (kind: Kind | 'leader', max: number, lite = false): Batch => {
+      const geometry = lite && kind !== 'leader' ? liteDragonGeometry(kind) : dragonGeometry(kind);
       const beats = new Float32Array(max);
       for (let i = 0; i < max; i += 1) beats[i] = i * 1.7;
       geometry.setAttribute('beat', new InstancedBufferAttribute(beats, 1));
       return new Batch(scene, geometry, flapMaterial(), max);
     };
     // 관문 위에 뜨는 작은 용과, 준비 화면의 용까지 들어갈 만큼 넉넉히 잡는다.
-    this.dragons = { rock: dragon('rock', 32), fire: dragon('fire', 32), bolt: dragon('bolt', 32), leader: dragon('leader', 1) };
+    this.dragons = { rock: dragon('rock', 16), fire: dragon('fire', 16), bolt: dragon('bolt', 16), leader: dragon('leader', 1) };
+    this.lite = { rock: dragon('rock', CROWD[0], true), fire: dragon('fire', CROWD[0], true), bolt: dragon('bolt', CROWD[0], true) };
     this.foes = {
-      cloud: new Batch(scene, cloudGeometry(), solid, 90, true),
+      cloud: new Batch(scene, cloudGeometry(), solid, 220, true),
       stone: new Batch(scene, stoneGeometry(), solid, 24, true),
       egg: new Batch(scene, eggGeometry(), solid, 8, true),
+      gift: new Batch(scene, giftGeometry(), solid, 8, true),
     };
+    this.giftTrim = new Batch(scene, giftTrimGeometry(), solid, 8);
+    // 선물 구름의 이름표. 한 번에 보이는 것은 많아야 두 쌍이라 숨결마다 두 장이면 된다.
+    const tag = (perk: Perk): Mesh[] => {
+      const material = new MeshBasicMaterial({ map: perkTexture(perk), transparent: true, depthWrite: false, fog: false });
+      return [0, 1].map(() => {
+        const mesh = new Mesh(this.flat, material);
+        mesh.scale.set(2.3, 0.86, 1);
+        mesh.renderOrder = 4;
+        mesh.visible = false;
+        scene.add(mesh);
+        return mesh;
+      });
+    };
+    this.tags = { pierce: tag('pierce'), spread: tag('spread'), quick: tag('quick') };
     this.shots = {
-      rock: new Batch(scene, shotGeometry.rock(), solid, 12),
-      fire: new Batch(scene, shotGeometry.fire(), glow, 60),
-      bolt: new Batch(scene, shotGeometry.bolt(), glow, 24),
+      rock: new Batch(scene, shotGeometry.rock(), solid, 24),
+      fire: new Batch(scene, shotGeometry.fire(), glow, 120),
+      bolt: new Batch(scene, shotGeometry.bolt(), glow, 60),
     };
     const shade = new MeshBasicMaterial({ color: '#4d5f96', transparent: true, opacity: 0.2, depthWrite: false });
-    this.shadows = new Batch(scene, new CircleGeometry(0.5, 14).rotateX(-Math.PI / 2), shade, 150);
+    this.shadows = new Batch(scene, new CircleGeometry(0.5, 14).rotateX(-Math.PI / 2), shade, 360);
     this.shadows.mesh.renderOrder = 2;
     this.sparks = new Batch(scene, sparkGeometry(), new MeshBasicMaterial(), 160, true);
     this.rings = new Batch(scene, ringGeometry(), new MeshBasicMaterial(), 40, true);
@@ -303,6 +353,12 @@ export class View3d {
     this.quietMotion = quiet;
   }
 
+  /** 갈래마다 그릴 용의 수를 화질 단계에 맞춘다. */
+  setCrowd(quality: number): void {
+    this.crowd = CROWD[quality] ?? CROWD[CROWD.length - 1];
+    this.sea = PUFFS[quality] ?? PUFFS[PUFFS.length - 1];
+  }
+
   /** 하늘빛을 바꾼다(0 낮, 1 노을, 2 밤). */
   setSky(index: number): void {
     if (this.mood === index) return;
@@ -343,6 +399,7 @@ export class View3d {
     this.shake = 0;
     this.lean = 0;
     this.lastX = 0;
+    this.birdSize = 0.74;
     this.bossFade = 0;
     this.scroll = 0;
   }
@@ -372,14 +429,42 @@ export class View3d {
     this.dragons.fire.add(0, -0.95 + bob(2), 1.5, 1.2, [0.1, Math.PI + sway, 0]);
     this.dragons.bolt.add(1.95, -0.35 + bob(3), 0.6, 1.2, [0.1, Math.PI - 0.35 + sway, 0]);
     this.endAll();
-    this.road.visible = false;
-    this.shield.visible = false;
-    this.wave.visible = false;
-    for (const boss of this.bosses) boss.visible = false;
+    this.hideRun();
+    if (this.islePlots) this.islePlots.group.visible = false;
     this.camera.position.set(0, 1.4, 13.5);
     // 짧은 화면에서는 아래의 단계 칸이 용을 가리므로 그만큼 위로 올려 보인다.
     this.camera.lookAt(0, 0.35 - Math.max(0, this.camera.aspect - 0.47) * 13, 0);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  // ───────── 하늘섬 ─────────
+
+  get isle(): Isle {
+    this.islePlots ??= new Isle(this.scene, STAGES.length);
+    return this.islePlots;
+  }
+
+  /** 하늘섬 화면. 섬의 자리는 화면의 좌표로 받는다(위에 얹는 버튼과 맞추려고). */
+  renderIsle(time: number, dt: number, layout: IsleLayout, sky: number): void {
+    clock.value = time;
+    this.setSky(sky);
+    this.beginAll();
+    this.scroll += 0.02;
+    this.scenery(false);
+    this.endAll();
+    this.hideRun();
+    this.isle.group.visible = true;
+    this.isle.update(time, dt, layout, Math.tan(((this.camera.fov / 2) * Math.PI) / 180) * ISLE_DISTANCE);
+    this.camera.position.set(0, 0, ISLE_DISTANCE);
+    this.camera.lookAt(0, 0, 0);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private hideRun(): void {
+    this.road.visible = false;
+    this.shield.visible = false;
+    this.wave.visible = false;
+    for (const boss of this.bosses) boss.visible = false;
   }
 
   // ───────── 판 ─────────
@@ -391,7 +476,16 @@ export class View3d {
       else if (event.type === 'pop') {
         this.burst(event.x, 0, state.z - event.z, event.foe === 'stone' ? '#c0a08f' : '#aab2e0', event.foe === 'stone' ? 14 : 7, 5, 1);
       } else if (event.type === 'hatch') this.burst(event.x, 0.2, state.z - event.z, '#fff0b8', 14, 5, 1);
-      else if (event.type === 'gate') this.burst(state.x, 0.4, -0.5, '#ffffff', 12, 6, 0.9);
+      else if (event.type === 'perk') this.burst(event.x, 0.4, state.z - event.z, PERK_COLOR[event.perk], 22, 7, 1.2);
+      else if (event.type === 'feed') {
+        this.burst(event.x, 0.5, state.z - event.z, event.flipped ? '#ffffff' : KIND_SPARK[event.kind], event.flipped ? 16 : 1, event.flipped ? 7 : 3, event.flipped ? 1.1 : 0.5);
+        const view = this.gates.find((item) => item.row.z === event.z);
+        if (view) view.pulse[event.side] = event.flipped ? 1 : Math.max(view.pulse[event.side], 0.4);
+      } else if (event.type === 'gate') {
+        const down = event.after < event.before;
+        this.burst(state.x, 0.4, -0.5, down ? RED_PANEL : '#ffffff', 12, 6, 0.9);
+        if (down) this.shake = Math.max(this.shake, 0.25);
+      }
       else if (event.type === 'lose') {
         this.burst(state.x, 0.2, 0, '#ffffff', 6 + event.count * 3, 5, 1);
         this.shake = Math.max(this.shake, 0.32);
@@ -415,6 +509,7 @@ export class View3d {
 
   render(state: RunState, dt: number): void {
     clock.value += dt;
+    if (this.islePlots) this.islePlots.group.visible = false;
     this.beginAll();
     this.scroll = state.z;
     this.scenery();
@@ -439,6 +534,8 @@ export class View3d {
   private batches(): Batch[] {
     return [
       ...Object.values(this.dragons),
+      ...Object.values(this.lite),
+      this.giftTrim,
       ...Object.values(this.foes),
       ...Object.values(this.shots),
       this.shadows,
@@ -452,6 +549,7 @@ export class View3d {
 
   private beginAll(): void {
     for (const batch of this.batches()) batch.begin();
+    for (const perk of PERKS) for (const mesh of this.tags[perk]) mesh.visible = false;
   }
 
   private endAll(): void {
@@ -459,14 +557,16 @@ export class View3d {
   }
 
   /** 아래에 깔린 구름바다와 길 옆의 하늘섬. 되풀이되는 자리를 흘려보낸다. */
-  private scenery(): void {
+  private scenery(withIslands = true): void {
     const puff = tempColorOf(MOODS[Math.max(0, this.mood)].puff);
     const span = 104;
-    for (let i = 0; i < 84; i += 1) {
+    const { count, size } = this.sea;
+    for (let i = 0; i < count; i += 1) {
       const lane = ((i * 37) % 21) - 10;
-      const z = -84 + ((i * (span / 84) * 5.3 + this.scroll * 0.8) % span);
-      this.puffs.add(lane * 2.9, -8.4 - ((i * 13) % 5) * 0.5, z, 1.9 + ((i * 7) % 5) * 0.3, [0, i, 0], puff);
+      const z = -84 + ((i * (span / count) * 5.3 + this.scroll * 0.8) % span);
+      this.puffs.add(lane * 2.9, -8.4 - ((i * 13) % 5) * 0.5, z, (1.9 + ((i * 7) % 5) * 0.3) * size, [0, i, 0], puff);
     }
+    if (!withIslands) return;
     for (let i = 0; i < 10; i += 1) {
       const side = i % 2 === 0 ? -1 : 1;
       const z = -88 + ((i * 11 + this.scroll) % 110);
@@ -491,7 +591,9 @@ export class View3d {
       for (const side of ['left', 'right'] as const) {
         const x = side === 'left' ? -GATE.x : GATE.x;
         const picked = view.row.chosen === side;
-        const grow = picked ? 1 + (1 - view.fade) * 0.25 : 1;
+        this.refreshGate(view, side);
+        view.pulse[side] = Math.max(0, view.pulse[side] - dt * 5);
+        const grow = picked ? 1 + (1 - view.fade) * 0.25 : 1 + view.pulse[side] * 0.1;
         view.panels[side].scale.set(GATE.width * grow, GATE.height * grow, 1);
         (view.panels[side].material as MeshBasicMaterial).opacity = view.fade;
         if (view.fade < 1) continue;
@@ -506,6 +608,7 @@ export class View3d {
 
   private buildGate(row: GateRow): GateView {
     const make = (gate: Gate, x: number): Mesh => {
+      // 쏘아서 자라면 같은 캔버스에 다시 그린다(refreshGate).
       const mesh = new Mesh(this.flat, new MeshBasicMaterial({ map: gateTexture(gate), transparent: true, fog: false }));
       mesh.position.set(x, GATE.height / 2 - 0.55, 0);
       mesh.renderOrder = 3;
@@ -513,7 +616,27 @@ export class View3d {
       return mesh;
     };
     const panels = { left: make(row.left, -GATE.x), right: make(row.right, GATE.x) };
-    return { row, panels, meshes: [panels.left, panels.right], fade: 1 };
+    return {
+      row,
+      panels,
+      meshes: [panels.left, panels.right],
+      shown: { left: gateKey(row.left), right: gateKey(row.right) },
+      pulse: { left: 0, right: 0 },
+      fade: 1,
+    };
+  }
+
+  /** 쏘아서 값이 달라진 관문을 다시 그린다. */
+  private refreshGate(view: GateView, side: 'left' | 'right'): void {
+    const gate = view.row[side];
+    const key = gateKey(gate);
+    if (view.shown[side] === key) return;
+    view.shown[side] = key;
+    const map = (view.panels[side].material as MeshBasicMaterial).map;
+    const c = (map?.image as HTMLCanvasElement | undefined)?.getContext('2d');
+    if (!map || !c) return;
+    drawGate(c, gate);
+    map.needsUpdate = true;
   }
 
   private drawFlock(state: RunState, dt: number): void {
@@ -522,42 +645,49 @@ export class View3d {
     this.lean += (Math.max(-1, Math.min(1, speed * 0.09)) - this.lean) * Math.min(1, dt * 9);
     const down = state.phase === 'lost';
     const lift = state.phase === 'won' ? Math.sin(clock.value * 6) * 0.3 + 0.3 : 0;
-    // 떼가 커지면 줄이 길어져 화면 밖으로 나가지 않게 조금씩 작고 촘촘하게 선다.
-    const lines = KINDS.reduce((sum, kind) => sum + Math.ceil(Math.min(SHOWN, state.flock[kind]) / PER_ROW), 0);
-    this.pack += (Math.max(0.6, Math.min(1, 5 / Math.max(1, lines + 0.5))) - this.pack) * Math.min(1, dt * 4);
-    const pack = this.pack;
+    const total = KINDS.reduce((sum, kind) => sum + Math.min(this.crowd, state.flock[kind]), 0);
+    const { columns, layers, gap, size } = formation(total);
+    this.birdSize += (size - this.birdSize) * Math.min(1, dt * 4);
     // 대장 용이 맨 앞에 서고, 바위, 불꽃, 번개 차례로 뒤를 따른다.
     let z = -1.15;
     if (!down) {
       this.dragons.leader.add(state.x, 0.12 + lift + Math.sin(clock.value * 5) * 0.06, z, 1.12, [0, -this.lean * 0.35, -this.lean * 0.6]);
       this.shadows.add(state.x, FLOOR, z, 1.3);
     }
+    z += 0.35;
     for (const kind of KINDS) {
-      const count = Math.min(SHOWN, state.flock[kind]);
+      const count = Math.min(this.crowd, state.flock[kind]);
       const flock = this.birds[kind];
-      while (flock.length < count) flock.push({ x: state.x, z: z + 1, grown: 0.1 });
+      while (flock.length < count) flock.push({ x: state.x, y: 0, z: z + 1, grown: 0.1 });
       if (flock.length > count) flock.length = count;
-      const rows = Math.ceil(count / PER_ROW);
+      const rows = Math.ceil(count / (columns * layers));
+      const slim = gap * 1.05;
       for (let i = 0; i < count; i += 1) {
-        const line = Math.floor(i / PER_ROW);
-        const inLine = Math.min(PER_ROW, count - line * PER_ROW);
-        // 대장 옆자리를 비워 두려고 첫 줄은 대장보다 한 칸 뒤에 선다.
-        const wantX = state.x + ((i % PER_ROW) - (inLine - 1) / 2) * 0.78 * (0.35 + pack * 0.65);
-        const wantZ = z + 0.2 + (0.82 + line * 0.86) * pack;
+        const row = Math.floor(i / (columns * layers));
+        const inRow = Math.min(columns * layers, count - row * columns * layers);
+        const layer = Math.floor((i - row * columns * layers) / columns);
+        const inLine = Math.min(columns, inRow - layer * columns);
+        // 층마다, 줄마다 반 칸씩 어긋나게 서서 뒤의 용도 틈으로 보인다.
+        const stagger = ((row + layer) % 2) * gap * 0.5 - gap * 0.25;
+        const wantX = state.x + ((i % columns) - (inLine - 1) / 2) * gap + (inLine > 1 ? stagger : 0);
+        const wantZ = z + (row + 0.85) * slim + layer * slim * 0.35;
+        const wantY = layer * gap * 0.95;
         const bird = flock[i];
-        const follow = Math.min(1, dt * (11 - line - (i % 3)));
+        const follow = Math.min(1, dt * (11 - Math.min(5, row) - (i % 3)));
         bird.x += (wantX - bird.x) * follow;
+        bird.y += (wantY - bird.y) * follow;
         bird.z += (wantZ - bird.z) * follow;
         bird.grown = Math.min(1, bird.grown + dt * 3.5);
-        const y = Math.sin(clock.value * 4 + i * 1.3) * 0.09 + lift;
-        this.dragons[kind].add(bird.x, y, bird.z, 0.72 * (0.3 + pack * 0.7) * bird.grown, [0, -this.lean * 0.4, -this.lean * 0.7]);
-        this.shadows.add(bird.x, FLOOR, bird.z, 0.85 * pack * bird.grown);
+        const y = bird.y + Math.sin(clock.value * 4 + i * 1.3) * 0.07 + lift;
+        const batch = i < DETAILED ? this.dragons[kind] : this.lite[kind];
+        batch.add(bird.x, y, bird.z, this.birdSize * bird.grown, [0, -this.lean * 0.4, -this.lean * 0.7]);
+        if (layer === 0) this.shadows.add(bird.x, FLOOR, bird.z, this.birdSize * 1.15 * bird.grown);
       }
-      z += rows * 0.86 * pack;
+      z += rows * slim;
     }
     this.shield.visible = state.shield > 0 && !down;
     if (this.shield.visible) {
-      const size = 1.5 + Math.min(1, flockSize(state.flock) * 0.03);
+      const size = 1.5 + Math.min(1.3, flockSize(state.flock) * 0.03);
       this.shield.position.set(state.x, -0.35, (z - 1.15) / 2 + 0.4);
       this.shield.scale.set(size, 1, Math.max(size * 0.8, (z + 1.15) / 2 + 0.9));
       (this.shield.material as MeshBasicMaterial).opacity = 0.35 + Math.min(0.5, state.shield * 0.1);
@@ -578,7 +708,16 @@ export class View3d {
       const puffed = 1 + flash * 0.12;
       if (foe.kind === 'cloud') this.foes.cloud.add(foe.x, bob, z, 0.95 * puffed, [-0.35, 0, Math.sin(clock.value * 2 + foe.id) * 0.08], glow);
       else if (foe.kind === 'stone') this.foes.stone.add(foe.x, -0.1 + bob * 0.4, z, puffed, [-0.28, 0, 0], glow);
-      else this.foes.egg.add(foe.x, 0.1 + bob, z, 1.12 * puffed, [-0.2, 0, Math.sin(clock.value * 5) * 0.08], glow);
+      else if (foe.kind === 'gift' && foe.perk) {
+        const tint = giftTint.copy(tempColorOf(PERK_COLOR[foe.perk])).multiplyScalar(1 + flash * 0.7);
+        this.foes.gift.add(foe.x, bob, z, puffed, [-0.15, 0, 0], tint);
+        this.giftTrim.add(foe.x, bob, z, puffed, [-0.15, 0, 0]);
+        const mesh = this.tags[foe.perk].find((item) => !item.visible);
+        if (mesh && z > -62) {
+          mesh.visible = true;
+          mesh.position.set(foe.x, 1.7 + bob, z);
+        }
+      } else this.foes.egg.add(foe.x, 0.1 + bob, z, 1.12 * puffed, [-0.2, 0, Math.sin(clock.value * 5) * 0.08], glow);
       this.shadows.add(foe.x, FLOOR, z, foe.radius * 2.1);
     }
     if (this.hits.size > 400) {
@@ -688,7 +827,12 @@ function tempColorOf(value: string): Color {
 /** 관문에 적는 두 줄 */
 export function gateLines(gate: Gate): readonly [string, string] {
   if (gate.op === 'swap') return [`${KIND_NAME[gate.from]} 모두`, `${KIND_NAME[gate.kind]}로 +${gate.value}`];
-  return [`${KIND_NAME[gate.kind]} 용`, gate.op === 'mul' ? `x${gate.value}` : `+${gate.value}`];
+  return [`${KIND_NAME[gate.kind]} 용`, gate.op === 'mul' ? `x${gate.value}` : gate.value < 0 ? String(gate.value) : `+${gate.value}`];
+}
+
+/** 관문의 그림이 달라지는 값들. 값이 그대로면 다시 그리지 않는다. */
+function gateKey(gate: Gate): string {
+  return `${gate.value}/${canGrow(gate)}`;
 }
 
 function canvasTexture(width: number, height: number, draw: (c: CanvasRenderingContext2D) => void): CanvasTexture {
@@ -705,24 +849,78 @@ function canvasTexture(width: number, height: number, draw: (c: CanvasRenderingC
 }
 
 function gateTexture(gate: Gate): CanvasTexture {
+  return canvasTexture(390, 210, (c) => drawGate(c, gate));
+}
+
+/**
+ * 관문 판. 데려가는 관문은 빨갛고, 쏘면 자라는 관문에는 위로 향한 화살표와 얼마나 자랐는지의 막대가 있다.
+ * 다 자라면 금빛 테두리에 "가득!"이라고 적는다.
+ */
+function drawGate(c: CanvasRenderingContext2D, gate: Gate): void {
   const [top, bottom] = gateLines(gate);
-  return canvasTexture(390, 210, (c) => {
+  const red = gate.value < 0;
+  const growth = gate.op === 'add' ? gate.grow : undefined;
+  const full = growth !== undefined && gate.value >= growth.cap;
+  c.clearRect(0, 0, 390, 210);
+  c.beginPath();
+  c.roundRect(8, 8, 374, 194, 44);
+  c.globalAlpha = 0.9;
+  c.fillStyle = red ? RED_PANEL : KIND_PANEL[gate.kind];
+  c.fill();
+  c.globalAlpha = 1;
+  c.lineWidth = 14;
+  c.strokeStyle = full ? '#ffc93c' : '#ffffff';
+  c.stroke();
+  const ink = red ? '#ffffff' : '#4a3545';
+  c.fillStyle = ink;
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.font = `${growth ? 42 : 50}px ${FONT_FAMILY}`;
+  c.fillText(full ? `${top} 가득!` : top, 195, growth ? 48 : 62);
+  c.font = `${gate.op === 'swap' ? 70 : 96}px ${FONT_FAMILY}`;
+  c.fillText(bottom, growth && !full ? 178 : 195, growth ? 114 : 136);
+  if (!growth) return;
+  if (!full) {
+    const x = 200 + c.measureText(bottom).width / 2 + 26;
     c.beginPath();
-    c.roundRect(8, 8, 374, 194, 44);
-    c.globalAlpha = 0.9;
-    c.fillStyle = KIND_PANEL[gate.kind];
+    c.moveTo(x, 84);
+    c.lineTo(x + 24, 114);
+    c.lineTo(x + 10, 114);
+    c.lineTo(x + 10, 142);
+    c.lineTo(x - 10, 142);
+    c.lineTo(x - 10, 114);
+    c.lineTo(x - 24, 114);
+    c.closePath();
     c.fill();
-    c.globalAlpha = 1;
-    c.lineWidth = 14;
-    c.strokeStyle = '#ffffff';
+  }
+  c.beginPath();
+  c.roundRect(60, 166, 270, 16, 8);
+  c.fillStyle = 'rgba(74, 53, 69, 0.28)';
+  c.fill();
+  // 빨간 관문도 처음 값에서 끝까지를 한 막대로 보여 준다.
+  const from = Math.min(0, -Math.round(growth.cap * 0.4));
+  const ratio = Math.max(0, Math.min(1, (gate.value - from) / (growth.cap - from)));
+  c.beginPath();
+  c.roundRect(60, 166, Math.max(16, 270 * ratio), 16, 8);
+  c.fillStyle = full ? '#ffc93c' : '#ffffff';
+  c.fill();
+}
+
+/** 선물 구름 위의 이름표. 숨결의 모양과 이름을 함께 적는다. */
+function perkTexture(perk: Perk): CanvasTexture {
+  return canvasTexture(300, 112, (c) => {
+    c.beginPath();
+    c.roundRect(6, 6, 288, 100, 40);
+    c.fillStyle = '#fffdf6';
+    c.fill();
+    c.lineWidth = 8;
+    c.strokeStyle = PERK_COLOR[perk];
     c.stroke();
     c.fillStyle = '#4a3545';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.font = `50px ${FONT_FAMILY}`;
-    c.fillText(top, 195, 62);
-    c.font = `${gate.op === 'swap' ? 70 : 96}px ${FONT_FAMILY}`;
-    c.fillText(bottom, 195, 136);
+    c.font = `58px ${FONT_FAMILY}`;
+    c.fillText(PERK_NAME[perk], 150, 58);
   });
 }
 

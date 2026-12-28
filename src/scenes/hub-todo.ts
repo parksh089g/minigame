@@ -25,8 +25,8 @@ import { TOWER_GAME_ID } from '../games/cloud-tower/data';
 import { canBuyAny as canBuyTowerUpgrade, type TowerMeta } from '../games/cloud-tower/run';
 import { towerStore } from '../games/cloud-tower/store';
 import { claimableCount as towerClaimable } from '../games/cloud-tower/achievements';
-import { DRAGON_GAME_ID, NESTS } from '../games/dragon-flock/data';
-import { canBuy as canBuyNest, dragonStore, type DragonMeta } from '../games/dragon-flock/store';
+import { DRAGON_GAME_ID } from '../games/dragon-flock/data';
+import { dragonStore, villageReady, type DragonMeta } from '../games/dragon-flock/store';
 import { thisWeek } from '../games/registry';
 import type { CompanyStart } from '../games/sprout-company/SproutCompanyScene';
 import { AWAY, COMPANY_GAME_ID } from '../games/sprout-company/data';
@@ -98,9 +98,9 @@ export function towerTodo(meta: TowerMeta): Todo | null {
   return meta.runs > 0 && canBuyTowerUpgrade(meta) ? { text: '강화 가능' } : null;
 }
 
-/** 아기 용 비행대의 할 일. 별사탕으로 올릴 수 있는 건물이 있으면 알리고, 누르면 용 마을을 바로 연다. */
+/** 아기 용 비행대의 할 일. 별사탕으로 올릴 둥지나 고칠 집이 있으면 알리고, 누르면 용 마을을 바로 연다. */
 export function dragonTodo(meta: DragonMeta): Todo | null {
-  return NESTS.some((nest) => canBuyNest(meta, nest)) ? { text: '강화 가능', start: { village: true } } : null;
+  return villageReady(meta) ? { text: '강화 가능', start: { village: true } } : null;
 }
 
 /** 행운 슬롯을 오늘의 판으로 연다(CandySlotScene의 SlotStart). 두고 간 판이 있으면 그 판을 이어 할지 먼저 묻는다. */

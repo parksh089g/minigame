@@ -16,6 +16,8 @@ import {
   KIND_NAME,
   KINDS,
   NESTS,
+  PERK_NAME,
+  PERKS,
   RAINBOW,
   STAGES,
   WAVE_COUNTER,
@@ -39,7 +41,9 @@ import {
   type RunState,
   type SimEvent,
 } from './sim';
-import { canBuy, dragonStore, endlessOpen, openStage, withStars } from './store';
+import { buildIsle, isleLayout } from './isle';
+import { canBuy, dragonStore, endlessOpen, openStage, residentsOf, villageReady, withStars } from './store';
+import { AWAY, QUALITY, QualityWatch } from './quality';
 import type { View3d } from './view3d';
 import { buildVillage } from './village';
 
@@ -49,11 +53,11 @@ export interface DragonStart {
   stage?: number;
   /** 준비 화면을 건너뛰고 그 단계를 바로 시작한다(결과 화면의 "다음 단계로"). */
   go?: boolean;
-  /** 용 마을을 바로 연다(허브 카드의 "강화 가능"). */
-  village?: boolean;
+  /** 하늘섬을 바로 연다(허브 카드의 "강화 가능", 새 섬을 되찾은 뒤). 'nests'면 용 마을의 둥지까지 연다. */
+  village?: boolean | 'nests';
 }
 
-type Phase = 'loading' | 'broken' | 'lobby' | 'village' | 'run' | 'over';
+type Phase = 'loading' | 'broken' | 'lobby' | 'isle' | 'village' | 'run' | 'over';
 
 const TEXTURE_KEY = 'dragon-flock-view';
 const STEP = 1 / 60;
@@ -62,18 +66,10 @@ const DRAG = 0.046;
 const DEPTH = { view: 0, hud: 10, float: 14, banner: 20 } as const;
 const PANEL = { height: 46, gap: 8 } as const;
 
-/** 화질 단계: 그리는 캔버스를 화면의 몇 배로 할지. 프레임이 밀리면 한 칸씩 내린다. */
-const QUALITY = [1, 0.75, 0.55] as const;
-/** 한 프레임이 평균 이보다(ms) 오래 걸리면 느린 것으로 본다. */
-const SLOW_FRAME = 23;
-const SAMPLE_FRAMES = 50;
-
 // 3D 화면은 한 번 만들면 앱을 닫을 때까지 다시 쓴다. 판마다 새로 만들면 그래픽 자원이 쌓인다.
 let shared: View3d | null = null;
-let quality = 0;
-/** 화질을 내리기 바로 앞의 프레임 시간. 내려도 나아지지 않으면 되돌리고 더 내리지 않는다. */
-let slowBefore: number | null = null;
-let qualityLocked = false;
+/** 한 번 내린 화질은 앱을 닫을 때까지 쓴다. */
+const quality = new QualityWatch();
 
 /**
  * 아기 용 비행대: 아기 용 떼를 이끌고 하늘길을 날며 관문에서 용을 모으고, 끝에서 먹구름 대장을 걷어 내는 3D 게임.
@@ -96,7 +92,8 @@ export class DragonFlockScene extends MiniGameScene {
   private lobbyTime = 0;
   private lobby: Array<{ destroy(): void }> = [];
   private hint: Phaser.GameObjects.Text[] = [];
-  private frames = { count: 0, total: 0 };
+  /** 지난 프레임을 그린 때(performance.now). */
+  private drawnAt = 0;
   private popSoundAt = 0;
   private sawRainbow = false;
 
@@ -106,6 +103,8 @@ export class DragonFlockScene extends MiniGameScene {
   private panel!: Phaser.GameObjects.Graphics;
   private counts!: Record<Kind, Phaser.GameObjects.Text>;
   private rainbowText!: Phaser.GameObjects.Text;
+  private perkText!: Phaser.GameObjects.Text;
+  private feedSoundAt = 0;
   private picture: Phaser.GameObjects.Image | null = null;
 
   constructor() {
@@ -153,7 +152,8 @@ export class DragonFlockScene extends MiniGameScene {
         const open = openStage(dragonStore.data);
         this.stage = Math.max(1, Math.min(open, data.stage ?? open));
         music.play(SKY_SONG, { resume: true });
-        if (data.village) this.openVillage();
+        if (data.village === 'nests') this.openVillage();
+        else if (data.village) this.openIsle();
         else {
           this.openLobby();
           if (data.go) this.startRun();
@@ -180,8 +180,9 @@ export class DragonFlockScene extends MiniGameScene {
     const view = this.view;
     if (!view) return;
     const { height } = this.scale;
-    const scale = renderScale() * QUALITY[quality];
+    const scale = renderScale() * QUALITY[quality.level];
     view.resize(GAME_WIDTH * scale, height * scale);
+    view.setCrowd(quality.level);
     this.picture?.destroy();
     if (this.textures.exists(TEXTURE_KEY)) this.textures.remove(TEXTURE_KEY);
     // addCanvas는 2D 캔버스만 받는다. 3D 캔버스는 그림 자원으로 직접 넣고 프레임마다 다시 올린다.
@@ -232,6 +233,49 @@ export class DragonFlockScene extends MiniGameScene {
     return draw;
   }
 
+  /** 하늘섬. 되찾은 섬을 보고, 집을 고치고, 바로 다음 단계로 떠난다. */
+  private openIsle(): void {
+    const view = this.view;
+    if (!view) return;
+    this.clearLobby();
+    this.phase = 'isle';
+    view.reset(this.stage);
+    const { height } = this.scale;
+    const keep = <T extends { destroy(): void }>(item: T): T => {
+      this.lobby.push(item);
+      return item;
+    };
+    keep(this.addBackButton(() => this.openLobby()));
+    const refresh = this.addCandyCount(keep);
+    const nests = keep(
+      new PixelButton(this, {
+        x: 14,
+        y: height - 50,
+        width: 68,
+        height: 36,
+        label: '용 마을',
+        onTap: () => this.openVillage(),
+      }).setDepth(DEPTH.hud),
+    );
+    const draw = (): void => {
+      nests.setStyle(NESTS.some((nest) => canBuy(dragonStore.data, nest)) ? 'pink' : 'neutral');
+      refresh();
+    };
+    draw();
+    keep(
+      new PixelButton(this, {
+        x: 88,
+        y: height - 50,
+        width: GAME_WIDTH - 88 - 14,
+        height: 36,
+        label: `${this.stage}단계 출발!`,
+        style: 'green',
+        onTap: () => this.startRun(),
+      }).setDepth(DEPTH.hud),
+    );
+    buildIsle(this, view.isle, DEPTH.hud, keep, draw);
+  }
+
   /** 용 마을. 준비 화면의 하늘은 그대로 두고 위의 것만 바꾼다. */
   private openVillage(): void {
     this.clearLobby();
@@ -241,7 +285,7 @@ export class DragonFlockScene extends MiniGameScene {
       this.lobby.push(item);
       return item;
     };
-    keep(this.addBackButton(() => this.openLobby()));
+    keep(this.addBackButton(() => this.openIsle()));
     const refresh = this.addCandyCount(keep);
     buildVillage(this, DEPTH.hud, keep, refresh);
   }
@@ -355,23 +399,24 @@ export class DragonFlockScene extends MiniGameScene {
         onTap: () => this.startRun(),
       }).setDepth(DEPTH.hud),
     );
-    const ready = NESTS.some((nest) => canBuy(meta, nest));
+    const ready = villageReady(meta);
     keep(
       new PixelButton(this, {
         x: 14,
         y: height - 50,
         width: 68,
         height: 36,
-        label: '용 마을',
+        label: '하늘섬',
         style: ready ? 'pink' : 'neutral',
-        onTap: () => this.openVillage(),
+        onTap: () => this.openIsle(),
       }).setDepth(DEPTH.hud),
     );
   }
 
   override onBackRequest(): void {
     if (this.phase === 'run') this.pauseGame();
-    else if (this.phase === 'village') this.openLobby();
+    else if (this.phase === 'village') this.openIsle();
+    else if (this.phase === 'isle') this.openLobby();
     else if (this.phase !== 'over') fadeToScene(this, homeScene());
   }
 
@@ -388,7 +433,7 @@ export class DragonFlockScene extends MiniGameScene {
   // ───────── 판 ─────────
 
   private startRun(endless = false): void {
-    if (this.phase !== 'lobby') return;
+    if (this.phase !== 'lobby' && this.phase !== 'isle') return;
     this.clearLobby();
     this.phase = 'run';
     this.playing = true;
@@ -400,8 +445,7 @@ export class DragonFlockScene extends MiniGameScene {
     this.spare = 0;
     this.sawRainbow = false;
     // 준비 화면과 판은 그리는 양이 달라서, 화질을 내린 효과는 같은 화면 안에서만 견준다.
-    this.frames = { count: 0, total: 0 };
-    slowBefore = null;
+    quality.restart();
     this.view?.reset(this.stage);
     this.buildHud();
     const { height } = this.scale;
@@ -412,7 +456,7 @@ export class DragonFlockScene extends MiniGameScene {
         originX: 0.5,
         stroke: THEME_CSS.white,
       }).setDepth(DEPTH.banner),
-      addText(this, GAME_WIDTH / 2, height * 0.44 + 25, '불꽃과 번개는 저절로 나가요', {
+      addText(this, GAME_WIDTH / 2, height * 0.44 + 25, '관문을 쏘면 숫자가 커져요', {
         color: THEME_CSS.ink,
         originX: 0.5,
         stroke: THEME_CSS.white,
@@ -440,6 +484,13 @@ export class DragonFlockScene extends MiniGameScene {
     const count = (index: number): Phaser.GameObjects.Text =>
       addText(this, 40 + index * 46, top + 15, '0', { size: 14, color: THEME_CSS.inkDeep, originY: 0.5 }).setDepth(DEPTH.hud + 1);
     this.counts = { rock: count(0), fire: count(1), bolt: count(2) };
+    this.perkText = addText(this, GAME_WIDTH / 2, top - 9, '', {
+      size: 11,
+      color: THEME_CSS.inkDeep,
+      originX: 0.5,
+      originY: 0.5,
+      stroke: THEME_CSS.white,
+    }).setDepth(DEPTH.hud + 1);
     this.rainbowText = addText(this, 192, top + 15, '무지개', { size: 11, originX: 0.5, originY: 0.5 }).setDepth(DEPTH.hud + 1);
   }
 
@@ -464,6 +515,11 @@ export class DragonFlockScene extends MiniGameScene {
       }
     }
 
+    this.perkText.setText(
+      PERKS.filter((perk) => state.perks[perk] > 0)
+        .map((perk) => (state.perks[perk] > 1 ? `${PERK_NAME[perk]} ${state.perks[perk]}` : PERK_NAME[perk]))
+        .join('  '),
+    );
     const top = height - PANEL.height - PANEL.gap;
     const g = this.panel;
     g.clear();
@@ -472,7 +528,8 @@ export class DragonFlockScene extends MiniGameScene {
       const x = 18 + i * 46;
       const count = state.flock[kind];
       drawKindIcon(g, kind, x + 9, top + 15);
-      this.counts[kind].setText(String(count));
+      // 세 자리가 되면 옆 갈래의 그림에 닿지 않게 조금 작게 적는다.
+      this.counts[kind].setText(String(count)).setScale(count >= 100 ? 0.82 : 1);
       drawBar(g, x, top + 31, 38, 6, count / RAINBOW.need, count >= RAINBOW.need ? THEME.mintDeep : THEME.lilacDeep);
     });
     // 바위 아이콘 둘레의 하늘색 점은 남은 방패다.
@@ -525,9 +582,19 @@ export class DragonFlockScene extends MiniGameScene {
   override update(_time: number, delta: number): void {
     const view = this.view;
     if (!view) return;
-    const dt = Math.min(0.1, delta / 1000);
-    this.watchSpeed(delta);
+    // Phaser가 넘기는 delta는 0.2초를 넘는 프레임을 지난 값으로 바꿔 적어서, 느린 기기에서 판이 기어간다. 실제로 흐른 시간을 잰다.
+    const now = performance.now();
+    const gap = now - this.drawnAt;
+    this.drawnAt = now;
+    const dt = Math.min(0.1, (gap > AWAY ? delta : gap) / 1000);
+    if (quality.frame(gap)) this.fitView();
     music.tick();
+    if (this.phase === 'isle') {
+      this.lobbyTime += dt;
+      view.renderIsle(this.lobbyTime, dt, isleLayout(this.scale.height), 0);
+      this.showView();
+      return;
+    }
     if (this.phase === 'lobby' || this.phase === 'village') {
       this.lobbyTime += dt;
       view.renderLobby(this.lobbyTime, this.stage);
@@ -560,31 +627,6 @@ export class DragonFlockScene extends MiniGameScene {
     if (this.phase === 'run' && (state.phase === 'won' || state.phase === 'lost')) this.endRun(state);
   }
 
-  /**
-   * 프레임이 계속 밀리면 화질을 한 칸 내린다. 앱을 닫을 때까지 그 화질을 쓴다.
-   * 내려도 빨라지지 않으면 화소 수 때문이 아니라(절전 모드로 프레임이 묶인 것 같은) 되돌리고 그대로 둔다.
-   */
-  private watchSpeed(delta: number): void {
-    // 화면이 가려졌다 돌아온 프레임은 세지 않는다.
-    if (delta > 250 || qualityLocked) return;
-    this.frames.count += 1;
-    this.frames.total += delta;
-    if (this.frames.count < SAMPLE_FRAMES) return;
-    const average = this.frames.total / this.frames.count;
-    this.frames = { count: 0, total: 0 };
-    if (slowBefore !== null && average > slowBefore * 0.93) {
-      quality -= 1;
-      qualityLocked = true;
-      this.fitView();
-      return;
-    }
-    slowBefore = null;
-    if (average <= SLOW_FRAME || quality >= QUALITY.length - 1) return;
-    slowBefore = average;
-    quality += 1;
-    this.fitView();
-  }
-
   private react(state: RunState, events: readonly SimEvent[]): void {
     const { height } = this.scale;
     const bounds = new Phaser.Geom.Rectangle(0, 72, GAME_WIDTH, height - 72);
@@ -593,9 +635,22 @@ export class DragonFlockScene extends MiniGameScene {
     for (const event of events) {
       if (event.type === 'gate') {
         const gain = event.after - event.before;
-        sfx.gold();
-        vibrate(12);
+        if (gain >= 0) sfx.gold();
+        else sfx.bump();
+        vibrate(gain >= 0 ? 12 : 35);
         floatText(this, x, y, gain >= 0 ? `+${gain}` : String(gain), gain >= 0 ? THEME_CSS.good : THEME_CSS.bad, bounds, DEPTH.float);
+      } else if (event.type === 'feed') {
+        if (event.flipped) {
+          sfx.coin();
+          vibrate(12);
+        } else if (this.time.now - this.feedSoundAt > 110) {
+          this.feedSoundAt = this.time.now;
+          sfx.tick();
+        }
+      } else if (event.type === 'perk') {
+        sfx.fanfare();
+        vibrate(20);
+        showBanner(this, height * 0.42, `${PERK_NAME[event.perk]}!`, THEME_CSS.accent, 800, DEPTH.banner, 22);
       } else if (event.type === 'hatch') {
         sfx.coin();
         floatText(this, x, y, `${KIND_NAME[event.kind]} +${event.value}`, THEME_CSS.good, bounds, DEPTH.float);
@@ -638,7 +693,7 @@ export class DragonFlockScene extends MiniGameScene {
     const won = state.phase === 'won';
     const stars = starsOf(state);
     const first = won && dragonStore.data.stars[state.stage - 1] === 0;
-    const candy = candyOf(state, first);
+    const candy = candyOf(state, first, residentsOf(dragonStore.data));
     // 처음으로 무언가 올릴 수 있게 된 때 한 번은 용 마을로 이끈다.
     const fresh = NESTS.every((nest) => dragonStore.data.nests[nest] === 0);
     dragonStore.update((meta) => {
@@ -646,8 +701,11 @@ export class DragonFlockScene extends MiniGameScene {
       return { ...next, candy: next.candy + candy };
     });
     const last = state.stage >= STAGES.length;
-    if (fresh && NESTS.some((nest) => canBuy(dragonStore.data, nest))) {
-      this.after = { start: { village: true, stage: won && !last ? state.stage + 1 : state.stage }, label: '용 마을 가기' };
+    if (first) {
+      // 섬 한 조각을 되찾았으니, 되살아나는 것을 보고 거기서 바로 다음 단계로 떠난다.
+      this.after = { start: { village: true, stage: last ? state.stage : state.stage + 1 }, label: '하늘섬으로' };
+    } else if (fresh && NESTS.some((nest) => canBuy(dragonStore.data, nest))) {
+      this.after = { start: { village: 'nests', stage: state.stage }, label: '용 마을 가기' };
     } else if (won && !last) this.after = { start: { stage: state.stage + 1, go: true }, label: '다음 단계로' };
     else this.after = { start: { stage: state.stage } };
     if (won) {
@@ -676,7 +734,7 @@ export class DragonFlockScene extends MiniGameScene {
   /** 끝없는 비행의 끝. 단계의 점수와 뜻이 달라서 최고 기록과 랭킹에는 넣지 않고, 이 게임 안에만 남긴다. */
   private endEndless(state: RunState): void {
     const far = segmentsOf(state);
-    const candy = candyOf(state, false);
+    const candy = candyOf(state, false, residentsOf(dragonStore.data));
     const best = Math.max(far, dragonStore.data.endless);
     const record = far > dragonStore.data.endless;
     dragonStore.update((meta) => ({ ...meta, candy: meta.candy + candy, endless: Math.max(meta.endless, far) }));
