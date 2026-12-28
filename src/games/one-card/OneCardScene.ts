@@ -850,7 +850,8 @@ export class OneCardScene extends MiniGameScene {
       this.add.image(x + size / 2, y + size / 2 - 2, suitTexture(suit, true)).setScale(1.6);
       addText(this, x + size / 2, y + size + 12, SUIT_NAME[suit], { size: 9, color: PX_CSS.text, originX: 0.5, originY: 0.5 });
       addText(this, x + size / 2, y + size + 26, TEXT.cards(counts[index]), { size: 9, color: PX_CSS.faint, originX: 0.5, originY: 0.5 });
-      addTapZone(this, x, y, size, size + 4, draw, () => {
+      // 그림 아래의 무늬 이름과 장수를 눌러도 골라진다.
+      addTapZone(this, x, y, size, size + 34, draw, () => {
         sfx.click();
         for (const object of this.overlay) object.destroy();
         this.overlay = [];
