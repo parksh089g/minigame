@@ -43,6 +43,7 @@ import {
 } from './sim';
 import { buildIsle, isleLayout } from './isle';
 import { canBuy, dragonStore, endlessOpen, openStage, residentsOf, villageReady, withStars } from './store';
+import { AWAY, QUALITY, QualityWatch } from './quality';
 import type { View3d } from './view3d';
 import { buildVillage } from './village';
 
@@ -65,18 +66,10 @@ const DRAG = 0.046;
 const DEPTH = { view: 0, hud: 10, float: 14, banner: 20 } as const;
 const PANEL = { height: 46, gap: 8 } as const;
 
-/** 화질 단계: 그리는 캔버스를 화면의 몇 배로 할지. 프레임이 밀리면 한 칸씩 내린다. */
-const QUALITY = [1, 0.75, 0.55] as const;
-/** 한 프레임이 평균 이보다(ms) 오래 걸리면 느린 것으로 본다. */
-const SLOW_FRAME = 23;
-const SAMPLE_FRAMES = 50;
-
 // 3D 화면은 한 번 만들면 앱을 닫을 때까지 다시 쓴다. 판마다 새로 만들면 그래픽 자원이 쌓인다.
 let shared: View3d | null = null;
-let quality = 0;
-/** 화질을 내리기 바로 앞의 프레임 시간. 내려도 나아지지 않으면 되돌리고 더 내리지 않는다. */
-let slowBefore: number | null = null;
-let qualityLocked = false;
+/** 한 번 내린 화질은 앱을 닫을 때까지 쓴다. */
+const quality = new QualityWatch();
 
 /**
  * 아기 용 비행대: 아기 용 떼를 이끌고 하늘길을 날며 관문에서 용을 모으고, 끝에서 먹구름 대장을 걷어 내는 3D 게임.
@@ -99,7 +92,8 @@ export class DragonFlockScene extends MiniGameScene {
   private lobbyTime = 0;
   private lobby: Array<{ destroy(): void }> = [];
   private hint: Phaser.GameObjects.Text[] = [];
-  private frames = { count: 0, total: 0 };
+  /** 지난 프레임을 그린 때(performance.now). */
+  private drawnAt = 0;
   private popSoundAt = 0;
   private sawRainbow = false;
 
@@ -186,9 +180,9 @@ export class DragonFlockScene extends MiniGameScene {
     const view = this.view;
     if (!view) return;
     const { height } = this.scale;
-    const scale = renderScale() * QUALITY[quality];
+    const scale = renderScale() * QUALITY[quality.level];
     view.resize(GAME_WIDTH * scale, height * scale);
-    view.setCrowd(quality);
+    view.setCrowd(quality.level);
     this.picture?.destroy();
     if (this.textures.exists(TEXTURE_KEY)) this.textures.remove(TEXTURE_KEY);
     // addCanvas는 2D 캔버스만 받는다. 3D 캔버스는 그림 자원으로 직접 넣고 프레임마다 다시 올린다.
@@ -451,8 +445,7 @@ export class DragonFlockScene extends MiniGameScene {
     this.spare = 0;
     this.sawRainbow = false;
     // 준비 화면과 판은 그리는 양이 달라서, 화질을 내린 효과는 같은 화면 안에서만 견준다.
-    this.frames = { count: 0, total: 0 };
-    slowBefore = null;
+    quality.restart();
     this.view?.reset(this.stage);
     this.buildHud();
     const { height } = this.scale;
@@ -589,8 +582,12 @@ export class DragonFlockScene extends MiniGameScene {
   override update(_time: number, delta: number): void {
     const view = this.view;
     if (!view) return;
-    const dt = Math.min(0.1, delta / 1000);
-    this.watchSpeed(delta);
+    // Phaser가 넘기는 delta는 0.2초를 넘는 프레임을 지난 값으로 바꿔 적어서, 느린 기기에서 판이 기어간다. 실제로 흐른 시간을 잰다.
+    const now = performance.now();
+    const gap = now - this.drawnAt;
+    this.drawnAt = now;
+    const dt = Math.min(0.1, (gap > AWAY ? delta : gap) / 1000);
+    if (quality.frame(gap)) this.fitView();
     music.tick();
     if (this.phase === 'isle') {
       this.lobbyTime += dt;
@@ -628,31 +625,6 @@ export class DragonFlockScene extends MiniGameScene {
     this.showView();
     this.drawHud(state);
     if (this.phase === 'run' && (state.phase === 'won' || state.phase === 'lost')) this.endRun(state);
-  }
-
-  /**
-   * 프레임이 계속 밀리면 화질을 한 칸 내린다. 앱을 닫을 때까지 그 화질을 쓴다.
-   * 내려도 빨라지지 않으면 화소 수 때문이 아니라(절전 모드로 프레임이 묶인 것 같은) 되돌리고 그대로 둔다.
-   */
-  private watchSpeed(delta: number): void {
-    // 화면이 가려졌다 돌아온 프레임은 세지 않는다.
-    if (delta > 250 || qualityLocked) return;
-    this.frames.count += 1;
-    this.frames.total += delta;
-    if (this.frames.count < SAMPLE_FRAMES) return;
-    const average = this.frames.total / this.frames.count;
-    this.frames = { count: 0, total: 0 };
-    if (slowBefore !== null && average > slowBefore * 0.93) {
-      quality -= 1;
-      qualityLocked = true;
-      this.fitView();
-      return;
-    }
-    slowBefore = null;
-    if (average <= SLOW_FRAME || quality >= QUALITY.length - 1) return;
-    slowBefore = average;
-    quality += 1;
-    this.fitView();
   }
 
   private react(state: RunState, events: readonly SimEvent[]): void {

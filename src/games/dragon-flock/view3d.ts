@@ -60,6 +60,12 @@ import { canGrow, flockSize, type Gate, type GateRow, type RunState, type SimEve
 const FLOOR = -0.95;
 /** 갈래마다 화면에 그리는 가장 많은 수. 화질을 내리면 함께 줄인다. 더 많으면 아래 칸의 숫자로 안다. */
 export const CROWD = [56, 36, 22] as const;
+/** 화질마다 아래에 까는 구름의 수와 크기. 적게 깔 때는 크게 그려서 바다가 비지 않게 한다. */
+const PUFFS = [
+  { count: 84, size: 1 },
+  { count: 56, size: 1.2 },
+  { count: 36, size: 1.45 },
+] as const;
 /** 갈래마다 앞의 몇 마리는 자세한 용으로, 나머지는 가벼운 용으로 그린다. */
 const DETAILED = 5;
 
@@ -241,6 +247,7 @@ export class View3d {
   private shake = 0;
   private lean = 0;
   private crowd: number = CROWD[0];
+  private sea: (typeof PUFFS)[number] = PUFFS[0];
   private birdSize = 0.74;
   private lastX = 0;
   private scroll = 0;
@@ -349,6 +356,7 @@ export class View3d {
   /** 갈래마다 그릴 용의 수를 화질 단계에 맞춘다. */
   setCrowd(quality: number): void {
     this.crowd = CROWD[quality] ?? CROWD[CROWD.length - 1];
+    this.sea = PUFFS[quality] ?? PUFFS[PUFFS.length - 1];
   }
 
   /** 하늘빛을 바꾼다(0 낮, 1 노을, 2 밤). */
@@ -552,10 +560,11 @@ export class View3d {
   private scenery(withIslands = true): void {
     const puff = tempColorOf(MOODS[Math.max(0, this.mood)].puff);
     const span = 104;
-    for (let i = 0; i < 84; i += 1) {
+    const { count, size } = this.sea;
+    for (let i = 0; i < count; i += 1) {
       const lane = ((i * 37) % 21) - 10;
-      const z = -84 + ((i * (span / 84) * 5.3 + this.scroll * 0.8) % span);
-      this.puffs.add(lane * 2.9, -8.4 - ((i * 13) % 5) * 0.5, z, 1.9 + ((i * 7) % 5) * 0.3, [0, i, 0], puff);
+      const z = -84 + ((i * (span / count) * 5.3 + this.scroll * 0.8) % span);
+      this.puffs.add(lane * 2.9, -8.4 - ((i * 13) % 5) * 0.5, z, (1.9 + ((i * 7) % 5) * 0.3) * size, [0, i, 0], puff);
     }
     if (!withIslands) return;
     for (let i = 0; i < 10; i += 1) {
