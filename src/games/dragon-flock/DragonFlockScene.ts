@@ -16,6 +16,8 @@ import {
   KIND_NAME,
   KINDS,
   NESTS,
+  PERK_NAME,
+  PERKS,
   RAINBOW,
   STAGES,
   WAVE_COUNTER,
@@ -106,6 +108,8 @@ export class DragonFlockScene extends MiniGameScene {
   private panel!: Phaser.GameObjects.Graphics;
   private counts!: Record<Kind, Phaser.GameObjects.Text>;
   private rainbowText!: Phaser.GameObjects.Text;
+  private perkText!: Phaser.GameObjects.Text;
+  private feedSoundAt = 0;
   private picture: Phaser.GameObjects.Image | null = null;
 
   constructor() {
@@ -182,6 +186,7 @@ export class DragonFlockScene extends MiniGameScene {
     const { height } = this.scale;
     const scale = renderScale() * QUALITY[quality];
     view.resize(GAME_WIDTH * scale, height * scale);
+    view.setCrowd(quality);
     this.picture?.destroy();
     if (this.textures.exists(TEXTURE_KEY)) this.textures.remove(TEXTURE_KEY);
     // addCanvas는 2D 캔버스만 받는다. 3D 캔버스는 그림 자원으로 직접 넣고 프레임마다 다시 올린다.
@@ -412,7 +417,7 @@ export class DragonFlockScene extends MiniGameScene {
         originX: 0.5,
         stroke: THEME_CSS.white,
       }).setDepth(DEPTH.banner),
-      addText(this, GAME_WIDTH / 2, height * 0.44 + 25, '불꽃과 번개는 저절로 나가요', {
+      addText(this, GAME_WIDTH / 2, height * 0.44 + 25, '관문을 쏘면 숫자가 커져요', {
         color: THEME_CSS.ink,
         originX: 0.5,
         stroke: THEME_CSS.white,
@@ -440,6 +445,13 @@ export class DragonFlockScene extends MiniGameScene {
     const count = (index: number): Phaser.GameObjects.Text =>
       addText(this, 40 + index * 46, top + 15, '0', { size: 14, color: THEME_CSS.inkDeep, originY: 0.5 }).setDepth(DEPTH.hud + 1);
     this.counts = { rock: count(0), fire: count(1), bolt: count(2) };
+    this.perkText = addText(this, GAME_WIDTH / 2, top - 9, '', {
+      size: 11,
+      color: THEME_CSS.inkDeep,
+      originX: 0.5,
+      originY: 0.5,
+      stroke: THEME_CSS.white,
+    }).setDepth(DEPTH.hud + 1);
     this.rainbowText = addText(this, 192, top + 15, '무지개', { size: 11, originX: 0.5, originY: 0.5 }).setDepth(DEPTH.hud + 1);
   }
 
@@ -464,6 +476,11 @@ export class DragonFlockScene extends MiniGameScene {
       }
     }
 
+    this.perkText.setText(
+      PERKS.filter((perk) => state.perks[perk] > 0)
+        .map((perk) => (state.perks[perk] > 1 ? `${PERK_NAME[perk]} ${state.perks[perk]}` : PERK_NAME[perk]))
+        .join('  '),
+    );
     const top = height - PANEL.height - PANEL.gap;
     const g = this.panel;
     g.clear();
@@ -472,7 +489,8 @@ export class DragonFlockScene extends MiniGameScene {
       const x = 18 + i * 46;
       const count = state.flock[kind];
       drawKindIcon(g, kind, x + 9, top + 15);
-      this.counts[kind].setText(String(count));
+      // 세 자리가 되면 옆 갈래의 그림에 닿지 않게 조금 작게 적는다.
+      this.counts[kind].setText(String(count)).setScale(count >= 100 ? 0.82 : 1);
       drawBar(g, x, top + 31, 38, 6, count / RAINBOW.need, count >= RAINBOW.need ? THEME.mintDeep : THEME.lilacDeep);
     });
     // 바위 아이콘 둘레의 하늘색 점은 남은 방패다.
@@ -593,9 +611,22 @@ export class DragonFlockScene extends MiniGameScene {
     for (const event of events) {
       if (event.type === 'gate') {
         const gain = event.after - event.before;
-        sfx.gold();
-        vibrate(12);
+        if (gain >= 0) sfx.gold();
+        else sfx.bump();
+        vibrate(gain >= 0 ? 12 : 35);
         floatText(this, x, y, gain >= 0 ? `+${gain}` : String(gain), gain >= 0 ? THEME_CSS.good : THEME_CSS.bad, bounds, DEPTH.float);
+      } else if (event.type === 'feed') {
+        if (event.flipped) {
+          sfx.coin();
+          vibrate(12);
+        } else if (this.time.now - this.feedSoundAt > 110) {
+          this.feedSoundAt = this.time.now;
+          sfx.tick();
+        }
+      } else if (event.type === 'perk') {
+        sfx.fanfare();
+        vibrate(20);
+        showBanner(this, height * 0.42, `${PERK_NAME[event.perk]}!`, THEME_CSS.accent, 800, DEPTH.banner, 22);
       } else if (event.type === 'hatch') {
         sfx.coin();
         floatText(this, x, y, `${KIND_NAME[event.kind]} +${event.value}`, THEME_CSS.good, bounds, DEPTH.float);

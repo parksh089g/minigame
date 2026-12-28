@@ -20,7 +20,7 @@ import {
   Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Kind } from './data';
+import type { Kind, Perk } from './data';
 
 type Vec = readonly [number, number, number];
 
@@ -205,6 +205,50 @@ export function dragonGeometry(kind: Kind | 'leader'): BufferGeometry {
   return merge(parts);
 }
 
+/**
+ * 떼의 뒤쪽을 채우는 가벼운 용. 멀리 여럿이 서면 자세한 용과 거의 같아 보이고, 면은 4분의 1이라 백 마리가 넘어도 그릴 수 있다.
+ */
+export function liteDragonGeometry(kind: Kind): BufferGeometry {
+  const look = LOOK[kind];
+  const slim = kind === 'bolt';
+  const wide = kind === 'rock';
+  const parts: BufferGeometry[] = [
+    part(ball(7), look.body, { scale: [wide ? 0.4 : slim ? 0.28 : 0.34, 0.32, slim ? 0.5 : 0.44] }),
+    part(ball(7), look.body, { at: [0, 0.28, -0.5], scale: [0.37, 0.34, 0.35] }),
+    part(cone(5), look.body, { at: [0, 0.06, 0.72], turn: [Math.PI / 2 - 0.18, 0, 0], scale: [0.17, 0.66, 0.16] }),
+    part(cone(4), look.horn, { at: [0.2, 0.66, -0.4], turn: [0.5, 0, -0.3], scale: [0.085, slim ? 0.4 : 0.28, 0.085] }),
+    part(cone(4), look.horn, { at: [-0.2, 0.66, -0.4], turn: [0.5, 0, 0.3], scale: [0.085, slim ? 0.4 : 0.28, 0.085] }),
+    ...[1, -1].map((side) =>
+      part(
+        sheet(
+          [
+            [side * 0.18, 0.16, -0.16],
+            [side * 0.72, 0.42, -0.34],
+            [side * 1.3, 0.3, -0.02],
+            [side * 0.7, 0.16, 0.14],
+            [side * 0.16, 0.08, 0.26],
+          ],
+          [
+            [0, 1, 4],
+            [1, 3, 4],
+            [1, 2, 3],
+          ],
+        ),
+        look.wing,
+        { wing: side },
+      ),
+    ),
+  ];
+  if (kind === 'rock') parts.push(part(new DodecahedronGeometry(1), '#7c7391', { at: [0, 0.22, 0.05], scale: [0.36, 0.24, 0.38] }));
+  else if (kind === 'fire') {
+    parts.push(
+      part(cone(5), '#ff5a2e', { at: [0, 0.42, 1.08], scale: [0.18, 0.5, 0.18] }),
+      part(cone(4), look.wing, { at: [0, 0.36, 0], turn: [0.35, 0, 0], scale: [0.08, 0.24, 0.13] }),
+    );
+  } else parts.push(part(zigzag(), '#fff27a', { at: [0, 0.42, 1.08], turn: [0, 0, -0.2], scale: 0.72 }));
+  return merge(parts);
+}
+
 /** 눈썹을 찌푸린 얼굴. 카메라 쪽(+z)을 본다. */
 function grumpy(z: number, y: number, size: number, gap: number): BufferGeometry[] {
   return [1, -1].flatMap((side) => [
@@ -226,7 +270,7 @@ export function cloudGeometry(): BufferGeometry {
     [0.2, 0.26, -0.06, 0.32],
     [-0.2, 0.22, -0.08, 0.28],
   ] as const).map(([x, y, z, r], i) =>
-    part(ball(9), i > 2 ? '#8d95c4' : '#737cb0', { at: [x, y, z], scale: [r, r * 0.9, r] }),
+    part(ball(7), i > 2 ? '#8d95c4' : '#737cb0', { at: [x, y, z], scale: [r, r * 0.9, r] }),
   );
   return merge([...parts, ...grumpy(0.42, 0.06, 0.1, 0.17)]);
 }
@@ -253,6 +297,29 @@ export function eggGeometry(): BufferGeometry {
     part(ball(8), '#ffffff', { at: [0, -0.66, 0], scale: [0.62, 0.24, 0.5] }),
     part(ball(7), '#ffffff', { at: [0.5, -0.62, 0.05], scale: [0.3, 0.2, 0.3] }),
     part(ball(7), '#ffffff', { at: [-0.5, -0.62, 0.05], scale: [0.3, 0.2, 0.3] }),
+  ]);
+}
+
+/** 선물 구름마다의 색. 상자 위의 표(view3d의 이름표)와 함께 어떤 숨결인지 알려 준다. */
+export const PERK_COLOR: Readonly<Record<Perk, string>> = { pierce: '#6fc3ff', spread: '#8fdc8a', quick: '#ffb35c' };
+
+/** 선물 구름: 하얀 구름에 앉은 리본 상자. 상자 색은 하나씩 입힌다(instanceColor). */
+export function giftGeometry(): BufferGeometry {
+  return merge([
+    part(new BoxGeometry(1.05, 0.8, 0.9), '#ffffff', { at: [0, 0.05, 0] }),
+    part(new BoxGeometry(1.18, 0.22, 1.02), '#ffffff', { at: [0, 0.5, 0] }),
+  ]);
+}
+
+/** 선물 구름에서 색이 바뀌지 않는 부분: 아래의 구름과 리본 */
+export function giftTrimGeometry(): BufferGeometry {
+  return merge([
+    part(new BoxGeometry(0.2, 1.06, 1.06), '#fff3c4', { at: [0, 0.1, 0] }),
+    part(new TorusGeometry(0.2, 0.07, 5, 10), '#fff3c4', { at: [0.2, 0.78, 0.1], turn: [0, 0, 0.5] }),
+    part(new TorusGeometry(0.2, 0.07, 5, 10), '#fff3c4', { at: [-0.2, 0.78, 0.1], turn: [0, 0, -0.5] }),
+    part(ball(8), '#ffffff', { at: [0, -0.5, 0], scale: [0.95, 0.32, 0.75] }),
+    part(ball(7), '#ffffff', { at: [0.72, -0.44, 0.05], scale: [0.42, 0.28, 0.42] }),
+    part(ball(7), '#ffffff', { at: [-0.72, -0.44, 0.05], scale: [0.42, 0.28, 0.42] }),
   ]);
 }
 

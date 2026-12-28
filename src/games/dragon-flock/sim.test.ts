@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { playEndless, playStage } from './bot';
-import { MAX_KIND, NEST_MAX, nestCost, NESTS, NO_NESTS, RAINBOW, STAGES } from './data';
-import { applyGate, candyOf, createRun, flockSize, progressOf, rainbowReady, scoreOf, segmentsOf, starsOf, step } from './sim';
+import { KINDS, MAX_KIND, NEST_MAX, nestCost, NESTS, NO_NESTS, RAINBOW, STAGES } from './data';
+import { applyGate, canGrow, candyOf, createRun, feedGate, flockSize, progressOf, rainbowReady, scoreOf, segmentsOf, starsOf, step, type Gate } from './sim';
 import { buyNest, canBuy, createMeta, endlessOpen, normalizeMeta, openStage, withStars } from './store';
 
 const stages = STAGES.map((_, i) => i + 1);
@@ -12,7 +12,75 @@ describe('관문', () => {
   it('더하기와 곱하기는 그 갈래만 늘리고, 한 갈래의 끝을 넘지 않는다', () => {
     expect(applyGate(flock, { kind: 'fire', op: 'add', value: 5 })).toEqual({ rock: 4, fire: 8, bolt: 2 });
     expect(applyGate(flock, { kind: 'rock', op: 'mul', value: 2 })).toEqual({ rock: 8, fire: 3, bolt: 2 });
-    expect(applyGate({ ...flock, bolt: 39 }, { kind: 'bolt', op: 'add', value: 9 }).bolt).toBe(MAX_KIND);
+    expect(applyGate({ ...flock, bolt: MAX_KIND - 1 }, { kind: 'bolt', op: 'add', value: 9 }).bolt).toBe(MAX_KIND);
+  });
+
+  it('빨간 관문은 데려가지만, 마지막 한 마리는 남긴다', () => {
+    expect(applyGate(flock, { kind: 'fire', op: 'add', value: -2 })).toEqual({ rock: 4, fire: 1, bolt: 2 });
+    expect(applyGate(flock, { kind: 'fire', op: 'add', value: -9 })).toEqual({ rock: 4, fire: 0, bolt: 2 });
+    expect(flockSize(applyGate({ rock: 0, fire: 3, bolt: 0 }, { kind: 'fire', op: 'add', value: -9 }))).toBe(1);
+  });
+
+  it('쏠수록 자라고, 빨간 관문은 이득으로 뒤집히고, 끝에서 멈춘다', () => {
+    const gate: Gate = { op: 'add', kind: 'fire', value: -2, grow: { need: 2, cap: 5, got: 0 } };
+    expect(feedGate(gate, 1)).toBe(false);
+    expect(gate.value).toBe(-2);
+    expect(feedGate(gate, 1)).toBe(false);
+    expect(gate.value).toBe(-1);
+    // 0은 건너뛴다
+    expect(feedGate(gate, 2)).toBe(true);
+    expect(gate.value).toBe(1);
+    feedGate(gate, 999);
+    expect(gate.value).toBe(5);
+    expect(canGrow(gate)).toBe(false);
+  });
+
+  it('날아가며 쏘면 앞에 있는 쪽 관문이 자란다', () => {
+    const run = createRun(1);
+    const row = run.gates[0];
+    const before = [row.left, row.right].map((gate) => gate.value);
+    while (!row.passed) step(run, { target: 2.2 }, 1 / 60);
+    expect(row.chosen).toBe('right');
+    // 가운데에서 출발하므로 처음 몇 발은 왼쪽에도 맞는다.
+    expect(row.right.value - before[1]).toBeGreaterThan(3 + row.left.value - before[0]);
+  });
+});
+
+describe('선물 구름', () => {
+  it('하나를 터뜨리면 그 숨결을 얻고, 나란히 온 다른 하나는 날아간다', () => {
+    const run = createRun(1);
+    const gifts = run.foes.filter((foe) => foe.kind === 'gift');
+    expect(gifts).toHaveLength(2);
+    expect(gifts[0].perk).not.toBe(gifts[1].perk);
+    // 바로 앞에 갖다 놓고 왼쪽만 쏜다
+    run.foes = gifts;
+    run.flock = { rock: 0, fire: 0, bolt: 40 };
+    for (const gift of gifts) gift.z = 10;
+    for (let i = 0; i < 60; i += 1) step(run, { target: -2.3 }, 1 / 60);
+    const [left] = gifts;
+    if (!left.perk) throw new Error('숨결이 없다');
+    expect(run.perks[left.perk]).toBe(1);
+    expect(Object.values(run.perks).reduce((sum, level) => sum + level, 0)).toBe(1);
+    expect(run.foes).toHaveLength(0);
+  });
+
+  it.each([
+    [0, 1],
+    [1, 2],
+  ])('꿰뚫기 %i레벨의 숨결은 줄 선 적 가운데 %i마리를 맞힌다', (level, hits) => {
+    const run = createRun(1);
+    run.flock = { rock: 0, fire: 0, bolt: 1 };
+    run.perks.pierce = level;
+    run.cooldown.bolt = 0;
+    const line = run.foes.filter((foe) => foe.kind === 'cloud').slice(0, 3);
+    run.foes = line;
+    run.gates = [];
+    line.forEach((foe, i) => Object.assign(foe, { x: 0, z: 6 + i * 3, hp: 99 }));
+    // 한 번만 쏘게 하고 다 날아갈 때까지 본다.
+    step(run, { target: 0 }, 1 / 60);
+    run.cooldown.bolt = 99;
+    for (let i = 0; i < 30; i += 1) step(run, { target: 0 }, 1 / 60);
+    expect(line.filter((foe) => foe.hp < 99)).toHaveLength(hits);
   });
 });
 
@@ -30,6 +98,16 @@ describe('판', () => {
     expect(flockSize(run.flock)).toBeGreaterThan(0);
     // 휴대폰으로 잠깐 하는 게임이라 한 판이 2분 반을 넘지 않는다.
     expect(run.t).toBeLessThan(150);
+  });
+
+  it.each([1, 2, 3])('%i단계는 잘하면 45초 안에 끝나는 짧은 판이다', (stage) => {
+    expect(playStage(stage, 'keen').t).toBeLessThan(45);
+  });
+
+  it('뒤 단계에서는 용이 백 마리 넘게 불어난다', () => {
+    const run = playStage(7, 'keen');
+    expect(flockSize(run.flock)).toBeGreaterThan(100);
+    expect(KINDS.every((kind) => run.flock[kind] <= MAX_KIND)).toBe(true);
   });
 
   it.each(stages.slice(2))('%i단계는 가만히 있으면 깰 수 없다', (stage) => {
