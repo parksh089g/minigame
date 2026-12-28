@@ -50,6 +50,8 @@ export function botTarget(state: RunState, style: BotStyle): number {
 
   const half = flockHalfWidth(flockSize(state.flock));
   const look = style === 'keen' ? FLY_SPEED * STRIKE.warn : FLY_SPEED * 0.55;
+  // 아래의 셈은 24보다 가까운 적만 본다.
+  const near = state.foes.filter((foe) => foe.z < state.z + 24);
   let best = state.x;
   let bestCost = Infinity;
   const prey = state.boss ? state.boss.x : null;
@@ -59,7 +61,7 @@ export function botTarget(state: RunState, style: BotStyle): number {
       if (strike.wait === Infinity) continue;
       if (Math.abs(strike.z - state.z) < look + 1 && Math.abs(strike.x - x) < STRIKE.radius + half * 0.6 + 0.2) cost += 20;
     }
-    for (const foe of state.foes) {
+    for (const foe of near) {
       const ahead = foe.z - state.z;
       if (ahead < -1) continue;
       if (foe.kind === 'stone' && ahead < look * 1.6 && Math.abs(foe.x - x) < half * 0.8 + foe.radius + 0.1) cost += 6 + foe.hp * 0.1;

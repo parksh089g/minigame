@@ -113,6 +113,8 @@ export function flockSize(flock: Flock): number {
 
 /** 관문이 가로로 닿는 끝. 이보다 바깥으로 나간 숨결은 관문을 키우지 않는다. */
 const GATE_REACH = 4.2;
+/** 숨결이 닿을 수 있는 가장 먼 거리(번개의 사거리에 여유를 더한 것) */
+const SHOT_REACH = WEAPON.bolt.range + 6;
 
 // ───────── 판 ─────────
 
@@ -596,6 +598,10 @@ function hurtBoss(state: RunState, boss: Boss, damage: number): void {
 }
 
 function moveShots(state: RunState, dt: number): void {
+  if (state.shots.length === 0) return;
+  // 숨결이 많아지면 모든 적과 견주는 값이 커진다. 숨결이 닿을 수 있는 거리의 적과, 다음 관문만 본다.
+  const near = state.foes.filter((foe) => foe.z < state.z + SHOT_REACH);
+  const row = state.gates.find((item) => !item.passed);
   for (const shot of state.shots) {
     const fromZ = shot.z;
     shot.x += shot.vx * dt;
@@ -603,14 +609,13 @@ function moveShots(state: RunState, dt: number): void {
     shot.left -= (shot.vz - FLY_SPEED) * dt;
     // 빠른 번개가 한 걸음에 적을 건너뛰지 않게, 지나온 길 전체로 맞았는지 본다.
     let target: Foe | null = null;
-    for (const foe of state.foes) {
-      if (foe.hp <= 0 || shot.seen.includes(foe.id)) continue;
+    for (const foe of near) {
+      if (foe.hp <= 0) continue;
       const reach = foe.radius + shot.radius;
       if (Math.abs(foe.x - shot.x) > reach || foe.z < fromZ - reach || foe.z > shot.z + reach) continue;
-      if (!target || foe.z < target.z) target = foe;
+      if ((!target || foe.z < target.z) && !shot.seen.includes(foe.id)) target = foe;
     }
-    const row = state.gates.find((item) => !item.passed && item.z > fromZ && item.z <= shot.z);
-    if (row && (!target || row.z < target.z) && Math.abs(shot.x) < GATE_REACH) {
+    if (row && row.z > fromZ && row.z <= shot.z && (!target || row.z < target.z) && Math.abs(shot.x) < GATE_REACH) {
       const side: Side = shot.x < 0 ? 'left' : 'right';
       if (canGrow(row[side])) {
         shot.left = 0;
@@ -636,6 +641,8 @@ function moveShots(state: RunState, dt: number): void {
       shot.left = 0;
       state.events.push({ type: 'hit', x: shot.x, z: boss.z - BOSS.radius * 0.8, kind: shot.kind });
       hurtBoss(state, boss, shot.damage);
+      // 대장이 걷히면 남은 적도 함께 사라진다.
+      if (boss.hp <= 0) near.length = 0;
     }
   }
 }
