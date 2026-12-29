@@ -19,6 +19,7 @@ import { DRAGON_GAME_ID, DRAGON_SCENE } from './dragon-flock/data';
 import { LANTERN_GAME_ID, LANTERN_SCENE } from './lantern-keeper/data';
 import { coinsFor as lanternCoins } from './lantern-keeper/rules';
 import { COMPANY_GAME_ID, COMPANY_SCENE } from './sprout-company/data';
+import { FOG_GAME_ID, FOG_SCENE } from './fog-harbor/data';
 import { ONE_CARD_GAME_ID, ONE_CARD_SCENE } from './one-card/text';
 import { TOWER_GAME_ID, TOWER_SCENE } from './cloud-tower/data';
 import { coinsFor as highLowCoins, GAME_ID as HIGH_LOW_ID } from './high-low/rules';
@@ -470,6 +471,19 @@ export const GAMES: readonly MiniGameInfo[] = [
         [9, 60],
       ],
     },
+  },
+  {
+    id: FOG_GAME_ID,
+    title: '안개섬 등대마을',
+    icon: 'icon-lighthouse',
+    sceneKey: FOG_SCENE,
+    // 공사 하나가 끝날 때마다 한 판으로 치고, 코인은 게임이 직접 준다(fog-harbor/data.ts의 BUILD_COINS).
+    coinsFor: () => 1,
+    dailyTargets: [],
+    ongoing: true,
+    // 평판의 천 자리가 등대 레벨이다.
+    recordLabel: (best) => `등대 ${Math.floor(best / 1000)}레벨`,
+    steady: '빛을 키워 섬마을을 가꿔요',
   },
 ];
 

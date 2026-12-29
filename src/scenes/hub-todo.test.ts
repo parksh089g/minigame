@@ -6,9 +6,11 @@ import { LANTERN_GAME_ID } from '../games/lantern-keeper/data';
 import { AWAY, COMPANY_GAME_ID } from '../games/sprout-company/data';
 import { createGoals } from '../games/sprout-company/goals';
 import { createCompany } from '../games/sprout-company/rules';
+import { AWAY_SECONDS } from '../games/fog-harbor/data';
+import { createVillage } from '../games/fog-harbor/rules';
 import { createMeta as createTowerMeta, createRun as createTowerRun } from '../games/cloud-tower/run';
 import { createMeta as createDragonMeta } from '../games/dragon-flock/store';
-import { companyTodo, dragonTodo, gardenTodo, lanternTodo, slotTodo, towerTodo, weeklyTodo } from './hub-todo';
+import { companyTodo, harborTodo, dragonTodo, gardenTodo, lanternTodo, slotTodo, towerTodo, weeklyTodo } from './hub-todo';
 
 describe('등불지기의 오늘 할 일', () => {
   it('멈춰 둔 판이 있으면 지난 시간과 함께 이어 하라고 한다', () => {
@@ -167,5 +169,26 @@ describe('아기 용 비행대의 할 일', () => {
     expect(dragonTodo(meta)).toBeNull();
     expect(dragonTodo({ ...meta, candy: 40 })).toEqual({ text: '강화 가능', start: { village: true } });
     expect(dragonTodo({ ...meta, candy: 9999, nests: { rock: 5, fire: 5, bolt: 5, hatch: 5, candy: 5 } })).toBeNull();
+  });
+});
+
+describe('안개섬 등대마을의 할 일', () => {
+  const T = Date.parse('2027-01-04T19:00:00+09:00');
+
+  it('마을이 없거나 닫은 지 얼마 안 됐으면 할 일이 없다', () => {
+    expect(harborTodo(null, T)).toBeNull();
+    expect(harborTodo(createVillage(T), T + 60_000)).toBeNull();
+  });
+
+  it('닫아 둔 사이 끝난 공사, 꺼진 등대, 가득 찬 건물을 차례로 알린다', () => {
+    const village = createVillage(T);
+    village.works = [{ id: 'lumber', left: 100, total: 100 }];
+    expect(harborTodo(village, T + 99_000)).toBeNull();
+    expect(harborTodo(village, T + 100_000)).toEqual({ text: '공사 끝' });
+    village.works = [];
+    expect(harborTodo(village, T + AWAY_SECONDS * 1000)).toEqual({ text: '수확 가득' });
+    village.levels.light = 3;
+    village.stock.oil = 0;
+    expect(harborTodo(village, T + 60_000)).toEqual({ text: '기름 부족' });
   });
 });

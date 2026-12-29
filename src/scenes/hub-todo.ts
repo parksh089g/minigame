@@ -1,7 +1,7 @@
 /**
  * 허브 카드의 아랫줄에 띄우는 "오늘 할 일". 큰 게임은 하던 것이 이어지는 게임이라, 최고 기록보다
  * 지금 들어가 볼 까닭을 보여 주는 편이 쓸모 있다: 등불지기는 멈춰 둔 판과 오늘의 판,
- * 새싹 컴퍼니는 다 찬 수익과 오늘의 목표, 텃밭 지키기는 두고 간 판과 씨앗으로 살 수 있는 강화,
+ * 새싹 컴퍼니는 다 찬 수익과 오늘의 목표, 안개섬 등대마을은 끝난 공사와 다 찬 건물, 텃밭 지키기는 두고 간 판과 씨앗으로 살 수 있는 강화,
  * 행운 슬롯은 두고 간 판과 오늘의 판, 구름 탑 모험은 하던 판과 살 수 있는 강화, 아기 용 비행대는 올릴 수 있는 건물, 그리고 모두 이번 주의 큰 게임 미션이다.
  * 할 일이 없으면 null이고, 카드에는 원래의 기록 줄이 남는다. 할 일이 있는 카드를 누르면 그 일이 있는 곳을 바로 연다(start).
  *
@@ -27,6 +27,9 @@ import { towerStore } from '../games/cloud-tower/store';
 import { claimableCount as towerClaimable } from '../games/cloud-tower/achievements';
 import { DRAGON_GAME_ID } from '../games/dragon-flock/data';
 import { dragonStore, villageReady, type DragonMeta } from '../games/dragon-flock/store';
+import { AWAY_SECONDS, FOG_GAME_ID } from '../games/fog-harbor/data';
+import { burnsOil, oilSeconds, type Village } from '../games/fog-harbor/rules';
+import { villageStore } from '../games/fog-harbor/store';
 import { thisWeek } from '../games/registry';
 import type { CompanyStart } from '../games/sprout-company/SproutCompanyScene';
 import { AWAY, COMPANY_GAME_ID } from '../games/sprout-company/data';
@@ -98,6 +101,18 @@ export function towerTodo(meta: TowerMeta): Todo | null {
   return meta.runs > 0 && canBuyTowerUpgrade(meta) ? { text: '강화 가능' } : null;
 }
 
+/**
+ * 안개섬 등대마을의 할 일. 닫아 둔 사이 끝난 공사가 있으면 그것부터 알리고, 건물에 더 쌓이지 않을 때(AWAY_SECONDS)와
+ * 기름이 떨어져 등대가 꺼졌을 때도 알린다. 저장된 마을은 닫을 때의 모습이라, 그 뒤로 흐른 시간과 견줘 본다. now는 ms다.
+ */
+export function harborTodo(village: Village | null, now: number): Todo | null {
+  if (!village) return null;
+  const seconds = (now - village.savedAt) / 1000;
+  if (village.works.some((work) => work.left <= seconds)) return { text: '공사 끝' };
+  if (burnsOil(village) && oilSeconds(village) <= Math.min(seconds, AWAY_SECONDS)) return { text: '기름 부족' };
+  return seconds >= AWAY_SECONDS ? { text: '수확 가득' } : null;
+}
+
 /** 아기 용 비행대의 할 일. 별사탕으로 올릴 둥지나 고칠 집이 있으면 알리고, 누르면 용 마을을 바로 연다. */
 export function dragonTodo(meta: DragonMeta): Todo | null {
   return villageReady(meta) ? { text: '강화 가능', start: { village: true } } : null;
@@ -148,6 +163,7 @@ let gardenRead = false;
 let towerRead = false;
 let dragonRead = false;
 let slotDailyRead = false;
+let harborRead = false;
 
 /** 지금 이 곳의 저장소가 들고 있는 것으로 할 일을 바로 셈한다. 읽은 적이 없는 게임은 빠진다. */
 export function todosNow(records: HubRecords, now: Date = new Date()): Todos {
@@ -174,6 +190,7 @@ export function todosNow(records: HubRecords, now: Date = new Date()): Todos {
   }
   if (towerRead) pick(TOWER_GAME_ID, towerTodo(towerStore.data));
   if (dragonRead) pick(DRAGON_GAME_ID, dragonTodo(dragonStore.data));
+  if (harborRead) pick(FOG_GAME_ID, harborTodo(villageStore.data, now.getTime()));
   return todos;
 }
 
@@ -182,13 +199,14 @@ export function todosNow(records: HubRecords, now: Date = new Date()): Todos {
  * 그사이 저장한 것이 더 새것이면 그것을 읽는다. 읽지 못한 게임은 빠진다.
  */
 export async function loadTodos(records: HubRecords, now: Date = new Date()): Promise<Todos> {
-  const [lantern, company, garden, slotDaily, tower, dragon] = await Promise.allSettled([
+  const [lantern, company, garden, slotDaily, tower, dragon, harbor] = await Promise.allSettled([
     metaStore.refresh(),
     companyStore.refresh(),
     gardenStore.refresh(),
     slotDailyStore.refresh(),
     towerStore.refresh(),
     dragonStore.refresh(),
+    villageStore.refresh(),
   ]);
   if (lantern.status === 'fulfilled') lanternRead = true;
   if (company.status === 'fulfilled') companyRead = true;
@@ -196,15 +214,18 @@ export async function loadTodos(records: HubRecords, now: Date = new Date()): Pr
   if (slotDaily.status === 'fulfilled') slotDailyRead = true;
   if (tower.status === 'fulfilled') towerRead = true;
   if (dragon.status === 'fulfilled') dragonRead = true;
+  if (harbor.status === 'fulfilled') harborRead = true;
   return todosNow(records, now);
 }
 
-/** 같은 기기의 다른 곳에서 두 게임의 저장이 바뀌면 부른다. 구독을 끊는 함수를 돌려준다. */
+/** 같은 기기의 다른 곳에서 이어지는 게임들의 저장이 바뀌면 부른다. 구독을 끊는 함수를 돌려준다. */
 export function watchTodos(listener: () => void): () => void {
   const offLantern = metaStore.onChange(() => listener());
   const offCompany = companyStore.onChange(() => listener());
+  const offHarbor = villageStore.onChange(() => listener());
   return () => {
     offLantern();
     offCompany();
+    offHarbor();
   };
 }

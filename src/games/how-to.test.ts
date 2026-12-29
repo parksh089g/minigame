@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HOW_TO, HOW_TO_LINE_CHARS, HOW_TO_MAX_LINES, howToFor, STAGE_HOW_TO } from './how-to';
+import { FOG_GAME_ID } from './fog-harbor/data';
 import { LANTERN_GAME_ID } from './lantern-keeper/data';
 import { GAMES, stageGames } from './registry';
 import { COMPANY_GAME_ID } from './sprout-company/data';
@@ -19,8 +20,8 @@ function fontSyllables(): Set<string> {
   return syllables;
 }
 
-/** 방법을 따로 적지 않는 게임. 등불지기와 새싹 컴퍼니는 제 화면에서 따로 안내한다. */
-const WITHOUT_HOW_TO = new Set<string>([LANTERN_GAME_ID, COMPANY_GAME_ID]);
+/** 방법을 따로 적지 않는 게임. 등불지기와 새싹 컴퍼니, 안개섬 등대마을은 제 화면에서 따로 안내한다. */
+const WITHOUT_HOW_TO = new Set<string>([LANTERN_GAME_ID, COMPANY_GAME_ID, FOG_GAME_ID]);
 
 /** 점수 도전의 방법과 단계 모드의 방법을 한데 모은 것 */
 const ALL_LINES: Array<[string, readonly string[]]> = [

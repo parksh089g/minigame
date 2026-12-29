@@ -1,0 +1,564 @@
+/**
+ * 안개섬 등대마을의 겹쳐 뜨는 창: 건물, 주민, 등불, 의뢰, 돌아왔을 때의 알림, 첫인사.
+ * 마을을 고치는 일은 rules.ts의 함수로 하고, 고친 뒤에는 host.changed()로 화면에 알린다.
+ */
+import Phaser from 'phaser';
+import { FONT_SIZE, GAME_WIDTH, THEME, THEME_CSS } from '../../config';
+import { vibrate } from '../../core/haptics';
+import { sfx } from '../../core/sfx';
+import { addTapZone, addText, drawPanel } from '../../core/ui';
+import { rankDayOf } from '../../online/protocol';
+import { buildingTexture, iconTexture, lightTexture, type FogIcon } from './art';
+import {
+  AWAY_SECONDS,
+  BUILDING,
+  BUILDINGS,
+  JOBS,
+  LAMP,
+  LAMPS,
+  OIL,
+  QUEST_SHELLS,
+  QUESTS,
+  RESOURCES,
+  RESOURCE_NAME,
+  SHELL_SECONDS,
+  SICK,
+  WEATHER,
+  type BuildingId,
+  type JobId,
+} from './data';
+import {
+  autoAssign,
+  build,
+  buildBlock,
+  burnsOil,
+  canFestival,
+  claimQuest,
+  costOf,
+  formatAmount,
+  formatTime,
+  housing,
+  idle,
+  isDark,
+  lacking,
+  madePerMinute,
+  missingFor,
+  oilSeconds,
+  openFestival,
+  questReady,
+  rateAt,
+  rush,
+  rushCost,
+  secondsFor,
+  setWorkers,
+  slotsOf,
+  usedPerMinute,
+  weatherOf,
+  type Away,
+  type BuildBlock,
+  type Village,
+  type VillageEvent,
+} from './rules';
+
+type Container = Phaser.GameObjects.Container;
+
+export type PanelKind = BuildingId | 'people' | 'lamp' | 'quests' | 'away' | 'intro';
+
+export interface PanelHost {
+  village(): Village;
+  away(): Away | null;
+  /** 마을이 바뀌었으니 저장하고 화면을 맞춘다. 별조개로 끝낸 공사가 있으면 함께 넘긴다. */
+  changed(events?: readonly VillageEvent[]): void;
+}
+
+const STYLES = {
+  pink: { face: THEME.pink, lip: THEME.pinkDeep },
+  green: { face: THEME.mint, lip: THEME.mintDeep },
+  yellow: { face: THEME.butter, lip: THEME.butterDeep },
+  neutral: { face: THEME.card, lip: THEME.shadow },
+} as const;
+type Style = keyof typeof STYLES;
+
+const LEFT = 10;
+const WIDTH = GAME_WIDTH - LEFT * 2;
+const PAD = 14;
+const INNER_LEFT = LEFT + PAD;
+const INNER_RIGHT = LEFT + WIDTH - PAD;
+const MIDDLE = GAME_WIDTH / 2;
+
+/** 작은 수는 소수 한 자리까지 적는다. */
+const short = (value: number): string => (value < 10 ? String(Math.round(value * 10) / 10) : formatAmount(value));
+
+/** 눌러서 들어가는 둥근 버튼. 꺼져 있으면 옅어지고 누르면 안 된다는 소리만 난다. */
+export function panelButton(
+  scene: Phaser.Scene,
+  parent: Container,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  label: string,
+  style: Style,
+  onTap: () => void,
+  enabled = true,
+  icon?: FogIcon,
+): void {
+  const face = height - 3;
+  const radius = Math.min(11, face / 2);
+  const back = scene.add.graphics();
+  const text = addText(scene, 0, 0, label, { originX: 0.5, originY: 0.5, color: THEME_CSS.inkDeep });
+  const room = width - (icon ? 24 : 8);
+  text.setScale(Math.min(1, room / text.width));
+  const mark = icon ? scene.add.image(0, 0, iconTexture(scene, icon)).setDisplaySize(14, 14) : null;
+  const span = text.displayWidth + (mark ? 17 : 0);
+  const draw = (pressed: boolean): void => {
+    const offset = pressed && enabled ? 2 : 0;
+    back.clear();
+    back.fillStyle(STYLES[style].lip, 1).fillRoundedRect(x, y + 3, width, face, radius);
+    back.fillStyle(STYLES[style].face, 1).fillRoundedRect(x, y + offset, width, face, radius);
+    const middle = y + offset + face / 2;
+    text.setPosition(Math.round(x + width / 2 + (mark ? 8.5 : 0)), Math.round(middle));
+    mark?.setPosition(x + width / 2 - span / 2 + 7, middle);
+  };
+  draw(false);
+  if (!enabled) for (const part of [back, text, mark]) part?.setAlpha(0.45);
+  const zone = addTapZone(scene, x, y, width, height, draw, () => {
+    if (!enabled) {
+      sfx.deny();
+      return;
+    }
+    sfx.click();
+    vibrate(8);
+    onTap();
+  });
+  parent.add([back, text]);
+  if (mark) parent.add(mark);
+  parent.add(zone);
+}
+
+export class HarborPanels {
+  kind: PanelKind | null = null;
+  private view: Container | null = null;
+  private signature = '';
+  /** 창을 다시 그리지 않고 글과 막대만 맞추는 일(남은 시간 같은 것) */
+  private live: (() => void)[] = [];
+
+  constructor(
+    private readonly scene: Phaser.Scene,
+    private readonly host: PanelHost,
+    private readonly depth: number,
+  ) {}
+
+  open(kind: PanelKind): void {
+    this.close();
+    this.kind = kind;
+    const view = this.scene.add.container(0, 0).setDepth(this.depth);
+    this.view = view;
+    const { height } = this.scene.scale;
+    const scrim = this.scene.add.rectangle(0, 0, GAME_WIDTH, height, THEME.inkDeep, 0.38).setOrigin(0, 0).setInteractive();
+    scrim.on(Phaser.Input.Events.GAMEOBJECT_POINTER_UP, () => this.close());
+    view.add(scrim);
+    if (kind === 'people') this.buildPeople(view);
+    else if (kind === 'lamp') this.buildLamp(view);
+    else if (kind === 'quests') this.buildQuests(view);
+    else if (kind === 'away') this.buildAway(view);
+    else if (kind === 'intro') this.buildIntro(view);
+    else this.buildBuilding(view, kind);
+    this.signature = this.signatureOf(kind);
+    this.runLive();
+  }
+
+  close(): void {
+    this.view?.destroy(true);
+    this.view = null;
+    this.kind = null;
+    this.live = [];
+  }
+
+  /** 창에 보이는 것이 달라졌으면 다시 그리고, 아니면 흐르는 글만 맞춘다. */
+  sync(): void {
+    if (!this.kind) return;
+    if (this.signatureOf(this.kind) !== this.signature) this.open(this.kind);
+    else this.runLive();
+  }
+
+  private runLive(): void {
+    for (const step of this.live) step();
+  }
+
+  private act(change: () => readonly VillageEvent[] | void): void {
+    const events = change();
+    this.host.changed(events ?? []);
+    this.sync();
+  }
+
+  private signatureOf(kind: PanelKind): string {
+    const village = this.host.village();
+    const crew = `${JOBS.map((id) => `${village.levels[id]}:${village.workers[id]}`).join(',')}|${village.people}|${village.sick}`;
+    if (kind === 'people') return `${crew}|${village.levels.hut}|${village.levels.light}`;
+    if (kind === 'lamp') return `${village.lamp}|${burnsOil(village)}|${village.festival.left > 0}|${canFestival(village, Date.now())}|${rankDayOf(Date.now())}`;
+    if (kind === 'quests') return `${village.quests.day}|${village.shells}|${village.quests.list.map((quest) => `${Math.floor(quest.done)}${quest.claimed}`).join(',')}`;
+    if (kind === 'away' || kind === 'intro') return kind;
+    const work = village.works.find((item) => item.id === kind);
+    const lack = Object.keys(lacking(village, costOf(kind, village.levels[kind] + 1))).join(',');
+    const needs = missingFor(village).map(({ id }) => id).join(',');
+    const enough = work ? village.shells >= rushCost(work) : '';
+    return `${crew}|${village.levels[kind]}|${buildBlock(village, kind)}|${lack}|${needs}|${enough}|${work ? rushCost(work) : ''}`;
+  }
+
+  // ───────── 공통 ─────────
+
+  /** 창의 바탕과 제목, 닫기 버튼. 내용이 놓일 맨 위 y를 돌려준다. */
+  private frame(view: Container, title: string, contentHeight: number, closable = true): number {
+    const { scene } = this;
+    const height = contentHeight + 52;
+    const top = Math.max(6, Math.round((scene.scale.height - height) / 2));
+    const back = scene.add.graphics();
+    drawPanel(back, LEFT, top, WIDTH, height - 3, { depth: 3, radius: 16 });
+    // 창 안쪽을 눌렀을 때 뒤의 막이 눌려 닫히지 않게 한다.
+    view.add([back, scene.add.zone(LEFT, top, WIDTH, height).setOrigin(0, 0).setInteractive()]);
+    view.add(addText(scene, INNER_LEFT, top + 11, title, { size: 16, color: THEME_CSS.inkDeep }));
+    if (closable) panelButton(scene, view, INNER_RIGHT - 42, top + 9, 44, 24, '닫기', 'neutral', () => this.close());
+    return top + 42;
+  }
+
+  private text(view: Container, x: number, y: number, content: string, options: { color?: string; small?: boolean; right?: boolean; center?: boolean; room?: number } = {}): Phaser.GameObjects.Text {
+    const text = addText(this.scene, x, y, content, {
+      size: options.small === false ? FONT_SIZE.normal : FONT_SIZE.small,
+      color: options.color ?? THEME_CSS.sub,
+      originX: options.right ? 1 : options.center ? 0.5 : 0,
+      originY: 0.5,
+    });
+    if (options.room && text.width > options.room) text.setScale(options.room / text.width);
+    view.add(text);
+    return text;
+  }
+
+  private icon(view: Container, x: number, y: number, icon: FogIcon, size = 14): void {
+    view.add(this.scene.add.image(x, y, iconTexture(this.scene, icon)).setDisplaySize(size, size));
+  }
+
+  private rule(view: Container, y: number): void {
+    view.add(this.scene.add.rectangle(INNER_LEFT, y, INNER_RIGHT - INNER_LEFT, 1, THEME.dim).setOrigin(0, 0.5));
+  }
+
+  /** 일하는 사람 수를 바꾸는 단추 둘과 그 사이의 수 */
+  private stepper(view: Container, right: number, middle: number, id: JobId): void {
+    const village = this.host.village();
+    const count = village.workers[id];
+    const slots = slotsOf(village.levels[id]);
+    const change = (step: number) => (): void => this.act(() => setWorkers(village, id, village.workers[id] + step));
+    panelButton(this.scene, view, right - 28, middle - 13, 28, 26, '+', 'green', change(1), count < slots && idle(village) > 0);
+    this.text(view, right - 46, middle, `${count}/${slots}`, { color: THEME_CSS.inkDeep, small: false, center: true });
+    panelButton(this.scene, view, right - 92, middle - 13, 28, 26, '-', 'neutral', change(-1), count > 0);
+  }
+
+  // ───────── 건물 ─────────
+
+  private buildBuilding(view: Container, id: BuildingId): void {
+    const { scene } = this;
+    const village = this.host.village();
+    const level = village.levels[id];
+    const next = level + 1;
+    const def = BUILDING[id];
+    const job = JOBS.find((item) => item === id);
+    const work = village.works.find((item) => item.id === id);
+    const block = buildBlock(village, id);
+    const lines = this.effectLines(id, level);
+    const needs = id === 'light' && block !== 'top' && !work ? missingFor(village) : [];
+    const showStaff = job !== undefined && level > 0;
+    const bodyHeight = 58 + lines.length * 15 + (showStaff ? 34 : 0) + (needs.length > 0 ? 8 + needs.length * 15 : 0);
+    const tail = block === 'top' || block === 'locked' ? 26 : 72;
+    let y = this.frame(view, level > 0 ? `${def.name} ${level}레벨` : def.name, bodyHeight + tail);
+
+    // 그림과 소개
+    const art = id === 'light' ? lightTexture(scene, Math.max(1, level), !isDark(village)) : buildingTexture(scene, id, Math.max(1, level));
+    const image = scene.add.image(INNER_LEFT + 28, y + 24, art);
+    image.setScale(Math.min(56 / image.width, 52 / image.height));
+    view.add(image);
+    view.add(
+      addText(scene, INNER_LEFT + 64, y + 24, def.about, { color: THEME_CSS.ink, originY: 0.5, wrapWidth: 124, lineSpacing: 2 }),
+    );
+    y += 58;
+    for (const line of lines) {
+      this.text(view, INNER_LEFT, y, line, { room: INNER_RIGHT - INNER_LEFT });
+      y += 15;
+    }
+    if (showStaff && job) {
+      this.icon(view, INNER_LEFT + 7, y + 13, 'person');
+      this.text(view, INNER_LEFT + 18, y + 13, '일하는 주민', { color: THEME_CSS.ink });
+      this.stepper(view, INNER_RIGHT, y + 13, job);
+      y += 34;
+    }
+    if (needs.length > 0) {
+      y += 4;
+      for (const need of needs) {
+        this.text(view, INNER_LEFT, y, `먼저 ${BUILDING[need.id].name} ${need.level}레벨이 필요해요`, { color: THEME_CSS.bad });
+        this.text(view, INNER_RIGHT, y, `지금 ${village.levels[need.id]}레벨`, { right: true });
+        y += 15;
+      }
+      y += 4;
+    }
+    if (block === 'top' || block === 'locked') {
+      const note = block === 'top' ? '이 바다에서는 다 키웠어요. 다음 섬은 준비 중이에요' : `등대가 ${def.unlock}레벨이 되면 지을 수 있어요`;
+      this.text(view, MIDDLE, y + 8, note, { color: THEME_CSS.accent, center: true, room: INNER_RIGHT - INNER_LEFT });
+      return;
+    }
+    this.rule(view, y - 2);
+    if (work) {
+      this.workBar(view, y + 6, id);
+      return;
+    }
+    this.costRow(view, y + 13, id, next);
+    panelButton(scene, view, INNER_LEFT, y + 30, INNER_RIGHT - INNER_LEFT, 34, this.buildLabel(block, id, next), block ? 'neutral' : 'pink', () => {
+      this.act(() => {
+        if (build(village, id)) sfx.stack();
+      });
+    }, !block);
+  }
+
+  private buildLabel(block: BuildBlock | null, id: BuildingId, next: number): string {
+    if (block === 'needs') return '갖춰야 할 건물이 있어요';
+    if (block === 'light') return `등대가 ${next}레벨이 되면 올려요`;
+    if (block === 'busy') return '두 곳이 공사 중이에요';
+    if (block === 'cost') return '자원이 모자라요';
+    return next === 1 ? `${BUILDING[id].name} 짓기` : `${next}레벨로 올리기`;
+  }
+
+  /** 지금과 다음 레벨을 견주는 줄들 */
+  private effectLines(id: BuildingId, level: number): string[] {
+    const village = this.host.village();
+    const next = level + 1;
+    const top = buildBlock(village, id) === 'top';
+    const compare = (now: string, then: string): string => (level === 0 ? then : top || now === then ? now : `${now}, 다음 레벨 ${then}`);
+    if (id === 'light') {
+      const opens = BUILDINGS.filter((item) => BUILDING[item].unlock === next).map((item) => BUILDING[item].name);
+      const lines = [`다른 건물은 등대 레벨까지 올릴 수 있어요`];
+      if (opens.length > 0) lines.push(`${next}레벨: 안개가 걷히고 ${opens.join(', ')} 자리가 나와요`);
+      return lines;
+    }
+    if (id === 'hut') return [`살 수 있는 주민 ${compare(`${housing(level)}명`, `${housing(next)}명`)}`];
+    const slots = `일자리 ${compare(`${slotsOf(level)}칸`, `${slotsOf(next)}칸`)}`;
+    if (id === 'herb') {
+      const care = (at: number): string => `${short(SICK.care * 1.2 ** (at - 1))}명`;
+      return [`한 사람이 1시간에 낫게 하는 주민 ${compare(care(level), care(next))}`, slots, '앓는 사람이 없으면 차를 끓여 기분을 올려요'];
+    }
+    const name = RESOURCE_NAME[BUILDING[id].makes ?? 'wood'];
+    return [`한 사람이 1분에 ${name} ${compare(short(rateAt(id, level)), short(rateAt(id, next)))}`, slots];
+  }
+
+  private costRow(view: Container, middle: number, id: BuildingId, next: number): void {
+    const village = this.host.village();
+    const cost = costOf(id, next);
+    const lack = lacking(village, cost);
+    let x = INNER_LEFT;
+    for (const resource of RESOURCES) {
+      const need = cost[resource];
+      if (need === undefined) continue;
+      this.icon(view, x + 7, middle, resource);
+      const label = this.text(view, x + 16, middle, formatAmount(need), { color: lack[resource] === undefined ? THEME_CSS.good : THEME_CSS.bad });
+      x += 22 + label.width;
+    }
+    this.icon(view, INNER_RIGHT - 46, middle, 'hammer');
+    this.text(view, INNER_RIGHT, middle, formatTime(secondsFor(id, next)), { right: true, room: 38 });
+  }
+
+  /** 공사가 얼마나 되었는지와, 별조개로 바로 끝내는 버튼 */
+  private workBar(view: Container, top: number, id: BuildingId): void {
+    const { scene } = this;
+    const width = INNER_RIGHT - INNER_LEFT;
+    const bar = scene.add.graphics();
+    view.add(bar);
+    const label = this.text(view, MIDDLE, top + 8, '', { color: THEME_CSS.inkDeep, center: true });
+    this.live.push(() => {
+      const work = this.host.village().works.find((item) => item.id === id);
+      if (!work) return;
+      bar.clear();
+      bar.fillStyle(THEME.dim, 1).fillRoundedRect(INNER_LEFT, top, width, 15, 7.5);
+      bar.fillStyle(THEME.mint, 1).fillRoundedRect(INNER_LEFT, top, Math.max(15, width * (1 - work.left / work.total)), 15, 7.5);
+      label.setText(`${formatTime(work.left)} 남았어요`);
+    });
+    const village = this.host.village();
+    const work = village.works.find((item) => item.id === id);
+    if (!work) return;
+    const need = rushCost(work);
+    panelButton(scene, view, INNER_LEFT, top + 24, width, 34, `별조개 ${need}개로 바로 끝내기`, 'yellow', () => this.act(() => rush(village, id)), village.shells >= need, 'shell');
+  }
+
+  // ───────── 주민 ─────────
+
+  private buildPeople(view: Container): void {
+    const { scene } = this;
+    const village = this.host.village();
+    const jobs = JOBS.filter((id) => village.levels[id] > 0);
+    const row = 36;
+    let y = this.frame(view, '주민', 40 + Math.max(1, jobs.length) * row + 58);
+    const sick = village.sick > 0 ? `, 앓는 ${village.sick}명` : '';
+    this.text(view, INNER_LEFT, y + 4, `주민 ${village.people}/${housing(village.levels.hut)}명, 쉬는 ${idle(village)}명${sick}`, { color: THEME_CSS.ink, small: false, room: 192 });
+    const mood = this.text(view, INNER_LEFT, y + 21, '');
+    this.live.push(() => {
+      const now = this.host.village();
+      const effect = Math.round((0.75 + now.mood / 200 - 1) * 100);
+      mood.setText(`기분 ${Math.round(now.mood)}: 모두의 일 ${effect >= 0 ? '+' : ''}${effect}%`);
+    });
+    y += 36;
+    if (jobs.length === 0) this.text(view, MIDDLE, y + row / 2, '일할 곳을 먼저 지어요', { center: true });
+    for (const id of jobs) {
+      this.rule(view, y);
+      const makes = BUILDING[id].makes;
+      if (makes) this.icon(view, INNER_LEFT + 8, y + row / 2, makes, 18);
+      else this.icon(view, INNER_LEFT + 8, y + row / 2, 'sick', 16);
+      this.text(view, INNER_LEFT + 22, y + 12, BUILDING[id].name, { color: THEME_CSS.inkDeep, small: false });
+      const detail = this.text(view, INNER_LEFT + 22, y + 26, '');
+      this.live.push(() => {
+        const now = this.host.village();
+        if (!makes) {
+          detail.setText(now.sick > 0 ? '앓는 주민 돌보기' : '차 끓여 기분 올리기');
+        } else {
+          const used = usedPerMinute(now, makes);
+          const net = madePerMinute(now, makes) - used;
+          detail.setText(`1분에 ${net >= 0 ? '+' : '-'}${short(Math.abs(net))}`).setColor(net < 0 ? THEME_CSS.bad : THEME_CSS.sub);
+        }
+        detail.setScale(Math.min(1, 74 / Math.max(1, detail.width)));
+      });
+      this.stepper(view, INNER_RIGHT, y + row / 2, id);
+      y += row;
+    }
+    this.rule(view, y);
+    panelButton(scene, view, INNER_LEFT, y + 8, INNER_RIGHT - INNER_LEFT, 32, '알아서 맡기기', 'pink', () => {
+      this.act(() => autoAssign(village, weatherOf(village, rankDayOf(Date.now()))));
+    }, jobs.length > 0);
+    this.text(view, MIDDLE, y + 50, '먹을 것과 기름을 먼저 채우고, 다음 공사에 맞춰요', { center: true, room: 192, color: THEME_CSS.faint });
+  }
+
+  // ───────── 등불 ─────────
+
+  private buildLamp(view: Container): void {
+    const { scene } = this;
+    const village = this.host.village();
+    const now = Date.now();
+    const day = rankDayOf(now);
+    const row = 38;
+    let y = this.frame(view, '등불과 날씨', 48 + LAMPS.length * row + 78);
+    for (const [index, label] of ['오늘', '내일'].entries()) {
+      const weather = weatherOf(village, day + index);
+      this.text(view, INNER_LEFT, y + 6 + index * 17, label);
+      this.icon(view, INNER_LEFT + 32, y + 6 + index * 17, `weather-${weather}`);
+      this.text(view, INNER_LEFT + 44, y + 6 + index * 17, `${WEATHER[weather].name}: ${WEATHER[weather].about}`, { color: THEME_CSS.ink, room: 148 });
+    }
+    y += 40;
+    const burning = burnsOil(village);
+    for (const lamp of LAMPS) {
+      this.rule(view, y);
+      const chosen = burning && village.lamp === lamp;
+      this.text(view, INNER_LEFT, y + 12, LAMP[lamp].name, { color: THEME_CSS.inkDeep, small: false });
+      const lasts = this.text(view, INNER_LEFT + 40, y + 12, '', { color: THEME_CSS.accent, room: 92 });
+      if (burning) {
+        this.live.push(() => {
+          const left = oilSeconds(this.host.village(), lamp);
+          lasts.setText(left === Infinity ? '기름이 늘어나요' : left <= 0 ? '기름이 없어요' : `기름 ${formatTime(left)}어치`);
+          lasts.setScale(Math.min(1, 92 / Math.max(1, lasts.width)));
+        });
+      }
+      this.text(view, INNER_LEFT, y + 27, LAMP[lamp].about, { room: 134 });
+      panelButton(scene, view, INNER_RIGHT - 50, y + 6, 50, 26, chosen ? '켜는 중' : '켜기', chosen ? 'yellow' : 'neutral', () => {
+        this.act(() => {
+          village.lamp = lamp;
+        });
+      }, burning && !chosen ? true : chosen);
+      y += row;
+    }
+    this.rule(view, y);
+    if (!burning) this.text(view, MIDDLE, y + 11, `지금은 장작으로 켜요. ${OIL.from}레벨부터 기름을 써요`, { center: true, room: 192, color: THEME_CSS.accent });
+    else this.text(view, MIDDLE, y + 11, '기름이 떨어지면 불이 꺼지고 주민이 앓아요', { center: true, room: 192, color: THEME_CSS.faint });
+    y += 22;
+    if (village.festival.left > 0) {
+      const left = this.text(view, MIDDLE, y + 22, '', { center: true, color: THEME_CSS.good, small: false });
+      this.live.push(() => left.setText(`축제 중! 모두 두 배 (${formatTime(this.host.village().festival.left)})`));
+      return;
+    }
+    const ready = canFestival(village, now);
+    panelButton(scene, view, INNER_LEFT, y + 2, INNER_RIGHT - INNER_LEFT, 32, ready ? '등대 축제 열기' : '축제는 내일 다시 열어요', ready ? 'pink' : 'neutral', () => {
+      this.act(() => {
+        if (openFestival(village, Date.now())) sfx.fanfare();
+      });
+    }, ready);
+    this.text(view, MIDDLE, y + 44, '하루 한 번, 한 시간 동안 모두 두 배로 만들어요', { center: true, room: 192, color: THEME_CSS.faint });
+  }
+
+  // ───────── 의뢰 ─────────
+
+  private buildQuests(view: Container): void {
+    const { scene } = this;
+    const village = this.host.village();
+    const row = 40;
+    let y = this.frame(view, '오늘의 의뢰', village.quests.list.length * row + 44);
+    y -= 4;
+    village.quests.list.forEach((quest, index) => {
+      this.rule(view, y);
+      const def = QUESTS[quest.id];
+      const unit = quest.id === 'bright' ? '분' : '번';
+      this.text(view, INNER_LEFT, y + 13, def.text, { color: THEME_CSS.inkDeep, small: false, room: 124 });
+      this.text(view, INNER_LEFT, y + 28, `${Math.floor(quest.done)}/${def.goal}${unit}`);
+      if (quest.claimed) this.text(view, INNER_RIGHT - 28, y + row / 2, '받았어요', { center: true, color: THEME_CSS.good });
+      else {
+        panelButton(scene, view, INNER_RIGHT - 58, y + 6, 58, 28, `${QUEST_SHELLS}개`, questReady(quest) ? 'pink' : 'neutral', () => {
+          this.act(() => {
+            if (claimQuest(village, index) > 0) sfx.coin();
+          });
+        }, questReady(quest), 'shell');
+      }
+      y += row;
+    });
+    this.rule(view, y);
+    this.icon(view, INNER_LEFT + 7, y + 17, 'shell', 16);
+    this.text(view, INNER_LEFT + 20, y + 11, `별조개 ${village.shells}개`, { color: THEME_CSS.inkDeep });
+    this.text(view, INNER_LEFT + 20, y + 25, `하나로 공사를 ${SHELL_SECONDS / 60}분 줄여요. 표류 상자에도 있어요`, { room: 170 });
+  }
+
+  // ───────── 돌아왔을 때와 첫인사 ─────────
+
+  private buildAway(view: Container): void {
+    const away = this.host.away();
+    if (!away) return;
+    const built = away.events.flatMap((event) => (event.kind === 'built' ? [`${BUILDING[event.id].name} ${event.level}레벨 완성`] : []));
+    const count = (kind: VillageEvent['kind']): number => away.events.filter((event) => event.kind === kind).length;
+    const notes = [...built.slice(0, 3)];
+    if (count('arrived') > 0) notes.push(`새 주민 ${count('arrived')}명이 왔어요`);
+    if (count('dark') > 0) notes.push('기름이 떨어져 등대가 꺼졌어요');
+    if (count('sick') > count('healed')) notes.push(`${count('sick') - count('healed')}명이 안개에 앓아누웠어요`);
+    const gains = RESOURCES.filter((resource) => away.piles[resource] > 0);
+    let y = this.frame(view, '자리를 비운 동안', 22 + (gains.length > 0 ? 44 : 0) + notes.length * 16 + 54, false);
+    this.text(view, MIDDLE, y + 4, `${formatTime(Math.floor(away.seconds / 60) * 60)} 동안 마을이 돌아갔어요`, { center: true });
+    y += 20;
+    if (gains.length > 0) {
+      const step = 48;
+      gains.forEach((resource, index) => {
+        const x = MIDDLE + (index - (gains.length - 1) / 2) * step;
+        this.icon(view, x, y + 10, resource, 20);
+        this.text(view, x, y + 29, `+${formatAmount(away.piles[resource])}`, { center: true, color: THEME_CSS.good, small: false });
+      });
+      y += 44;
+    }
+    for (const note of notes) {
+      this.text(view, MIDDLE, y + 4, note, { center: true, color: THEME_CSS.ink });
+      y += 16;
+    }
+    this.text(view, MIDDLE, y + 6, `건물에는 ${AWAY_SECONDS / 3600}시간까지 쌓여요`, { center: true, color: THEME_CSS.faint });
+    panelButton(this.scene, view, MIDDLE - 50, y + 18, 100, 30, '좋아요', 'pink', () => this.close());
+  }
+
+  private buildIntro(view: Container): void {
+    let y = this.frame(view, '안개섬에 온 걸 환영해요', 188, false);
+    const image = this.scene.add.image(MIDDLE, y + 34, lightTexture(this.scene, 1, true));
+    image.setScale(74 / image.height);
+    view.add(image);
+    y += 80;
+    const lines = ['보랏빛 안개 속에 등대 하나가 켜졌어요', '빛이 닿는 곳에 건물을 짓고', '주민에게 일을 맡겨 마을을 키워요', '화면을 닫아도 마을은 계속 돌아가요'];
+    for (const line of lines) {
+      this.text(view, MIDDLE, y, line, { center: true, color: THEME_CSS.ink });
+      y += 16;
+    }
+    panelButton(this.scene, view, MIDDLE - 55, y + 2, 110, 32, '등대 지키기', 'pink', () => this.close());
+  }
+}
