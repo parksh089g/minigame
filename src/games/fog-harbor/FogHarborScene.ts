@@ -113,8 +113,10 @@ const MOST_FOLK = 9;
 const FOLK_FOOT = 0.95;
 /** 저장하는 간격(초). 짓거나 거둘 때는 바로 저장한다. */
 const SAVE_EVERY = 10;
-/** 한 프레임에 흘리는 가장 긴 시간(초) */
+/** 한 프레임에 주민과 상자가 움직이는 가장 긴 시간(초). 화면이 잠깐 멈췄다 이어져도 멀리 건너뛰지 않는다. */
 const MAX_STEP = 0.5;
+/** 화면을 켜 둔 채 한 프레임에 마을이 흐르는 가장 긴 시간(초). 가려져 있던 동안은 돌아올 때 따로 센다(welcomeBack). */
+const MAX_LIVED = 60;
 /** 이만큼(초)보다 오래 닫아 두었을 때만 그동안의 일을 창으로 알린다. */
 const AWAY_NOTICE = 120;
 
@@ -170,6 +172,8 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
   private built = false;
   /** 같은 기기의 다른 곳에 마을을 넘겨주고 기다리는 중이면 true. 이때는 시간을 흘리지도 저장하지도 않는다. */
   private waiting = false;
+  /** 마을의 시간을 어디까지 흘렸는지(performance.now) */
+  private livedAt = 0;
   private resuming = false;
   private yieldView: Container | null = null;
   /** create가 불린 횟수. 저장을 읽는 사이에 화면이 다시 만들어졌는지 알아본다. */
@@ -294,7 +298,10 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     const dt = Math.min(delta / 1000, MAX_STEP);
     this.clock += dt;
     music.tick();
-    const events = advance(this.state, dt, Date.now());
+    // 마을의 시간은 실제 시계로 잰다. Phaser의 delta는 초당 5번도 못 그리는 기기에서 잘려서, 그것으로 재면 15초짜리 공사가 더 오래 걸린다.
+    const now = performance.now();
+    const events = advance(this.state, Math.min((now - this.livedAt) / 1000, MAX_LIVED), Date.now());
+    this.livedAt = now;
     if (events.length > 0) this.changed(events);
     this.moveFolk(dt);
     this.moveCrates(dt);
@@ -312,6 +319,7 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
   // ───────── 열기와 저장 ─────────
 
   private open(): void {
+    this.livedAt = performance.now();
     const fresh = !villageStore.data;
     if (fresh) villageStore.set(createVillage(Date.now()));
     if (!villageStore.data) return;
@@ -332,6 +340,7 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
   private welcomeBack(): void {
     const now = Date.now();
     const away = catchUp(this.state, now);
+    this.livedAt = performance.now();
     rollQuests(this.state, now);
     this.recordBuilt(away.events);
     this.save();

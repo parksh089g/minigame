@@ -71,7 +71,8 @@ it('안개섬 등대마을: 첫인사를 닫고 벌목장을 지으면 주민이
   const box = await page.locator('canvas').boundingBox();
   if (!box) throw new Error('캔버스가 보이지 않는다');
   await page.touchscreen.tap(box.x + (button.x * box.width) / 240, box.y + (button.y * box.width) / 240);
-  await expect.poll(async () => (await look(page)).levels.lumber, WAIT).toBe(1);
+  // 첫 공사는 15초가 걸린다. 느린 기계의 여유까지 둔다.
+  await expect.poll(async () => (await look(page)).levels.lumber, { timeout: 30_000 }).toBe(1);
   expect((await look(page)).workers).toBe(2);
 
   await openPanel(page, null);
