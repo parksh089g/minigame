@@ -95,7 +95,7 @@ export const PERK_STEP = { pierce: 1, spread: 0.3, angle: 0.2, quick: 0.84 } as 
 
 // ───────── 적 ─────────
 
-export type FoeKind = 'cloud' | 'stone' | 'egg' | 'gift';
+export type FoeKind = 'cloud' | 'stone' | 'egg' | 'gift' | 'ice' | 'twister';
 
 export const FOE: Readonly<Record<FoeKind, { hp: number; radius: number; bite: number }>> = {
   /** 먹구름: 떼로 몰려와 닿으면 한 마리를 데려간다. */
@@ -106,7 +106,22 @@ export const FOE: Readonly<Record<FoeKind, { hp: number; radius: number; bite: n
   egg: { hp: 9, radius: 0.8, bite: 0 },
   /** 선물 구름: 둘이 나란히 오고, 하나를 터뜨리면 다른 하나는 날아가 버린다. */
   gift: { hp: 12, radius: 0.95, bite: 0 },
+  /** 얼음 덩이: 다섯이 나란히 길을 다 막는다. 어디든 깨서 틈을 내야 지나간다. */
+  ice: { hp: 17, radius: 0.8, bite: 2 },
+  /** 서리 회오리: 좌우로 크게 오가며 다가와서 곧게 쏘는 숨결은 자주 빗나간다. */
+  twister: { hp: 9, radius: 0.7, bite: 2 },
 };
+
+/** 잘 듣는 갈래가 한 배 넘게 다치게 하는 적 */
+export const WEAK: Readonly<Partial<Record<FoeKind, { kind: Kind; times: number }>>> = {
+  ice: { kind: 'rock', times: 2.2 },
+  twister: { kind: 'fire', times: 2.6 },
+};
+
+/** 얼음벽 한 줄의 덩이 수와 사이. 끝에서 끝까지 틈이 없다. */
+export const ICE_WALL = { count: 5, gap: 1.65 } as const;
+/** 회오리가 다가오는 빠르기, 좌우로 오가는 폭과 빠르기 */
+export const TWISTER_MOVE = { forward: 1.6, sway: 1.9, rate: 1.7 } as const;
 
 /** 떼가 이만큼 늘 때마다 부딪힐 때 다치는 용도 한 배씩 는다. 큰 떼도 피하는 보람이 있게 한다. */
 export const BITE_PER = 20;
@@ -123,16 +138,24 @@ export const STRIKE = { warn: 1.1, radius: 1.25, bite: 2 } as const;
 // ───────── 단계 ─────────
 
 /** 한 구간에 오는 것. 관문을 고를 때 미리 보여 준다. */
-export type WaveKind = 'clouds' | 'stones' | 'storm';
+export type WaveKind = 'clouds' | 'stones' | 'storm' | 'ice' | 'twisters';
 
 export const WAVE_LABEL: Readonly<Record<WaveKind, string>> = {
   clouds: '먹구름 떼',
   stones: '돌섬 무리',
   storm: '벼락 구름',
+  ice: '얼음벽',
+  twisters: '서리 회오리',
 };
 
 /** 그 무리에 잘 듣는 갈래 */
-export const WAVE_COUNTER: Readonly<Record<WaveKind, Kind>> = { clouds: 'fire', stones: 'bolt', storm: 'rock' };
+export const WAVE_COUNTER: Readonly<Record<WaveKind, Kind>> = {
+  clouds: 'fire',
+  stones: 'bolt',
+  storm: 'rock',
+  ice: 'rock',
+  twisters: 'fire',
+};
 
 export interface StageDef {
   waves: readonly WaveKind[];
@@ -152,7 +175,32 @@ export const STAGES: readonly StageDef[] = [
   { waves: ['storm', 'clouds', 'stones', 'storm', 'clouds'], power: 1.5, boss: { hp: 3300, king: false }, stars: [100, 150] },
   { waves: ['clouds', 'stones', 'storm', 'stones', 'clouds', 'storm'], power: 1.7, boss: { hp: 4400, king: false }, stars: [110, 155] },
   { waves: ['stones', 'clouds', 'storm', 'clouds', 'stones', 'storm'], power: 1.55, boss: { hp: 3900, king: true }, stars: [100, 150] },
+  // 서리 하늘
+  { waves: ['clouds', 'ice', 'storm', 'ice', 'clouds'], power: 1.7, boss: { hp: 4000, king: false }, stars: [95, 145] },
+  { waves: ['ice', 'clouds', 'storm', 'ice', 'stones'], power: 1.8, boss: { hp: 4300, king: false }, stars: [95, 145] },
+  { waves: ['clouds', 'twisters', 'ice', 'clouds', 'twisters'], power: 1.9, boss: { hp: 4600, king: false }, stars: [95, 145] },
+  { waves: ['twisters', 'stones', 'ice', 'storm', 'twisters'], power: 1.7, boss: { hp: 4400, king: false }, stars: [60, 95] },
+  { waves: ['ice', 'twisters', 'clouds', 'stones', 'ice', 'twisters'], power: 1.9, boss: { hp: 5600, king: false }, stars: [110, 190] },
+  { waves: ['storm', 'ice', 'twisters', 'stones', 'storm', 'ice'], power: 1.75, boss: { hp: 5200, king: false }, stars: [100, 145] },
+  { waves: ['twisters', 'clouds', 'ice', 'storm', 'twisters', 'stones'], power: 1.95, boss: { hp: 5800, king: false }, stars: [130, 215] },
+  { waves: ['ice', 'storm', 'twisters', 'clouds', 'ice', 'twisters'], power: 1.95, boss: { hp: 6200, king: true }, stars: [110, 170] },
 ];
+
+/** 지역 하나의 단계 수. 준비 화면과 하늘섬은 지역마다 한 쪽이다. */
+export const REGION_SIZE = 8;
+
+export interface Region {
+  name: string;
+  /** 대장과, 지역의 끝에 있는 큰 대장 */
+  boss: string;
+  king: string;
+}
+export const REGIONS: readonly Region[] = [
+  { name: '먹구름 하늘', boss: '큰 먹구름', king: '먹구름 대왕' },
+  { name: '서리 하늘', boss: '큰 눈구름', king: '서리 고래' },
+];
+/** 그 단계의 지역(0부터) */
+export const regionOf = (stage: number): number => Math.min(REGIONS.length - 1, Math.floor((stage - 1) / REGION_SIZE));
 
 // ───────── 끝없는 비행 ─────────
 
@@ -173,7 +221,9 @@ export const NESTS = ['rock', 'fire', 'bolt', 'hatch', 'candy'] as const;
 export type Nest = (typeof NESTS)[number];
 export type NestLevels = Readonly<Record<Nest, number>>;
 
+/** 건물의 끝. 첫 지역을 다 깨면 두 레벨이 더 열린다. */
 export const NEST_MAX = 5;
+export const NEST_MORE = 2;
 /** 건물을 level로 올리는 값 */
 export const nestCost = (level: number): number => 40 * level;
 
@@ -182,7 +232,7 @@ export const NO_NESTS: NestLevels = { rock: 0, fire: 0, bolt: 0, hatch: 0, candy
 /** 레벨마다의 효과: 방패 하나, 불꽃과 번개의 힘 8%, 출발하는 용 한 마리, 받는 별사탕 10% */
 export const NEST_STEP = { shield: 1, power: 0.08, dragons: 1, candy: 0.1 } as const;
 /** 알 품는 곳이 더해 주는 용의 차례 */
-export const HATCH_ORDER: readonly Kind[] = ['bolt', 'fire', 'rock', 'bolt', 'fire'];
+export const HATCH_ORDER: readonly Kind[] = ['bolt', 'fire', 'rock', 'bolt', 'fire', 'rock', 'bolt'];
 
 // ───────── 하늘섬 ─────────
 
@@ -201,10 +251,18 @@ export const RESIDENTS: readonly Resident[] = [
   { name: '펭귄 포포', words: '눈사람 만들래요?' },
   { name: '양 몽실', words: '구름이 하얘요' },
   { name: '너구리 도담', words: '별이 잘 보여요' },
+  { name: '북극곰 설이', words: '하나도 안 추워요' },
+  { name: '사슴 별이', words: '썰매 탈래요?' },
+  { name: '물개 퐁당', words: '얼음이 미끌미끌' },
+  { name: '부엉이 소복', words: '밤눈이 밝아요' },
+  { name: '다람쥐 알밤', words: '도토리 나눠요' },
+  { name: '강아지 보들', words: '눈이다, 눈!' },
+  { name: '판다 동글', words: '차 한잔해요' },
+  { name: '고래 하늬', words: '이젠 친구예요' },
 ];
 
 /** index번째 섬의 집을 고치는 값 */
-export const homeCost = (index: number): number => 20 * (index + 1);
+export const homeCost = (index: number): number => (index < REGION_SIZE ? 20 * (index + 1) : 160 + 10 * (index - REGION_SIZE + 1));
 /** 돌아온 주민 한 명이 판마다 더해 주는 별사탕 */
 export const RESIDENT_CANDY = 3;
 
@@ -219,4 +277,7 @@ export const BOSS = {
   strikeEvery: 2.7,
   cloudEvery: 4.6,
   biteEvery: 0.8,
+  /** 서리 고래가 얼음벽을 뱉는 간격과, 그럴 수 있는 가장 가까운 거리 */
+  wallEvery: 5.5,
+  wallFrom: 12,
 } as const;

@@ -35,7 +35,7 @@ import {
   WebGLRenderer,
 } from 'three';
 import { FONT_FAMILY } from '../../config';
-import { EDGE, KIND_NAME, KINDS, PERK_NAME, PERKS, STAGES, STRIKE, type FoeKind, type Kind, type Perk } from './data';
+import { EDGE, KIND_NAME, KINDS, PERK_NAME, PERKS, REGION_SIZE, REGIONS, regionOf, STRIKE, type FoeKind, type Kind, type Perk } from './data';
 import { Isle, ISLE_DISTANCE, type IsleLayout } from './isle3d';
 import {
   bossGeometry,
@@ -44,15 +44,21 @@ import {
   eggGeometry,
   giftGeometry,
   giftTrimGeometry,
+  iceGeometry,
+  icicleGeometry,
   islandGeometry,
   liteDragonGeometry,
   PERK_COLOR,
   puffGeometry,
   ringGeometry,
   shotGeometry,
+  snowBossGeometry,
   sparkGeometry,
   stoneGeometry,
   strikeGeometry,
+  twisterFaceGeometry,
+  twisterGeometry,
+  whaleGeometry,
 } from './models';
 import { canGrow, flockSize, type Gate, type GateRow, type RunState, type SimEvent } from './sim';
 
@@ -60,6 +66,8 @@ import { canGrow, flockSize, type Gate, type GateRow, type RunState, type SimEve
 const FLOOR = -0.95;
 /** 갈래마다 화면에 그리는 가장 많은 수. 화질을 내리면 함께 줄인다. 더 많으면 아래 칸의 숫자로 안다. */
 export const CROWD = [56, 36, 22] as const;
+/** 서리 하늘에 날리는 눈송이의 수 */
+const SNOW = 60;
 /** 화질마다 아래에 까는 구름의 수와 크기. 적게 깔 때는 크게 그려서 바다가 비지 않게 한다. */
 const PUFFS = [
   { count: 84, size: 1 },
@@ -84,18 +92,33 @@ interface Mood {
   puff: string;
   light: number;
 }
+/** 한 지역의 하늘빛 수 */
+const SKIES = 3;
 const MOODS: readonly Mood[] = [
   { top: '#6cc3ff', bottom: '#d8f2ff', puff: '#ffffff', light: 1 },
   { top: '#ff9fa8', bottom: '#ffe6c2', puff: '#fff0e0', light: 0.98 },
   { top: '#5c5fae', bottom: '#c9b6ea', puff: '#ddd2f5', light: 0.86 },
+  // 서리 하늘: 맑은 겨울 낮, 오로라가 도는 저녁, 푸른 밤
+  { top: '#7fb4e6', bottom: '#dcecf7', puff: '#f3f9ff', light: 0.96 },
+  { top: '#3f6fae', bottom: '#a9e0d6', puff: '#dff3f2', light: 0.92 },
+  { top: '#323f86', bottom: '#a3b5e8', puff: '#cfd9f6', light: 0.86 },
 ];
 export function moodOf(stage: number): number {
-  return stage <= 3 ? 0 : stage <= 6 ? 1 : 2;
+  const at = (stage - 1) % REGION_SIZE;
+  return regionOf(stage) * SKIES + (at < 3 ? 0 : at < 6 ? 1 : 2);
 }
 
 const KIND_PANEL: Readonly<Record<Kind, string>> = { rock: '#c9bcf8', fire: '#ffab91', bolt: '#ffe082' };
 /** 데려가는 관문의 빨간 판 */
 const RED_PANEL = '#ff6f7d';
+const POP_SPARK: Readonly<Record<FoeKind, string>> = {
+  cloud: '#aab2e0',
+  stone: '#c0a08f',
+  egg: '#fff0b8',
+  gift: '#ffffff',
+  ice: '#c4ecff',
+  twister: '#e6f3ff',
+};
 const KIND_SPARK: Readonly<Record<Kind, string>> = { rock: '#b6abd6', fire: '#ff8a4d', bolt: '#ffe14d' };
 
 const clock = { value: 0 };
@@ -223,7 +246,11 @@ export class View3d {
   private readonly sparks: Batch;
   private readonly rings: Batch;
   private readonly bolts: Batch;
+  private readonly icicles: Batch;
+  private readonly twisterFaces: Batch;
+  private readonly snow: Batch;
   private readonly puffs: Batch;
+  /** 길 옆의 섬. 지역마다 두 가지다. */
   private readonly islands: readonly Batch[];
   private readonly bosses: readonly Mesh[];
   private readonly shield: Mesh;
@@ -232,8 +259,9 @@ export class View3d {
   private readonly roadTexture: CanvasTexture;
   private readonly sun: DirectionalLight;
   private readonly flat = new PlaneGeometry(1, 1);
-  /** 하늘섬 화면의 섬들. 처음 열 때 만든다. */
-  private islePlots: Isle | null = null;
+  /** 하늘섬 화면의 섬들. 지역마다 처음 열 때 만든다. */
+  private readonly islePlots: Array<Isle | undefined> = REGIONS.map(() => undefined);
+  private region = 0;
   private gates: GateView[] = [];
   private readonly birds: Record<Kind, Bird[]> = { rock: [], fire: [], bolt: [] };
   private readonly flying: Spark[] = [];
@@ -285,7 +313,10 @@ export class View3d {
       stone: new Batch(scene, stoneGeometry(), solid, 24, true),
       egg: new Batch(scene, eggGeometry(), solid, 8, true),
       gift: new Batch(scene, giftGeometry(), solid, 8, true),
+      ice: new Batch(scene, iceGeometry(), solid, 40, true),
+      twister: new Batch(scene, twisterGeometry(), solid, 80, true),
     };
+    this.twisterFaces = new Batch(scene, twisterFaceGeometry(), solid, 80);
     this.giftTrim = new Batch(scene, giftTrimGeometry(), solid, 8);
     // 선물 구름의 이름표. 한 번에 보이는 것은 많아야 두 쌍이라 숨결마다 두 장이면 된다.
     const tag = (perk: Perk): Mesh[] => {
@@ -311,10 +342,13 @@ export class View3d {
     this.sparks = new Batch(scene, sparkGeometry(), new MeshBasicMaterial(), 160, true);
     this.rings = new Batch(scene, ringGeometry(), new MeshBasicMaterial(), 40, true);
     this.bolts = new Batch(scene, strikeGeometry(), new MeshBasicMaterial({ vertexColors: true, side: DoubleSide }), 10);
+    this.icicles = new Batch(scene, icicleGeometry(), solid, 10);
+    this.snow = new Batch(scene, sparkGeometry(), new MeshBasicMaterial({ color: '#ffffff', fog: false }), SNOW);
     this.puffs = new Batch(scene, puffGeometry(), solid, 90, true);
-    this.islands = [0, 1].map((variant) => new Batch(scene, islandGeometry(variant), solid, 8));
-    this.bosses = [false, true].map((king) => {
-      const mesh = new Mesh(bossGeometry(king), new MeshLambertMaterial({ vertexColors: true }));
+    this.islands = [0, 1, 2, 3].map((i) => new Batch(scene, islandGeometry(i % 2, i > 1), solid, 8));
+    // 지역마다 대장과 큰 대장이 차례로 온다.
+    this.bosses = [bossGeometry(false), bossGeometry(true), snowBossGeometry(), whaleGeometry()].map((geometry) => {
+      const mesh = new Mesh(geometry, new MeshLambertMaterial({ vertexColors: true }));
       mesh.visible = false;
       scene.add(mesh);
       return mesh;
@@ -359,10 +393,12 @@ export class View3d {
     this.sea = PUFFS[quality] ?? PUFFS[PUFFS.length - 1];
   }
 
-  /** 하늘빛을 바꾼다(0 낮, 1 노을, 2 밤). */
-  setSky(index: number): void {
+  /** 하늘빛을 바꾼다. 지역마다 낮, 노을, 밤이 있고, 옆을 지나는 섬과 날씨도 그 지역의 것이 된다. 끝을 넘으면 처음으로 돌아온다. */
+  setSky(at: number): void {
+    const index = at % MOODS.length;
     if (this.mood === index) return;
     this.mood = index;
+    this.region = Math.floor(index / SKIES);
     const mood = MOODS[index];
     const canvas = document.createElement('canvas');
     canvas.width = 4;
@@ -430,7 +466,7 @@ export class View3d {
     this.dragons.bolt.add(1.95, -0.35 + bob(3), 0.6, 1.2, [0.1, Math.PI - 0.35 + sway, 0]);
     this.endAll();
     this.hideRun();
-    if (this.islePlots) this.islePlots.group.visible = false;
+    this.showIsle(-1);
     this.camera.position.set(0, 1.4, 13.5);
     // 짧은 화면에서는 아래의 단계 칸이 용을 가리므로 그만큼 위로 올려 보인다.
     this.camera.lookAt(0, 0.35 - Math.max(0, this.camera.aspect - 0.47) * 13, 0);
@@ -439,22 +475,31 @@ export class View3d {
 
   // ───────── 하늘섬 ─────────
 
-  get isle(): Isle {
-    this.islePlots ??= new Isle(this.scene, STAGES.length);
-    return this.islePlots;
+  /** 그 지역의 섬 여덟 */
+  isle(region: number): Isle {
+    const made = this.islePlots[region] ?? new Isle(this.scene, region * REGION_SIZE, REGION_SIZE);
+    this.islePlots[region] = made;
+    return made;
+  }
+
+  private showIsle(region: number): void {
+    this.islePlots.forEach((isle, i) => {
+      if (isle) isle.group.visible = i === region;
+    });
   }
 
   /** 하늘섬 화면. 섬의 자리는 화면의 좌표로 받는다(위에 얹는 버튼과 맞추려고). */
-  renderIsle(time: number, dt: number, layout: IsleLayout, sky: number): void {
+  renderIsle(time: number, dt: number, layout: IsleLayout, region: number): void {
     clock.value = time;
-    this.setSky(sky);
+    this.setSky(region * SKIES);
     this.beginAll();
     this.scroll += 0.02;
     this.scenery(false);
     this.endAll();
     this.hideRun();
-    this.isle.group.visible = true;
-    this.isle.update(time, dt, layout, Math.tan(((this.camera.fov / 2) * Math.PI) / 180) * ISLE_DISTANCE);
+    const isle = this.isle(region);
+    this.showIsle(region);
+    isle.update(time, dt, layout, Math.tan(((this.camera.fov / 2) * Math.PI) / 180) * ISLE_DISTANCE);
     this.camera.position.set(0, 0, ISLE_DISTANCE);
     this.camera.lookAt(0, 0, 0);
     this.renderer.render(this.scene, this.camera);
@@ -474,7 +519,8 @@ export class View3d {
     for (const event of events) {
       if (event.type === 'hit') this.burst(event.x, 0.1, state.z - event.z, KIND_SPARK[event.kind], 2, 3, 0.55);
       else if (event.type === 'pop') {
-        this.burst(event.x, 0, state.z - event.z, event.foe === 'stone' ? '#c0a08f' : '#aab2e0', event.foe === 'stone' ? 14 : 7, 5, 1);
+        const hard = event.foe === 'stone' || event.foe === 'ice';
+        this.burst(event.x, 0, state.z - event.z, POP_SPARK[event.foe], hard ? 14 : 7, 5, 1);
       } else if (event.type === 'hatch') this.burst(event.x, 0.2, state.z - event.z, '#fff0b8', 14, 5, 1);
       else if (event.type === 'perk') this.burst(event.x, 0.4, state.z - event.z, PERK_COLOR[event.perk], 22, 7, 1.2);
       else if (event.type === 'feed') {
@@ -492,9 +538,10 @@ export class View3d {
       } else if (event.type === 'shield') this.burst(event.x, 0.2, -0.8, '#8fe6ff', 8, 5, 0.8);
       else if (event.type === 'strike') {
         this.flashes.push({ x: event.x, z: event.z, life: 0.28 });
-        this.burst(event.x, FLOOR + 0.2, state.z - event.z, '#fff27a', 8, 6, 0.8);
+        this.burst(event.x, FLOOR + 0.2, state.z - event.z, this.region === 1 ? '#dff5ff' : '#fff27a', 8, 6, 0.8);
         this.shake = Math.max(this.shake, 0.14);
-      } else if (event.type === 'rainbow') {
+      } else if (event.type === 'wall') this.burst(event.x, 0.6, state.z - event.z + 2, '#dff5ff', 24, 8, 1.2);
+      else if (event.type === 'rainbow') {
         this.waveLife = 1;
         this.shake = Math.max(this.shake, 0.2);
       } else if (event.type === 'win' && state.boss) {
@@ -509,7 +556,7 @@ export class View3d {
 
   render(state: RunState, dt: number): void {
     clock.value += dt;
-    if (this.islePlots) this.islePlots.group.visible = false;
+    this.showIsle(-1);
     this.beginAll();
     this.scroll = state.z;
     this.scenery();
@@ -542,6 +589,9 @@ export class View3d {
       this.sparks,
       this.rings,
       this.bolts,
+      this.icicles,
+      this.twisterFaces,
+      this.snow,
       this.puffs,
       ...this.islands,
     ];
@@ -566,12 +616,24 @@ export class View3d {
       const z = -84 + ((i * (span / count) * 5.3 + this.scroll * 0.8) % span);
       this.puffs.add(lane * 2.9, -8.4 - ((i * 13) % 5) * 0.5, z, (1.9 + ((i * 7) % 5) * 0.3) * size, [0, i, 0], puff);
     }
+    if (this.region === 1) this.snowfall();
     if (!withIslands) return;
     for (let i = 0; i < 10; i += 1) {
       const side = i % 2 === 0 ? -1 : 1;
       const z = -88 + ((i * 11 + this.scroll) % 110);
       const x = side * (8.3 + ((i * 5) % 4) * 1.5);
-      this.islands[(i >> 1) % 2].add(x, -3.4 - ((i * 3) % 4) * 0.7, z, 1.1 + ((i * 7) % 3) * 0.25, [0, i * 1.3, 0]);
+      this.islands[this.region * 2 + ((i >> 1) % 2)].add(x, -3.4 - ((i * 3) % 4) * 0.7, z, 1.1 + ((i * 7) % 3) * 0.25, [0, i * 1.3, 0]);
+    }
+  }
+
+  /** 흩날리는 눈. 되풀이되는 자리를 시간과 나아간 거리로 흘려보낸다. */
+  private snowfall(): void {
+    const time = this.quietMotion ? 0 : clock.value;
+    for (let i = 0; i < SNOW; i += 1) {
+      const x = -9 + ((i * 7.31 + Math.sin(time * 0.7 + i) * 0.8) % 18);
+      const y = 7 - ((i * 3.7 + time * (1.2 + (i % 4) * 0.3)) % 13);
+      const z = -40 + ((i * 11.3 + this.scroll * 0.9) % 48);
+      this.snow.add(x, y, z, 0.32 + (i % 3) * 0.12);
     }
   }
 
@@ -708,7 +770,11 @@ export class View3d {
       const puffed = 1 + flash * 0.12;
       if (foe.kind === 'cloud') this.foes.cloud.add(foe.x, bob, z, 0.95 * puffed, [-0.35, 0, Math.sin(clock.value * 2 + foe.id) * 0.08], glow);
       else if (foe.kind === 'stone') this.foes.stone.add(foe.x, -0.1 + bob * 0.4, z, puffed, [-0.28, 0, 0], glow);
-      else if (foe.kind === 'gift' && foe.perk) {
+      else if (foe.kind === 'ice') this.foes.ice.add(foe.x, -0.15, z, puffed, [-0.22, 0, 0], foe.hp < foe.max * 0.5 ? tempColor.setRGB(1.25 + flash, 1.2 + flash, 1.15 + flash) : glow);
+      else if (foe.kind === 'twister') {
+        this.foes.twister.add(foe.x, bob, z, 1.15 * puffed, [-0.2, clock.value * 7 + foe.id, 0], glow);
+        this.twisterFaces.add(foe.x, bob, z, 1.15 * puffed, [-0.2, 0, 0]);
+      } else if (foe.kind === 'gift' && foe.perk) {
         const tint = giftTint.copy(tempColorOf(PERK_COLOR[foe.perk])).multiplyScalar(1 + flash * 0.7);
         this.foes.gift.add(foe.x, bob, z, puffed, [-0.15, 0, 0], tint);
         this.giftTrim.add(foe.x, bob, z, puffed, [-0.15, 0, 0]);
@@ -741,15 +807,16 @@ export class View3d {
 
   private drawBoss(state: RunState, dt: number): void {
     const boss = state.boss;
+    const which = this.region * 2 + (boss?.king ? 1 : 0);
     this.bosses.forEach((mesh, index) => {
-      mesh.visible = boss !== null && (boss.king ? 1 : 0) === index && (boss.hp > 0 || this.bossFade > 0);
+      mesh.visible = boss !== null && which === index && (boss.hp > 0 || this.bossFade > 0);
     });
     if (!boss) return;
     if (boss.hp < this.bossHp) this.bossFlash = 1;
     this.bossHp = boss.hp;
     this.bossFlash = Math.max(0, this.bossFlash - dt * 7);
     if (boss.hp <= 0) this.bossFade = Math.max(0, this.bossFade - dt * 1.6);
-    const mesh = this.bosses[boss.king ? 1 : 0];
+    const mesh = this.bosses[which];
     const come = Math.min(1, boss.t * 1.4);
     const drop = (1 - come) * (1 - come) * 9;
     const size = (boss.king ? 1.18 : 1) * (boss.hp > 0 ? 1 + this.bossFlash * 0.03 : this.bossFade);
@@ -799,7 +866,10 @@ export class View3d {
       const flash = this.flashes[i];
       flash.life -= dt;
       if (flash.life <= 0) this.flashes.splice(i, 1);
-      else this.bolts.add(flash.x, FLOOR, state.z - flash.z, [1 + flash.life * 2, 1, 1]);
+      else if (this.region === 1) {
+        // 고드름은 내리꽂힌 뒤 바닥으로 사라진다.
+        this.icicles.add(flash.x, FLOOR + (flash.life - 0.28) * 9, state.z - flash.z, 1);
+      } else this.bolts.add(flash.x, FLOOR, state.z - flash.z, [1 + flash.life * 2, 1, 1]);
     }
     this.waveLife = Math.max(0, this.waveLife - dt * 1.5);
     this.wave.visible = this.waveLife > 0;

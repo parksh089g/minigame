@@ -286,6 +286,39 @@ export function stoneGeometry(): BufferGeometry {
   ]);
 }
 
+/** 얼음 덩이: 모난 얼음 기둥 셋이 붙어 있고, 앞면에 찌푸린 얼굴이 있다. 다섯이 나란히 서면 벽이 된다. */
+export function iceGeometry(): BufferGeometry {
+  return merge([
+    part(new BoxGeometry(1.5, 1.35, 0.9), '#a9dcf5', { at: [0, -0.1, 0] }),
+    part(new BoxGeometry(1.3, 0.3, 0.76), '#e6f8ff', { at: [0, 0.66, 0] }),
+    part(cone(4), '#c9edfc', { at: [-0.42, 1.12, 0], turn: [0, 0.5, 0.1], scale: [0.34, 0.85, 0.34] }),
+    part(cone(4), '#dcf4ff', { at: [0.12, 1.3, -0.05], turn: [0, 0.2, 0], scale: [0.38, 1.2, 0.38] }),
+    part(cone(4), '#b9e4f9', { at: [0.52, 1.05, 0.02], turn: [0, 0.8, -0.14], scale: [0.28, 0.7, 0.28] }),
+    part(new BoxGeometry(0.1, 0.85, 0.05), '#f4fcff', { at: [0.55, 0, 0.45], turn: [0, 0, 0.35] }),
+    ...grumpy(0.46, 0.05, 0.13, 0.24),
+  ]);
+}
+
+/** 서리 회오리의 몸: 위로 갈수록 넓어지는 바람 고리. 통째로 돌아서, 고리마다 한쪽에 눈덩이를 달아 도는 것이 보인다. */
+export function twisterGeometry(): BufferGeometry {
+  return merge(
+    [0, 1, 2, 3, 4].flatMap((i) => {
+      const r = 0.2 + i * 0.15;
+      const y = -0.72 + i * 0.36;
+      const lean = Math.sin(i * 1.3) * 0.06;
+      return [
+        part(new CylinderGeometry(r + 0.1, r, 0.24, 10), i % 2 === 0 ? '#8fb8e8' : '#cfe6fb', { at: [lean, y, 0], turn: [0.1, i, 0.06] }),
+        part(ball(6), '#ffffff', { at: [Math.cos(i * 2.2) * (r + 0.1), y + 0.05, Math.sin(i * 2.2) * (r + 0.1)], scale: [0.16, 0.1, 0.16] }),
+      ];
+    }),
+  );
+}
+
+/** 회오리의 얼굴. 몸은 돌아도 얼굴은 앞을 본다. */
+export function twisterFaceGeometry(): BufferGeometry {
+  return merge(grumpy(0.72, 0.3, 0.13, 0.2));
+}
+
 export function eggGeometry(): BufferGeometry {
   return merge([
     part(ball(12), '#fff6df', { scale: [0.56, 0.7, 0.56] }),
@@ -360,32 +393,113 @@ export function bossGeometry(king: boolean): BufferGeometry {
   return merge(parts);
 }
 
-/** 길 옆을 흘러가는 하늘섬. variant 0은 집이 있는 섬, 1은 나무섬 */
-export function islandGeometry(variant: number): BufferGeometry {
+/** 서리 하늘의 대장: 귀마개를 하고 고드름을 단 하얀 눈구름 */
+export function snowBossGeometry(): BufferGeometry {
+  const parts = ([
+    [0, 0, 0, 1.45],
+    [1.35, -0.25, 0, 1],
+    [-1.35, -0.2, 0, 1.05],
+    [2.1, -0.55, 0.1, 0.62],
+    [-2.1, -0.5, 0.1, 0.66],
+    [0.75, 0.85, -0.2, 1],
+    [-0.75, 0.8, -0.2, 0.95],
+    [0, 1.15, -0.3, 0.85],
+  ] as const).map(([x, y, z, r], i) =>
+    part(ball(12), i > 4 ? '#dcebfb' : '#a3bfe6', { at: [x, y, z], scale: [r, r * 0.88, r * 0.9] }),
+  );
+  parts.push(
+    ...grumpy(1.24, 0.22, 0.32, 0.56),
+    part(ball(8), '#33294f', { at: [0, -0.5, 1.22], scale: [0.34, 0.2, 0.12] }),
+    part(ball(7), '#ff9fae', { at: [1.05, -0.2, 0.95], scale: [0.2, 0.13, 0.1] }),
+    part(ball(7), '#ff9fae', { at: [-1.05, -0.2, 0.95], scale: [0.2, 0.13, 0.1] }),
+    part(new TorusGeometry(1.62, 0.12, 6, 16, Math.PI), '#ff7f96', { at: [0, 0.72, 0.05], scale: [1, 0.86, 1] }),
+    ...[1, -1].map((side) => part(ball(9), '#ff9fb5', { at: [side * 1.66, 0.62, 0.4], scale: [0.42, 0.5, 0.42] })),
+    ...[-1.7, -0.95, -0.2, 0.6, 1.35].map((x, i) =>
+      part(cone(5), i % 2 === 0 ? '#e9f8ff' : '#bfe6fa', { at: [x, -1.5 - (i % 2) * 0.12, 0.35], turn: [Math.PI, 0, 0], scale: [0.2, 0.85 + (i % 2) * 0.3, 0.2] }),
+    ),
+  );
+  return merge(parts);
+}
+
+/** 서리 고래: 얼음 등딱지를 진 큰 하늘 고래. 카메라 쪽(+z)을 본다. */
+export function whaleGeometry(): BufferGeometry {
+  const body = '#4f7fc4';
+  const back = '#3d66a8';
+  const belly = '#e8f3ff';
+  const parts = [
+    part(ball(16), body, { at: [0, 0, 0], scale: [2, 1.5, 1.7] }),
+    part(ball(14), belly, { at: [0, -0.5, 0.28], scale: [1.72, 1.08, 1.55] }),
+    part(ball(12), body, { at: [0, 0.15, -1.7], scale: [1.15, 0.95, 1.3] }),
+    part(ball(10), back, { at: [0, 0.6, -2.9], scale: [0.55, 0.5, 0.8] }),
+    // 배의 주름
+    ...[-0.8, -0.4, 0, 0.4, 0.8].map((x) => part(ball(6), '#c3d9f2', { at: [x, -0.86, 1.4 - Math.abs(x) * 0.28], scale: [0.05, 0.42, 0.12] })),
+    // 웃지 않는 큰 입
+    part(new TorusGeometry(0.75, 0.06, 5, 14, Math.PI), '#2d3f6b', { at: [0, -0.66, 1.84], scale: [1, 0.36, 1] }),
+    part(ball(7), '#ff9fae', { at: [1.2, -0.12, 1.24], scale: [0.24, 0.15, 0.12] }),
+    part(ball(7), '#ff9fae', { at: [-1.2, -0.12, 1.24], scale: [0.24, 0.15, 0.12] }),
+    ...grumpy(1.5, 0.28, 0.26, 0.82),
+    // 물줄기
+    part(new CylinderGeometry(0.09, 0.14, 0.7, 7), '#dff4ff', { at: [0, 2.45, 0.35] }),
+    ...[1, -1].map((side) => part(ball(8), '#ffffff', { at: [side * 0.32, 2.85, 0.35], scale: [0.36, 0.2, 0.26] })),
+  ];
+  for (const side of [1, -1]) {
+    parts.push(
+      part(ball(9), back, { at: [side * 2.15, -0.45, 0.25], turn: [0.2, 0, side * -0.5], scale: [0.95, 0.18, 0.5] }),
+      part(ball(9), back, { at: [side * 0.62, 1.05, -3.5], turn: [0.5, side * 0.5, side * 0.4], scale: [0.8, 0.14, 0.42] }),
+    );
+  }
+  // 등에 돋은 얼음
+  for (const [x, z, h, turn] of [
+    [0, -0.25, 1.35, 0],
+    [0.72, 0, 1, -0.32],
+    [-0.72, 0, 1.05, 0.32],
+    [0.36, -0.95, 0.95, -0.14],
+    [-0.4, -1, 0.85, 0.16],
+    [1.25, -0.3, 0.7, -0.6],
+    [-1.25, -0.3, 0.7, 0.6],
+  ] as const) {
+    parts.push(part(cone(5), h > 1 ? '#d9f4ff' : '#a8ddf7', { at: [x, 1.35 + h * 0.3 - Math.abs(x) * 0.3, z], turn: [0, x * 2, turn], scale: [0.34, h, 0.34] }));
+  }
+  return merge(parts);
+}
+
+/** 떨어지는 고드름. 서리 하늘에서는 벼락 대신 이것이 내리꽂힌다. */
+export function icicleGeometry(): BufferGeometry {
+  return merge([
+    part(cone(6), '#c4ecff', { at: [0, 1.8, 0], turn: [Math.PI, 0, 0], scale: [0.75, 3.6, 0.75] }),
+    part(cone(5), '#f2fcff', { at: [0.35, 1.3, 0.2], turn: [Math.PI, 0, 0.12], scale: [0.34, 2.2, 0.34] }),
+  ]);
+}
+
+/** 길 옆을 흘러가는 하늘섬. variant 0은 집이 있는 섬, 1은 나무섬. snow면 눈에 덮여 있다. */
+export function islandGeometry(variant: number, snow = false): BufferGeometry {
   const parts = [
     part(new CylinderGeometry(1.7, 0.95, 0.9, 9), '#c79a78', { at: [0, -0.5, 0] }),
     part(cone(8), '#a97d61', { at: [0, -1.7, 0], turn: [Math.PI, 0, 0], scale: [0.95, 1.6, 0.95] }),
-    part(ball(12), '#92d67c', { at: [0, 0, 0], scale: [1.85, 0.34, 1.85] }),
-    part(ball(8), '#b0e596', { at: [0.7, 0.16, 0.6], scale: [0.6, 0.2, 0.5] }),
+    part(ball(12), snow ? '#eef7ff' : '#92d67c', { at: [0, 0, 0], scale: [1.85, 0.34, 1.85] }),
+    part(ball(8), snow ? '#ffffff' : '#b0e596', { at: [0.7, 0.16, 0.6], scale: [0.6, 0.2, 0.5] }),
   ];
   const tree = (x: number, z: number, s: number, color: string): void => {
     parts.push(
       part(new CylinderGeometry(0.08, 0.1, 0.5, 5), '#9a6b4b', { at: [x, 0.5 * s, z], scale: s }),
-      part(ball(8), color, { at: [x, 1.05 * s, z], scale: [0.46 * s, 0.52 * s, 0.46 * s] }),
+      snow
+        ? part(cone(7), color, { at: [x, 1.15 * s, z], scale: [0.46 * s, 1.2 * s, 0.46 * s] })
+        : part(ball(8), color, { at: [x, 1.05 * s, z], scale: [0.46 * s, 0.52 * s, 0.46 * s] }),
     );
+    if (snow) parts.push(part(cone(7), '#ffffff', { at: [x, 1.52 * s, z], scale: [0.27 * s, 0.6 * s, 0.27 * s] }));
   };
   if (variant === 0) {
     parts.push(
       part(new BoxGeometry(1, 0.8, 0.9), '#fff4df', { at: [-0.25, 0.62, 0] }),
-      part(cone(4), '#ff8f8f', { at: [-0.25, 1.38, 0], turn: [0, Math.PI / 4, 0], scale: [0.95, 0.75, 0.95] }),
+      part(cone(4), snow ? '#dcecff' : '#ff8f8f', { at: [-0.25, 1.38, 0], turn: [0, Math.PI / 4, 0], scale: [0.95, 0.75, 0.95] }),
       part(new BoxGeometry(0.24, 0.42, 0.06), '#b57b52', { at: [-0.25, 0.45, 0.46] }),
       part(new BoxGeometry(0.2, 0.2, 0.06), '#8fd0ff', { at: [0.05, 0.7, 0.46] }),
     );
-    tree(0.95, -0.3, 0.9, '#5fbf86');
+    tree(0.95, -0.3, 0.9, snow ? '#7fb9b4' : '#5fbf86');
   } else {
-    tree(-0.6, 0.2, 1.15, '#5fbf86');
-    tree(0.5, -0.4, 1.4, '#79cf8e');
-    tree(0.75, 0.6, 0.8, '#ffb0c4');
+    tree(-0.6, 0.2, 1.15, snow ? '#7fb9b4' : '#5fbf86');
+    tree(0.5, -0.4, 1.4, snow ? '#94c9c6' : '#79cf8e');
+    tree(0.75, 0.6, 0.8, snow ? '#a9d6d4' : '#ffb0c4');
   }
   return merge(parts);
 }

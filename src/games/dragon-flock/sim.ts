@@ -15,6 +15,7 @@ import {
   FOE,
   GATE_NUMBERS,
   HATCH_ORDER,
+  ICE_WALL,
   KINDS,
   MAX_KIND,
   NEST_STEP,
@@ -23,6 +24,7 @@ import {
   PERK_STEP,
   PERKS,
   RAINBOW,
+  regionOf,
   RESIDENT_CANDY,
   ROCK_SPLASH,
   SEGMENT,
@@ -33,8 +35,10 @@ import {
   STEER_RATE,
   STRIKE,
   TOUGHER,
+  TWISTER_MOVE,
   WAVE_AHEAD,
   WAVE_COUNTER,
+  WEAK,
   WEAPON,
   type Flock,
   type FoeKind,
@@ -131,6 +135,8 @@ export interface Foe {
   /** 선물 구름에 든 숨결과, 나란히 온 짝의 id */
   perk?: Perk;
   pair?: number;
+  /** 회오리가 오가는 가운데 자리 */
+  home?: number;
   /** 대장이 부른 것인지. 그런 먹구름은 처음부터 움직인다. */
   awake: boolean;
 }
@@ -169,6 +175,7 @@ export interface Boss {
   t: number;
   strikeIn: number;
   cloudIn: number;
+  wallIn: number;
   biteIn: number;
 }
 
@@ -187,6 +194,7 @@ export type SimEvent =
   | { type: 'strike'; x: number; z: number }
   | { type: 'rainbow' }
   | { type: 'boss' }
+  | { type: 'wall'; x: number; z: number }
   | { type: 'win' }
   | { type: 'fail' };
 
@@ -399,6 +407,17 @@ function placeWave(state: RunState, wave: WaveKind, index: number, z: number): v
       const spots = row % 2 === 1 ? [-2.9, 0, 2.9] : random() < 0.5 ? [-2.9, -0.6] : [0.6, 2.9];
       for (const x of spots) addFoe(state, 'stone', x, at, tough * (spots.length === 3 ? 0.72 : 1));
     }
+  } else if (wave === 'ice') {
+    // 벽 사이로 먹구름이 조금씩 와서, 벽만 쏘고 있을 수 없다.
+    for (let row = 0; row < 3; row += 1) {
+      iceWall(state, z + 2 + row * 17, tough);
+      swarm(z + 8 + row * 17, Math.round((3 + crowd * 0.9) * (0.6 + 0.4 * power)), tough);
+    }
+  } else if (wave === 'twisters') {
+    for (let group = 0; group < 4; group += 1) {
+      const count = Math.round((3 + crowd * 0.7) * (0.6 + 0.4 * power));
+      for (let i = 0; i < count; i += 1) twister(state, across() * 0.6, z + group * 12 + random() * 7, tough);
+    }
   } else {
     for (let group = 0; group < 3; group += 1) {
       swarm(z + 3 + group * 15, Math.round((5 + crowd * 1.4) * (0.6 + 0.4 * power)), tough);
@@ -427,6 +446,18 @@ function placeWave(state: RunState, wave: WaveKind, index: number, z: number): v
   }
   const egg = addFoe(state, 'egg', random() < 0.5 ? -2.7 : 2.7, z + 14 + random() * 18, tough);
   egg.gift = { kind: KINDS[Math.floor(random() * KINDS.length)], value: eggGift(index) };
+}
+
+/** 길을 다 막는 얼음 한 줄. 한 덩이는 금이 가 있어서 먼저 깨진다. */
+function iceWall(state: RunState, z: number, scale: number): void {
+  const cracked = Math.floor(state.random() * ICE_WALL.count);
+  for (let i = 0; i < ICE_WALL.count; i += 1) {
+    addFoe(state, 'ice', (i - (ICE_WALL.count - 1) / 2) * ICE_WALL.gap, z, scale * (i === cracked ? 0.45 : 1));
+  }
+}
+
+function twister(state: RunState, x: number, z: number, scale: number, awake = false): void {
+  addFoe(state, 'twister', x, z, scale, awake).home = x;
 }
 
 /** 알에서 태어나는 용의 수 */
@@ -557,9 +588,10 @@ function rainbow(state: RunState, dt: number): void {
   if (state.boss) hurtBoss(state, state.boss, damage * 2);
 }
 
-function hurt(state: RunState, foe: Foe, damage: number): void {
+function hurt(state: RunState, foe: Foe, damage: number, by?: Kind): void {
   if (foe.hp <= 0) return;
-  foe.hp -= damage;
+  const weak = WEAK[foe.kind];
+  foe.hp -= damage * (weak && weak.kind === by ? weak.times : 1);
   if (foe.hp > 0) return;
   if (foe.kind === 'egg' && foe.gift) {
     const { kind, value } = foe.gift;
@@ -631,9 +663,9 @@ function moveShots(state: RunState, dt: number): void {
       state.events.push({ type: 'hit', x: shot.x, z: target.z - target.radius * 0.6, kind: shot.kind });
       if (shot.kind === 'rock') {
         for (const foe of state.foes) {
-          if (Math.hypot(foe.x - target.x, foe.z - target.z) <= ROCK_SPLASH + foe.radius) hurt(state, foe, shot.damage);
+          if (Math.hypot(foe.x - target.x, foe.z - target.z) <= ROCK_SPLASH + foe.radius) hurt(state, foe, shot.damage, shot.kind);
         }
-      } else hurt(state, target, shot.damage);
+      } else hurt(state, target, shot.damage, shot.kind);
       continue;
     }
     const boss = state.boss;
@@ -656,10 +688,14 @@ function moveFoes(state: RunState, dt: number): void {
       const gap = state.x - foe.x;
       if (Math.abs(gap) > 0.1) foe.x += Math.sign(gap) * Math.min(Math.abs(gap), CLOUD_MOVE.side * dt);
     }
+    if (foe.kind === 'twister' && (foe.awake || foe.z < state.z + SIGHT)) {
+      foe.z -= TWISTER_MOVE.forward * dt;
+      foe.x = (foe.home ?? 0) + Math.sin(state.t * TWISTER_MOVE.rate + foe.id * 2.1) * TWISTER_MOVE.sway;
+    }
     const bite = FOE[foe.kind].bite;
     if (bite === 0) continue;
     // 돌섬은 보이는 것보다 조금 너그럽게 부딪힌다.
-    const reach = half * 0.8 + foe.radius * (foe.kind === 'stone' ? 0.85 : 1);
+    const reach = half * 0.8 + foe.radius * (foe.kind === 'stone' || foe.kind === 'ice' ? 0.85 : 1);
     if (Math.abs(foe.x - state.x) > reach || Math.abs(foe.z - state.z) > foe.radius + 0.5) continue;
     foe.hp = 0;
     state.events.push({ type: 'pop', foe: foe.kind, x: foe.x, z: foe.z });
@@ -714,7 +750,7 @@ function moveStrikes(state: RunState, dt: number): void {
 function startBoss(state: RunState): void {
   state.phase = 'boss';
   const { hp, king } = state.def.boss;
-  state.boss = { hp, max: hp, king, x: 0, z: state.z + BOSS.far, t: 0, strikeIn: 2, cloudIn: 3, biteIn: 0 };
+  state.boss = { hp, max: hp, king, x: 0, z: state.z + BOSS.far, t: 0, strikeIn: 2, cloudIn: 3, wallIn: 4.5, biteIn: 0 };
   state.events.push({ type: 'boss' });
 }
 
@@ -740,10 +776,23 @@ function stepBoss(state: RunState, boss: Boss, dt: number): void {
   boss.cloudIn -= dt;
   if (boss.cloudIn <= 0) {
     boss.cloudIn = BOSS.cloudEvery;
-    const count = boss.king ? 6 : 4;
-    const scale = state.def.power * (1 + state.def.waves.length * TOUGHER);
+    const frost = regionOf(state.stage) === 1;
+    const count = boss.king && !frost ? 6 : 4;
+    const scale = bossScale(state);
+    // 서리 하늘의 대장은 회오리도 함께 부른다.
+    for (let i = 0; frost && i < 2; i += 1) twister(state, (state.random() * 2 - 1) * 1.6, boss.z - 2 + state.random() * 3, scale, true);
     for (let i = 0; i < count; i += 1) {
       addFoe(state, 'cloud', (state.random() * 2 - 1) * EDGE, boss.z - 2 + state.random() * 3, scale, true);
+    }
+  }
+  // 서리 고래는 물을 뿜어 얼음벽을 세운다. 고래 앞에 서므로, 깨지 않으면 숨결이 고래까지 닿지 않는다.
+  if (boss.king && regionOf(state.stage) === 1) {
+    boss.wallIn -= dt;
+    // 가까이 다가온 뒤에는 깰 틈이 없으므로 세우지 않는다.
+    if (boss.wallIn <= 0 && boss.z - state.z > BOSS.wallFrom) {
+      boss.wallIn = BOSS.wallEvery;
+      iceWall(state, boss.z - 2.6, bossScale(state) * 0.55);
+      state.events.push({ type: 'wall', x: boss.x, z: boss.z });
     }
   }
   if (near >= 1) {
@@ -754,6 +803,9 @@ function stepBoss(state: RunState, boss: Boss, dt: number): void {
     }
   }
 }
+
+/** 대장이 부르는 적의 단단하기 */
+const bossScale = (state: RunState): number => state.def.power * (1 + state.def.waves.length * TOUGHER);
 
 function sweep(state: RunState): void {
   state.foes = state.foes.filter((foe) => foe.hp > 0 && foe.z > state.z - 6);
