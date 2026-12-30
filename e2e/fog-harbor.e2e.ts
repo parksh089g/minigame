@@ -1,6 +1,6 @@
 /**
  * 안개섬 등대마을의 화면 점검: 처음 열어 건물을 짓고 거둘 수 있는지, 앱을 다시 열어도 마을이 남아 있는지,
- * 자란 마을의 창마다 글자가 가리지 않는지 본다.
+ * 자란 마을의 창마다 글자가 가리지 않는지, 탐험을 떠나 기술을 눌러 싸우고 보상을 받을 수 있는지 본다.
  */
 import './app-globals';
 import { expect, type Page } from '@playwright/test';
@@ -8,7 +8,9 @@ import { SCENE } from '../src/config';
 import { BUILDINGS, FOG_SCENE, JOBS } from '../src/games/fog-harbor/data';
 import type { PanelKind } from '../src/games/fog-harbor/panels';
 import { createVillage, housing, setWorkers, type Village } from '../src/games/fog-harbor/rules';
-import { hiddenTexts, it, openApp, startScene, tapText, textPoint, waitForScene } from './app';
+import { TILES } from '../src/games/fog-harbor/hero-data';
+import type { VoyageView } from '../src/games/fog-harbor/voyage-view';
+import { hiddenTexts, it, openApp, startScene, tapAt, tapText, textPoint, waitForScene } from './app';
 
 const WAIT = { timeout: 20_000 } as const;
 
@@ -78,7 +80,7 @@ it('안개섬 등대마을: 첫인사를 닫고 벌목장을 지으면 주민이
   await openPanel(page, null);
   await expect.poll(async () => (await look(page)).pile, WAIT).toBeGreaterThan(6);
   const before = (await look(page)).wood;
-  await tapText(page, FOG_SCENE, '모두 거두기');
+  await tapText(page, FOG_SCENE, '거두기');
   await expect.poll(async () => (await look(page)).wood, WAIT).toBeGreaterThan(before);
 
   // 앱을 다시 열어도 마을이 남아 있고, 허브에는 등대 레벨이 적힌다.
@@ -119,9 +121,129 @@ it('안개섬 등대마을: 자란 마을의 섬과 창마다 글자가 가려�
     ['people', '알아서 맡기기'],
     ['lamp', '등불과 날씨'],
     ['quests', '오늘의 의뢰'],
+    ['dock', '선착장 9레벨'],
   ];
   for (const [kind, title] of panels) {
     await openPanel(page, kind);
     expect(await hiddenTexts(page, FOG_SCENE, { from: title }), title).toEqual([]);
   }
+});
+
+/** 탐험 화면의 안쪽. 화면 점검에서만 들여다본다. */
+interface VoyageInside {
+  kind: VoyageView['kind'];
+  picked: string | null;
+  draw(): void;
+  battle: { fight: { time: number; broken: number; over: string | null; allies: { skill: { left: number } | null }[]; foes: { big: { wind: number } | null }[] } } | null;
+}
+
+const pickTile = (page: Page, id: string): Promise<void> =>
+  page.evaluate(
+    ([key, tile]) => {
+      const { voyage } = window.__pocketArcade?.scene.getScene(key) as unknown as { voyage: VoyageInside };
+      voyage.picked = tile;
+      voyage.draw();
+    },
+    [FOG_SCENE, id] as const,
+  );
+
+const seeVoyage = (page: Page): Promise<{ kind: string | null; cleared: number; joined: number; shells: number; ready: boolean; broken: number }> =>
+  page.evaluate((key) => {
+    const { state, voyage } = window.__pocketArcade?.scene.getScene(key) as unknown as { state: Village; voyage: VoyageInside };
+    const fight = voyage.battle?.fight;
+    return {
+      kind: voyage.kind,
+      cleared: state.voyage.cleared.length,
+      joined: state.voyage.joined.length,
+      shells: state.shells,
+      ready: fight?.allies.some(({ skill }) => skill !== null && skill.left <= 0) ?? false,
+      broken: fight?.broken ?? 0,
+    };
+  }, FOG_SCENE);
+
+function sailingVillage(light: number, cleared: readonly string[]): Village {
+  const village = createVillage(Date.now());
+  for (const id of BUILDINGS) village.levels[id] = light;
+  village.people = housing(light);
+  village.stock = { wood: 500, fish: 900, stone: 900, oil: 50_000 };
+  village.voyage.cleared = [...cleared];
+  return village;
+}
+
+it('안개섬 등대마을: 탐험을 떠나 기술을 직접 눌러 싸우고, 이기면 안개가 걷힌다', async ({ page }) => {
+  await openApp(page);
+  const village = sailingVillage(5, ['1:6:1', '1:5:-0.5', '1:5:0.5']);
+  for (const id of ['haram', 'maru', 'nari'] as const) village.voyage.heroes[id].level = 13;
+  await seedVillage(page, village);
+  await startScene(page, FOG_SCENE);
+  await tapText(page, FOG_SCENE, '탐험');
+  await expect.poll(async () => (await seeVoyage(page)).kind, WAIT).toBe('map');
+  expect(await hiddenTexts(page, FOG_SCENE, { from: '등대섬 앞바다' }), '안개 지도').toEqual([]);
+  // 가시 복어는 힘을 모아 큰 공격을 한다.
+  await pickTile(page, '1:4:0');
+  await tapText(page, FOG_SCENE, '출발하기');
+  await expect.poll(async () => (await seeVoyage(page)).kind, WAIT).toBe('battle');
+  expect(await hiddenTexts(page, FOG_SCENE, { from: '물러나기' }), '전투').toEqual([]);
+
+  // 적이 힘을 모으고 기술이 찬 순간을 만들어, 버튼을 누르면 큰 공격이 끊기는지 본다.
+  await page.evaluate((key) => {
+    const { voyage } = window.__pocketArcade?.scene.getScene(key) as unknown as { voyage: VoyageInside };
+    for (const { skill } of voyage.battle?.fight.allies ?? []) if (skill) skill.left = 0;
+    const big = voyage.battle?.fight.foes.find((foe) => foe.big)?.big;
+    if (!big) throw new Error('힘을 모으는 짐승이 없다');
+    // 느린 기계에서도 누를 틈이 있게 힘을 모으는 시간을 늘린다.
+    big.wind = 30;
+  }, FOG_SCENE);
+  await tapText(page, FOG_SCENE, '새벽');
+  await expect.poll(async () => (await seeVoyage(page)).broken, WAIT).toBe(1);
+
+  await tapText(page, FOG_SCENE, '건너뛰기');
+  await expect.poll(() => textPoint(page, FOG_SCENE, '이겼어요!'), WAIT).not.toBeNull();
+  expect(await hiddenTexts(page, FOG_SCENE, { from: '이겼어요!' }), '이긴 뒤').toEqual([]);
+  expect((await seeVoyage(page)).cleared).toBe(4);
+  await tapText(page, FOG_SCENE, '좋아요');
+  await expect.poll(async () => (await seeVoyage(page)).kind, WAIT).toBe('map');
+  await tapAt(page, 21, 21);
+  await expect.poll(async () => (await seeVoyage(page)).kind, WAIT).toBeNull();
+  expect(await textPoint(page, FOG_SCENE, '거두기'), '마을로 돌아온다').not.toBeNull();
+});
+
+it('안개섬 등대마을: 상자와 이야기와 새 친구를 만나고 영웅을 키운다', async ({ page }) => {
+  await openApp(page);
+  await seedVillage(page, sailingVillage(5, ['1:6:1', '1:5:-0.5', '1:5:0.5']));
+  await startScene(page, FOG_SCENE, { voyage: { kind: 'map', picked: '1:6:-1', battle: null } });
+  await tapText(page, FOG_SCENE, '열기');
+  await expect.poll(() => textPoint(page, FOG_SCENE, '보물 상자를 열었어요'), WAIT).not.toBeNull();
+  expect(await hiddenTexts(page, FOG_SCENE, { from: '보물 상자를 열었어요' }), '상자').toEqual([]);
+  await tapText(page, FOG_SCENE, '좋아요');
+
+  await pickTile(page, '1:5:-1.5');
+  await tapText(page, FOG_SCENE, '살펴보기');
+  const story = TILES.find((tile) => tile.id === '1:5:-1.5');
+  if (story?.kind !== 'story') throw new Error('이야기 칸이 없다');
+  await expect.poll(() => textPoint(page, FOG_SCENE, story.choices[1].label), WAIT).not.toBeNull();
+  expect(await hiddenTexts(page, FOG_SCENE, { from: story.text }), '이야기').toEqual([]);
+  await tapText(page, FOG_SCENE, story.choices[1].label);
+  await expect.poll(() => textPoint(page, FOG_SCENE, story.choices[1].result), WAIT).not.toBeNull();
+  await tapText(page, FOG_SCENE, '좋아요');
+
+  await pickTile(page, '1:4:-1');
+  await tapText(page, FOG_SCENE, '불빛 따라가기');
+  await expect.poll(async () => (await seeVoyage(page)).joined, WAIT).toBe(4);
+  expect(await hiddenTexts(page, FOG_SCENE, { from: '도담이 함께해요!' }), '새 친구').toEqual([]);
+  await tapText(page, FOG_SCENE, '반가워요');
+
+  await tapText(page, FOG_SCENE, '떠도는 짐승 3번');
+  await expect.poll(() => textPoint(page, FOG_SCENE, '떠도는 안개 짐승'), WAIT).not.toBeNull();
+  expect(await hiddenTexts(page, FOG_SCENE, { from: '떠도는 안개 짐승' }), '떠도는 짐승').toEqual([]);
+  await tapText(page, FOG_SCENE, '닫기');
+
+  await tapText(page, FOG_SCENE, '영웅');
+  await expect.poll(async () => (await seeVoyage(page)).kind, WAIT).toBe('heroes');
+  expect(await hiddenTexts(page, FOG_SCENE, { from: '하람' }), '영웅들').toEqual([]);
+  await tapText(page, FOG_SCENE, '키우기');
+  await expect.poll(() => textPoint(page, FOG_SCENE, '2레벨 힘 110'), WAIT).not.toBeNull();
+  await tapText(page, FOG_SCENE, '하람');
+  await expect.poll(() => textPoint(page, FOG_SCENE, '등대지기 하람'), WAIT).not.toBeNull();
+  expect(await hiddenTexts(page, FOG_SCENE, { from: '등대지기 하람' }), '하람').toEqual([]);
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { rankDayOf, rankDayStart } from '../../online/protocol';
 import { play, REGULAR } from './bot';
+import { joinFirst } from './heroes';
 import { AWAY_SECONDS, BUILDINGS, FESTIVAL, JOBS, LIGHT_NEEDS, LIGHT_SECONDS, QUEST_SHELLS, QUESTS, RESOURCES, TOP_LEVEL, BUILDING } from './data';
 import {
   advance,
@@ -279,6 +280,8 @@ describe('일자리와 의뢰', () => {
 describe('저장된 값', () => {
   it('저장했다 읽으면 그대로다', () => {
     const village = grown(7);
+    // 선착장이 있는 마을에는 첫 영웅들이 있다.
+    joinFirst(village.voyage);
     build(village, 'light');
     catchUp(village, T + HOUR * 1000);
     expect(normalizeVillage(JSON.parse(JSON.stringify(village)))).toEqual(village);
@@ -318,14 +321,14 @@ describe('걸리는 날수', () => {
     const { reached, darkVisits } = play(REGULAR, 14);
     expect(reached[1] * 60).toBeLessThan(4);
     expect(reached[4]).toBeLessThan(1.1);
-    expect(reached[4]).toBeGreaterThan(0.5);
+    expect(reached[4]).toBeGreaterThan(0.4);
     expect(reached[9] / 24).toBeGreaterThan(2);
     expect(reached[9] / 24).toBeLessThan(4.5);
     expect(darkVisits).toBe(0);
   });
 
   it('하루 한 번, 잠깐만 들러도 막히지 않고 3주 안에 10레벨이 된다', () => {
-    const { reached } = play({ firstMinutes: 15, hours: [21], visitMinutes: 4, lamp: 'normal', careful: false }, 21);
+    const { reached } = play({ firstMinutes: 15, hours: [21], visitMinutes: 4, lamp: 'normal', careful: false, voyage: 'none' }, 21);
     expect(reached).toHaveLength(TOP_LEVEL);
   });
 });

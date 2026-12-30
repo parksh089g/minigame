@@ -1,0 +1,173 @@
+/**
+ * 영웅의 성장과 탐험 기록. 마을(rules.ts)이 이것을 품으므로 여기서는 마을을 알지 못한다.
+ */
+import { rankDayOf } from '../../online/protocol';
+import type { Cost } from './data';
+import {
+  BACK_MOST,
+  FIRST_HEROES,
+  FRONT_MOST,
+  GROW,
+  HERO,
+  HEROES,
+  HUNT,
+  ROLE,
+  TILES,
+  TOP_STAR,
+  TOWN_SKILL,
+  type HeroDef,
+  type HeroId,
+} from './hero-data';
+
+export interface HeroState {
+  level: number;
+  star: number;
+  shards: number;
+}
+
+export interface Voyage {
+  /** 함께하는 영웅. 아직 만나지 못했어도 조각은 모일 수 있어서 따로 적는다. */
+  joined: HeroId[];
+  heroes: Record<HeroId, HeroState>;
+  /** 탐험에 나서는 영웅 */
+  party: HeroId[];
+  /** 안개를 걷은 칸 */
+  cleared: string[];
+  /** 떠도는 안개 짐승과 겨룬 날과 이긴 횟수 */
+  hunts: { day: number; won: number };
+}
+
+export const createVoyage = (): Voyage => ({
+  joined: [],
+  heroes: Object.fromEntries(HEROES.map((id) => [id, { level: 1, star: 1, shards: 0 }])) as Record<HeroId, HeroState>,
+  party: [],
+  cleared: [],
+  hunts: { day: 0, won: 0 },
+});
+
+// ───────── 능력 ─────────
+
+/** 레벨과 별이 체력과 공격에 곱해지는 값 */
+export const growthOf = ({ level, star }: Pick<HeroState, 'level' | 'star'>): number => GROW.level ** (level - 1) * (1 + GROW.star * (star - 1));
+
+export function statsOf(id: HeroId, state: Pick<HeroState, 'level' | 'star'>): { hp: number; attack: number; every: number } {
+  const role = ROLE[HERO[id].role];
+  const grown = growthOf(state);
+  return { hp: role.hp * grown, attack: role.attack * grown, every: role.every };
+}
+
+/** 영웅 한 명의 힘. 1레벨 별 하나가 100이다. */
+export const heroPower = (state: Pick<HeroState, 'level' | 'star'>): number => Math.round(100 * growthOf(state));
+export const partyPower = (voyage: Voyage): number => voyage.party.reduce((sum, id) => sum + heroPower(voyage.heroes[id]), 0);
+
+// ───────── 레벨과 별 ─────────
+
+export const levelCap = (dock: number): number => dock * GROW.capEach;
+
+/** level에서 한 레벨 올리는 값 */
+export function levelCost(level: number): Cost {
+  const grown = GROW.costGrowth ** (level - 1);
+  const tidy = (value: number): number => {
+    const unit = value >= 10_000 ? 500 : value >= 1_000 ? 50 : value >= 100 ? 5 : 1;
+    return Math.round(value / unit) * unit;
+  };
+  return level + 1 >= GROW.stoneFrom ? { fish: tidy(GROW.cost.fish * grown), stone: tidy(GROW.cost.stone * grown) } : { fish: tidy(GROW.cost.fish * grown) };
+}
+
+/** 별을 하나 더 다는 데 드는 조각. 다 달았으면 null */
+export const starCost = (star: number): number | null => GROW.shards[star - 1] ?? null;
+
+export function canStar(state: HeroState): boolean {
+  const need = starCost(state.star);
+  return need !== null && state.shards >= need;
+}
+
+export function raiseStar(voyage: Voyage, id: HeroId): boolean {
+  const hero = voyage.heroes[id];
+  const need = starCost(hero.star);
+  if (!voyage.joined.includes(id) || need === null || hero.shards < need) return false;
+  hero.shards -= need;
+  hero.star += 1;
+  return true;
+}
+
+// ───────── 함께하기와 편성 ─────────
+
+const isFront = (id: HeroId): boolean => HERO[id].role === 'shield';
+const rowRoom = (party: readonly HeroId[], id: HeroId): boolean =>
+  party.filter((other) => isFront(other) === isFront(id)).length < (isFront(id) ? FRONT_MOST : BACK_MOST);
+
+/** 영웅이 함께한다. 자리가 있으면 바로 편성에 넣는다. */
+export function join(voyage: Voyage, id: HeroId): void {
+  if (voyage.joined.includes(id)) return;
+  voyage.joined.push(id);
+  if (rowRoom(voyage.party, id)) voyage.party.push(id);
+}
+
+export function joinFirst(voyage: Voyage): void {
+  for (const id of FIRST_HEROES) join(voyage, id);
+}
+
+export type PartyBlock = 'full' | 'last';
+
+/** 편성에 넣거나 뺀다. 못 하면 까닭을 돌려준다. */
+export function toggleParty(voyage: Voyage, id: HeroId): PartyBlock | null {
+  if (voyage.party.includes(id)) {
+    if (voyage.party.length === 1) return 'last';
+    voyage.party = voyage.party.filter((other) => other !== id);
+    return null;
+  }
+  if (!voyage.joined.includes(id) || !rowRoom(voyage.party, id)) return 'full';
+  voyage.party.push(id);
+  return null;
+}
+
+// ───────── 마을 특기 ─────────
+
+export const townSkill = ({ level, star }: Pick<HeroState, 'level' | 'star'>): number =>
+  Math.min(TOWN_SKILL.most, TOWN_SKILL.base + TOWN_SKILL.level * (level - 1) + TOWN_SKILL.star * (star - 1));
+
+/** 그 일터(또는 등대)를 돕는 영웅의 특기를 더한 비율. 없으면 0 */
+export function townBonus(voyage: Voyage, town: HeroDef['town']): number {
+  return voyage.joined.reduce((sum, id) => (HERO[id].town === town ? sum + townSkill(voyage.heroes[id]) : sum), 0);
+}
+
+// ───────── 떠도는 안개 짐승 ─────────
+
+export const huntsLeft = (voyage: Voyage, now: number): number => {
+  const day = rankDayOf(now);
+  // 시계가 뒤로 갔으면 이미 센 날로 친다.
+  return day > voyage.hunts.day ? HUNT.aDay : Math.max(0, HUNT.aDay - voyage.hunts.won);
+};
+
+// ───────── 저장된 값 다듬기 ─────────
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const whole = (value: unknown, least: number, most: number): number =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.floor(Math.min(most, Math.max(least, value))) : least;
+
+/** 저장된 탐험 기록을 다듬는다. 2단계 전의 저장에는 아예 없으므로 그때는 처음 상태다. dock은 선착장 레벨이다. */
+export function normalizeVoyage(raw: unknown, dock: number, today: number): Voyage {
+  const voyage = createVoyage();
+  if (dock < 1) return voyage;
+  joinFirst(voyage);
+  if (!isObject(raw)) return voyage;
+  const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+  const cleared = new Set(list(raw.cleared));
+  voyage.cleared = TILES.filter((tile) => tile.kind !== 'home' && cleared.has(tile.id)).map((tile) => tile.id);
+  // 만난 영웅은 걷은 칸을 따른다. 칸은 걷었는데 영웅이 없는 저장이 생기지 않는다.
+  for (const tile of TILES) if (tile.kind === 'friend' && voyage.cleared.includes(tile.id)) join(voyage, tile.hero);
+  const heroes = isObject(raw.heroes) ? raw.heroes : {};
+  for (const id of HEROES) {
+    const hero = heroes[id];
+    if (!isObject(hero)) continue;
+    voyage.heroes[id] = { level: whole(hero.level, 1, levelCap(dock)), star: whole(hero.star, 1, TOP_STAR), shards: whole(hero.shards, 0, 1e6) };
+  }
+  const wanted = list(raw.party);
+  const party: HeroId[] = [];
+  for (const id of HEROES) if (wanted.includes(id) && voyage.joined.includes(id) && rowRoom(party, id)) party.push(id);
+  if (party.length > 0) voyage.party = party;
+  const hunts = isObject(raw.hunts) ? raw.hunts : {};
+  voyage.hunts = { day: whole(hunts.day, 0, today), won: whole(hunts.won, 0, HUNT.aDay) };
+  return voyage;
+}

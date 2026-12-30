@@ -483,7 +483,7 @@ export const GAMES: readonly MiniGameInfo[] = [
     ongoing: true,
     // 평판의 천 자리가 등대 레벨이다.
     recordLabel: (best) => `등대 ${Math.floor(best / 1000)}레벨`,
-    steady: '빛을 키워 섬마을을 가꿔요',
+    steady: '섬마을을 가꾸고 안개를 걷어요',
   },
 ];
 
