@@ -123,6 +123,8 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
   // 새싹 컴퍼니는 출시 한 번이 한 판이고, 평판이 최고 기록으로 남는다.
   { id: 'company-release-1', group: 'play', title: '첫 출시', description: '새싹 컴퍼니 첫 출시', goal: 1, reward: 10, measure: playedOf('sprout-company') },
   { id: 'company-release-30', group: 'play', title: '부지런한 회사', description: '새싹 컴퍼니 출시 30번', goal: 30, reward: 40, measure: playedOf('sprout-company') },
+  // 안개섬 등대마을은 공사 하나가 한 판이고, 평판의 천 자리가 등대 레벨이다.
+  { id: 'fog-build-30', group: 'play', title: '섬마을 목수', description: '등대마을 공사 30번', goal: 30, reward: 30, measure: playedOf('fog-harbor') },
   // 퍼즐 단계 모드. 깬 단계는 줄어들지 않으므로 한 번 달성하면 그대로 남는다.
   { id: 'stage-first', group: 'play', title: '첫 단계', description: '퍼즐 단계 하나 깨기', goal: 1, reward: 5, measure: stages },
   { id: 'stage-variety', group: 'play', title: '단계 맛보기', description: '세 게임에서 단계 깨기', goal: 3, reward: 15, measure: (stats) => stats.stageGames },
@@ -185,6 +187,8 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
   { id: 'company-200', group: 'score', title: '소문난 회사', description: '새싹 컴퍼니 평판 200', goal: 200, reward: 20, measure: bestOf('sprout-company') },
   { id: 'company-1000', group: 'score', title: '이름난 회사', description: '새싹 컴퍼니 평판 1000', goal: 1000, reward: 50, measure: bestOf('sprout-company') },
   { id: 'company-5000', group: 'score', title: '사옥의 주인', description: '새싹 컴퍼니 평판 5000', goal: 5000, reward: 80, measure: bestOf('sprout-company') },
+  { id: 'fog-light-5', group: 'score', title: '안개를 걷은 빛', description: '안개섬 등대 5레벨', goal: 5000, reward: 30, measure: bestOf('fog-harbor') },
+  { id: 'fog-light-10', group: 'score', title: '첫 바다의 등대', description: '안개섬 등대 10레벨', goal: 10000, reward: 80, measure: bestOf('fog-harbor') },
 
   { id: 'daily-1', group: 'daily', title: '오늘도 도전', description: '오늘의 도전 한 번 달성', goal: 1, reward: 10, measure: (stats) => stats.dailyCleared },
   { id: 'daily-streak-3', group: 'daily', title: '사흘 연속', description: '도전 3일 연속 달성', goal: 3, reward: 30, measure: (stats) => stats.bestStreak },

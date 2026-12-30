@@ -220,10 +220,13 @@ it('허브: 꾸준히 하는 게임과 짧게 즐기는 게임이 탭으로 나�
   const shrunk = async (labels: readonly string[]): Promise<string[]> =>
     (await hubTexts(page)).filter((item) => labels.includes(item.text) && item.scale < 0.999).map((item) => item.text);
   const tabLabels = Object.values(HUB_GROUP_LABEL);
+  // 가장 작은 휴대폰 화면(320×568)에는 꾸준히 하는 게임이 두 쪽으로 나뉘고, 흔한 화면(390×844)에는 한 쪽에 다 보인다.
+  const phonePages = (page.viewportSize()?.height ?? 0) < 600 ? 2 : 1;
 
   // 처음 여는 허브(해 본 게임이 없다)는 꾸준히 하는 게임을 보여 준다.
   await openApp(page);
-  await expect.poll(async () => (await shownTitles(steady)).sort(), WAIT).toEqual(titles(steady));
+  if (phonePages === 1) await expect.poll(async () => (await shownTitles(steady)).sort(), WAIT).toEqual(titles(steady));
+  else await expect.poll(async () => (await shownTitles(steady)).length, WAIT).toBeGreaterThanOrEqual(4);
   expect(await shownTitles(quick), '짧게 즐기는 게임은 다른 탭에 있다').toEqual([]);
   expect(await hiddenTexts(page, SCENE.hub), '처음 여는 허브').toEqual([]);
 
@@ -263,7 +266,7 @@ it('허브: 꾸준히 하는 게임과 짧게 즐기는 게임이 탭으로 나�
     }
     expect([...seen].sort(), `${where}: 짧게 즐기는 게임이 모두 한 번씩 나와야 한다`).toEqual(titles(quick));
   };
-  // 꾸준히 하는 게임: 휴대폰에서는 한 쪽에 모두 보이고, 가장 짧은 화면에서는 두 쪽까지 나뉜다.
+  // 꾸준히 하는 게임: 휴대폰에서는 한 쪽에 모두 보이고(가장 작은 휴대폰은 두 쪽), 가장 짧은 화면에서는 두 쪽까지 나뉜다.
   // 어느 쪽에서든 한 줄 소개와 기록 자리의 글(오늘 할 일 포함)이 서로 가리지 않는다.
   const checkSteady = async (where: string, pages: number): Promise<void> => {
     await tapText(page, SCENE.hub, HUB_GROUP_LABEL.steady);
@@ -289,14 +292,15 @@ it('허브: 꾸준히 하는 게임과 짧게 즐기는 게임이 탭으로 나�
     expect([...seen].sort(), `${where}: 꾸준히 하는 게임이 모두 한 번씩 나와야 한다`).toEqual(titles(steady));
   };
   await walkQuick('휴대폰');
-  await checkSteady('휴대폰', 1);
+  await checkSteady('휴대폰', phonePages);
+  const lastSteady = (await shownTitles(steady)).sort();
 
   // 옆으로 밀면 갈래를 넘나든다: 꾸준히 하는 게임에서 왼쪽으로 밀면 짧게 즐기는 게임의 첫 쪽, 거기서 오른쪽으로 밀면 되돌아온다.
   await swipeHub(page, 1);
   await expect.poll(() => textPoint(page, SCENE.hub, '퍼즐 단계'), { ...WAIT, message: '밀어서 짧게 즐기는 게임으로' }).not.toBeNull();
   await page.waitForTimeout(200);
   await swipeHub(page, -1);
-  await expect.poll(async () => (await shownTitles(steady)).sort(), { ...WAIT, message: '밀어서 꾸준히 하는 게임으로' }).toEqual(titles(steady));
+  await expect.poll(async () => (await shownTitles(steady)).sort(), { ...WAIT, message: '밀어서 꾸준히 하는 게임으로' }).toEqual(lastSteady);
 
   // 태블릿처럼 가로로 넓은 화면은 논리 높이가 가장 짧다(400). 카드를 조금 낮춰 놓는 그 화면에서도 두 탭을 다시 본다.
   await page.setViewportSize({ width: 768, height: 1024 });

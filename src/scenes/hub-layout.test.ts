@@ -27,8 +27,8 @@ describe('허브의 목록 놓기', () => {
     }
   });
 
-  it('꾸준히 하는 게임은 점검하는 가장 작은 휴대폰 화면(320×568)부터 한 쪽에 다 보인다', () => {
-    for (const height of HEIGHTS.filter((item) => item >= 426)) {
+  it('꾸준히 하는 게임은 흔한 휴대폰 화면(390×844)부터 한 쪽에 다 보인다', () => {
+    for (const height of HEIGHTS.filter((item) => item >= 519)) {
       const list = steadyList(STEADY, roomAt(height), PAGER);
       expect(list.pages, `높이 ${height}`).toBe(1);
       expect(list.rows, `높이 ${height}`).toBe(STEADY);
@@ -38,10 +38,12 @@ describe('허브의 목록 놓기', () => {
   });
 
   it('그보다 짧은 화면에서는 두 쪽을 넘지 않고, 첫 쪽에 네 개는 보인다', () => {
-    const list = steadyList(STEADY, roomAt(MIN_GAME_HEIGHT), PAGER);
-    expect(list.pages).toBeLessThanOrEqual(2);
-    expect(list.rows).toBeGreaterThanOrEqual(4);
-    expect(list.rows * list.pages).toBeGreaterThanOrEqual(STEADY);
+    for (const height of [MIN_GAME_HEIGHT, 426]) {
+      const list = steadyList(STEADY, roomAt(height), PAGER);
+      expect(list.pages, `높이 ${height}`).toBeLessThanOrEqual(2);
+      expect(list.rows, `높이 ${height}`).toBeGreaterThanOrEqual(4);
+      expect(list.rows * list.pages, `높이 ${height}`).toBeGreaterThanOrEqual(STEADY);
+    }
   });
 
   it('꾸준히 하는 게임의 카드는 자리가 남는 만큼 커지고, 정한 높이보다 더 커지지는 않는다', () => {
