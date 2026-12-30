@@ -6,7 +6,7 @@ import './app-globals';
 import { expect, type Page } from '@playwright/test';
 import { SCENE } from '../src/config';
 import { DRAGON_SCENE } from '../src/games/dragon-flock/data';
-import { hiddenTexts, it, openApp, startScene, tapText, textPoint, waitForScene } from './app';
+import { hiddenTexts, it, openApp, startScene, tapAt, tapText, textPoint, waitForScene } from './app';
 
 const WAIT = { timeout: 20_000 } as const;
 
@@ -25,6 +25,42 @@ const look = (page: Page): Promise<{ phase: string; x: number; z: number }> =>
 const openLobby = async (page: Page): Promise<void> => {
   await startScene(page, DRAGON_SCENE);
   await expect.poll(async () => (await look(page)).phase, WAIT).toBe('lobby');
+};
+
+/** 저장을 바꿔 적는다. 앱을 다시 열어야 읽힌다. */
+const writeSave = (page: Page, meta: object): Promise<void> =>
+  page.evaluate(
+    (value) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open('pocket-arcade-dragon');
+        open.onupgradeneeded = () => open.result.createObjectStore('kv');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const work = open.result.transaction('kv', 'readwrite');
+          work.objectStore('kv').put(value, 'meta');
+          work.oncomplete = () => {
+            open.result.close();
+            resolve();
+          };
+        };
+      }),
+    meta,
+  );
+
+/** 지역을 넘기는 화살표를 누른다. */
+const tapArrow = async (page: Page, icon: 'icon-prev' | 'icon-play'): Promise<void> => {
+  const at = await page.evaluate(
+    ([key, texture]) => {
+      const found = window.__pocketArcade?.scene.getScene(key).children.list.find((item) => {
+        const image = item as Phaser.GameObjects.Image;
+        return item.type === 'Image' && image.texture.key === texture && image.visible;
+      }) as Phaser.GameObjects.Image | undefined;
+      return found ? { x: found.x, y: found.y } : null;
+    },
+    [DRAGON_SCENE, icon] as const,
+  );
+  if (!at) throw new Error(`화살표가 없다: ${icon}`);
+  await tapAt(page, at.x, at.y);
 };
 
 it('아기 용 비행대: 3D 화면이 뜨고, 끌면 비행대가 따라오고, 깨면 하늘섬이 되살아나고 다음 단계가 열린다', async ({ page }) => {
@@ -78,22 +114,7 @@ it('아기 용 비행대: 3D 화면이 뜨고, 끌면 비행대가 따라오고,
 
 it('아기 용 비행대: 4단계를 깬 저장이면 끝없는 비행이 열리고, 허브 카드가 하늘섬을 바로 연다', async ({ page }) => {
   await openApp(page);
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve, reject) => {
-        const open = indexedDB.open('pocket-arcade-dragon');
-        open.onupgradeneeded = () => open.result.createObjectStore('kv');
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const work = open.result.transaction('kv', 'readwrite');
-          work.objectStore('kv').put({ stars: [3, 3, 2, 1], candy: 500, nests: { fire: 5 }, endless: 7 }, 'meta');
-          work.oncomplete = () => {
-            open.result.close();
-            resolve();
-          };
-        };
-      }),
-  );
+  await writeSave(page, { stars: [3, 3, 2, 1], candy: 500, nests: { fire: 5 }, endless: 7 });
   await openApp(page);
   await tapText(page, SCENE.hub, '아기 용 비행대');
   await waitForScene(page, DRAGON_SCENE);
@@ -118,6 +139,40 @@ it('아기 용 비행대: 4단계를 깬 저장이면 끝없는 비행이 열리
   }, DRAGON_SCENE);
   await waitForScene(page, SCENE.result);
   expect(await hiddenTexts(page, SCENE.result), '끝없는 비행의 결과').toEqual([]);
+});
+
+it('아기 용 비행대: 첫 지역을 다 깬 저장이면 서리 하늘이 열리고, 하늘섬과 준비 화면에서 지역을 넘겨 본다', async ({ page }) => {
+  await openApp(page);
+  await writeSave(page, { stars: [3, 3, 2, 1, 1, 1, 2, 1, 1], candy: 200, nests: { fire: 5 }, endless: 7, homes: [1, 1, 1, 1, 1, 1, 1, 1], seen: 8 });
+  await openApp(page);
+  await openLobby(page);
+  await page.waitForTimeout(400);
+  expect(await textPoint(page, DRAGON_SCENE, '10단계 출발!'), '열린 단계 가운데 가장 앞선 단계').not.toBeNull();
+  expect(await hiddenTexts(page, DRAGON_SCENE), '서리 하늘의 준비 화면').toEqual([]);
+
+  // 왼쪽 화살표로 첫 지역, 오른쪽 화살표로 다시 서리 하늘
+  await tapArrow(page, 'icon-prev');
+  await expect.poll(() => textPoint(page, DRAGON_SCENE, '8단계 출발!'), WAIT).not.toBeNull();
+  expect(await hiddenTexts(page, DRAGON_SCENE), '먹구름 하늘의 준비 화면').toEqual([]);
+  await tapArrow(page, 'icon-play');
+  await expect.poll(() => textPoint(page, DRAGON_SCENE, '10단계 출발!'), WAIT).not.toBeNull();
+
+  // 새로 되찾은 섬이 있는 지역부터 보이고, 집을 고치면 새 주민이 온다.
+  await tapText(page, DRAGON_SCENE, '하늘섬');
+  await expect.poll(async () => (await look(page)).phase, WAIT).toBe('isle');
+  await expect.poll(() => textPoint(page, DRAGON_SCENE, '고치기 170'), { ...WAIT, message: '되살아난 아홉째 섬' }).not.toBeNull();
+  expect(await hiddenTexts(page, DRAGON_SCENE), '서리 하늘의 하늘섬').toEqual([]);
+  await tapText(page, DRAGON_SCENE, '고치기 170');
+  await expect.poll(() => textPoint(page, DRAGON_SCENE, '북극곰 설이'), { ...WAIT, message: '돌아온 주민' }).not.toBeNull();
+  await tapArrow(page, 'icon-prev');
+  await expect.poll(() => textPoint(page, DRAGON_SCENE, '토끼 토리'), { ...WAIT, message: '첫 지역의 주민' }).not.toBeNull();
+  expect(await hiddenTexts(page, DRAGON_SCENE), '먹구름 하늘의 하늘섬').toEqual([]);
+
+  await openLobby(page);
+  await page.waitForTimeout(400);
+  await tapText(page, DRAGON_SCENE, '10단계 출발!');
+  await expect.poll(async () => (await look(page)).phase, WAIT).toBe('run');
+  expect(await hiddenTexts(page, DRAGON_SCENE), '서리 하늘을 나는 동안').toEqual([]);
 });
 
 it('아기 용 비행대: 3D를 못 쓰는 기기에서는 알려 주고 돌아갈 수 있다', async ({ page }) => {

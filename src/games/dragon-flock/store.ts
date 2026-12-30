@@ -5,7 +5,7 @@
  */
 import { createStore, get, set, type UseStore } from 'idb-keyval';
 import { registerSavePart } from '../../core/bundle';
-import { DRAGON_GAME_ID, ENDLESS_OPEN, NEST_MAX, NESTS, NO_NESTS, homeCost, nestCost, STAGES, type Nest } from './data';
+import { DRAGON_GAME_ID, ENDLESS_OPEN, NEST_MAX, NEST_MORE, NESTS, NO_NESTS, homeCost, nestCost, REGION_SIZE, STAGES, type Nest } from './data';
 
 export interface DragonMeta {
   /** 단계마다 받은 가장 많은 별(0이면 아직 깨지 못함). 첫 칸이 1단계다. */
@@ -44,7 +44,7 @@ export function normalizeMeta(raw: unknown): DragonMeta {
   meta.candy = countOf(from.candy, 999_999);
   meta.endless = countOf(from.endless, 9_999);
   if (typeof from.nests === 'object' && from.nests !== null) {
-    for (const nest of NESTS) meta.nests[nest] = countOf((from.nests as Record<string, unknown>)[nest], NEST_MAX);
+    for (const nest of NESTS) meta.nests[nest] = countOf((from.nests as Record<string, unknown>)[nest], nestMax(meta));
   }
   const revived = clearedCount(meta);
   // 먹구름이 덮인 섬의 집은 고칠 수 없다.
@@ -93,9 +93,14 @@ export function endlessOpen(meta: DragonMeta): boolean {
   return meta.stars[ENDLESS_OPEN - 1] > 0;
 }
 
+/** 건물을 올릴 수 있는 끝. 첫 지역을 다 깨면 더 높아진다. */
+export function nestMax(meta: DragonMeta): number {
+  return NEST_MAX + (clearedCount(meta) >= REGION_SIZE ? NEST_MORE : 0);
+}
+
 export function canBuy(meta: DragonMeta, nest: Nest): boolean {
   const level = meta.nests[nest];
-  return level < NEST_MAX && meta.candy >= nestCost(level + 1);
+  return level < nestMax(meta) && meta.candy >= nestCost(level + 1);
 }
 
 /** 건물을 한 레벨 올린다. 별사탕이 모자라거나 다 올렸으면 그대로다. */

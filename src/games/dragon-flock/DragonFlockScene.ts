@@ -19,13 +19,16 @@ import {
   PERK_NAME,
   PERKS,
   RAINBOW,
+  REGION_SIZE,
+  REGIONS,
+  regionOf,
   STAGES,
   WAVE_COUNTER,
   WAVE_LABEL,
   type Kind,
 } from './data';
 import { drawBar, drawCandy, drawKindIcon, drawStar } from './icons';
-import { BOSS_SONG, SKY_SONG } from './music';
+import { BOSS_SONG, FROST_SONG, SKY_SONG } from './music';
 import {
   candyOf,
   createEndless,
@@ -41,7 +44,7 @@ import {
   type RunState,
   type SimEvent,
 } from './sim';
-import { buildIsle, isleLayout } from './isle';
+import { buildIsle, firstRegion, isleLayout } from './isle';
 import { canBuy, dragonStore, endlessOpen, openStage, residentsOf, villageReady, withStars } from './store';
 import { AWAY, QUALITY, QualityWatch } from './quality';
 import type { View3d } from './view3d';
@@ -71,6 +74,11 @@ let shared: View3d | null = null;
 /** 한 번 내린 화질은 앱을 닫을 때까지 쓴다. */
 const quality = new QualityWatch();
 
+function bossName(state: RunState): string {
+  const region = REGIONS[regionOf(state.stage)];
+  return state.def.boss.king ? region.king : region.boss;
+}
+
 /**
  * 아기 용 비행대: 아기 용 떼를 이끌고 하늘길을 날며 관문에서 용을 모으고, 끝에서 먹구름 대장을 걷어 내는 3D 게임.
  * 규칙은 sim.ts, 3D 그림은 view3d.ts가 맡고, 이 씬은 준비 화면, 조작, HUD와 앱의 나머지를 잇는다.
@@ -83,6 +91,8 @@ export class DragonFlockScene extends MiniGameScene {
   run: RunState | null = null;
   private view: View3d | null = null;
   private stage = 1;
+  /** 준비 화면과 하늘섬에서 보고 있는 지역 */
+  private region = 0;
   /** 방금 끝난 판의 뒤에 이어질 것. 결과 화면의 버튼이 쓴다. */
   private after: { start: DragonStart; label?: string } | null = null;
   private gate = new StartGate();
@@ -151,7 +161,8 @@ export class DragonFlockScene extends MiniGameScene {
         this.fitView();
         const open = openStage(dragonStore.data);
         this.stage = Math.max(1, Math.min(open, data.stage ?? open));
-        music.play(SKY_SONG, { resume: true });
+        this.region = regionOf(this.stage);
+        music.play(regionOf(this.stage) === 1 ? FROST_SONG : SKY_SONG, { resume: true });
         if (data.village === 'nests') this.openVillage();
         else if (data.village) this.openIsle();
         else {
@@ -234,11 +245,12 @@ export class DragonFlockScene extends MiniGameScene {
   }
 
   /** 하늘섬. 되찾은 섬을 보고, 집을 고치고, 바로 다음 단계로 떠난다. */
-  private openIsle(): void {
+  private openIsle(region = firstRegion(this.region)): void {
     const view = this.view;
     if (!view) return;
     this.clearLobby();
     this.phase = 'isle';
+    this.region = region;
     view.reset(this.stage);
     const { height } = this.scale;
     const keep = <T extends { destroy(): void }>(item: T): T => {
@@ -273,7 +285,38 @@ export class DragonFlockScene extends MiniGameScene {
         onTap: () => this.startRun(),
       }).setDepth(DEPTH.hud),
     );
-    buildIsle(this, view.isle, DEPTH.hud, keep, draw);
+    buildIsle(this, view.isle(region), region, DEPTH.hud, keep, draw);
+    this.addRegionArrows(keep, 40, (next) => this.openIsle(next));
+  }
+
+  /** 옆 지역으로 넘기는 두 화살표. 갈 곳이 없는 쪽은 놓지 않는다. */
+  private addRegionArrows(keep: <T extends { destroy(): void }>(item: T) => T, y: number, onMove: (region: number) => void): void {
+    const arrow = (step: number): void => {
+      const next = this.region + step;
+      if (next < 0 || next >= REGIONS.length) return;
+      keep(
+        new PixelButton(this, {
+          x: step < 0 ? 12 : GAME_WIDTH - 12 - 30,
+          y,
+          width: 30,
+          height: 24,
+          hitPadding: 6,
+          icon: step < 0 ? 'icon-prev' : 'icon-play',
+          onTap: () => onMove(next),
+        }).setDepth(DEPTH.hud),
+      );
+    };
+    arrow(-1);
+    arrow(1);
+  }
+
+  /** 준비 화면에서 다른 지역을 본다. 열린 단계가 있으면 그 가운데 가장 앞선 단계를 고른다. */
+  private showRegion(region: number): void {
+    this.region = region;
+    const open = openStage(dragonStore.data);
+    const first = region * REGION_SIZE + 1;
+    if (open >= first) this.stage = Math.min(open, first + REGION_SIZE - 1);
+    this.openLobby();
   }
 
   /** 용 마을. 준비 화면의 하늘은 그대로 두고 위의 것만 바꾼다. */
@@ -293,7 +336,7 @@ export class DragonFlockScene extends MiniGameScene {
   private openLobby(): void {
     this.clearLobby();
     this.phase = 'lobby';
-    this.view?.reset(this.stage);
+    this.view?.reset(this.region * REGION_SIZE + 1);
     const { height } = this.scale;
     const keep = <T extends { destroy(): void }>(item: T): T => {
       this.lobby.push(item);
@@ -347,9 +390,12 @@ export class DragonFlockScene extends MiniGameScene {
         stroke: THEME_CSS.white,
       }).setDepth(DEPTH.hud),
     );
-    const labels = STAGES.map((_, i) => {
-      const x = left + (i % 4) * (cell.width + cell.gap);
-      const y = top + Math.floor(i / 4) * (cell.height + 9);
+    const first = this.region * REGION_SIZE;
+    this.addRegionArrows(keep, top - 27, (next) => this.showRegion(next));
+    const labels = STAGES.slice(first, first + REGION_SIZE).map((_, k) => {
+      const i = first + k;
+      const x = left + (k % 4) * (cell.width + cell.gap);
+      const y = top + Math.floor(k / 4) * (cell.height + 9);
       const locked = i + 1 > open;
       const label = keep(
         addText(this, x + cell.width / 2, y + (locked ? cell.height / 2 : 14), String(i + 1), {
@@ -373,8 +419,10 @@ export class DragonFlockScene extends MiniGameScene {
     });
     const draw = (): void => {
       card.clear();
-      preview.setText(`용 ${STAGES[this.stage - 1].stars[1]}마리로 깨면 별 셋`);
-      labels.forEach(({ x, y, locked }, i) => {
+      const { name } = REGIONS[this.region];
+      preview.setText(open > first ? `${name}, 별 셋은 ${STAGES[this.stage - 1].stars[1]}마리` : `${name}, ${first}단계를 깨면 열려요`);
+      labels.forEach(({ x, y, locked }, k) => {
+        const i = first + k;
         const picked = this.stage === i + 1;
         drawPanel(card, x, y, cell.width, cell.height, {
           fill: locked ? THEME.dim : picked ? THEME.butter : THEME.card,
@@ -446,7 +494,7 @@ export class DragonFlockScene extends MiniGameScene {
     this.sawRainbow = false;
     // 준비 화면과 판은 그리는 양이 달라서, 화질을 내린 효과는 같은 화면 안에서만 견준다.
     quality.restart();
-    this.view?.reset(this.stage);
+    this.view?.reset(endless ? 1 : this.stage);
     this.buildHud();
     const { height } = this.scale;
     this.hint = [
@@ -500,7 +548,7 @@ export class DragonFlockScene extends MiniGameScene {
     const boss = state.boss;
     const ratio = boss ? boss.hp / boss.max : state.endless ? progressOf(state) : Math.min(1, state.z / state.bossAt);
     drawBar(this.bar, 50, 34, GAME_WIDTH - 100, 8, ratio, boss ? THEME.coral : THEME.gold);
-    this.title.setText(boss ? (boss.king ? '먹구름 대왕' : '큰 먹구름') : state.endless ? `${segmentsOf(state) + 1}번째 구간` : `${state.stage}단계`);
+    this.title.setText(boss ? bossName(state) : state.endless ? `${segmentsOf(state) + 1}번째 구간` : `${state.stage}단계`);
 
     const index = state.gates.findIndex((row) => !row.passed && row.z - state.z < 52);
     if (index !== this.next.row) {
@@ -591,13 +639,13 @@ export class DragonFlockScene extends MiniGameScene {
     music.tick();
     if (this.phase === 'isle') {
       this.lobbyTime += dt;
-      view.renderIsle(this.lobbyTime, dt, isleLayout(this.scale.height), 0);
+      view.renderIsle(this.lobbyTime, dt, isleLayout(this.scale.height), this.region);
       this.showView();
       return;
     }
     if (this.phase === 'lobby' || this.phase === 'village') {
       this.lobbyTime += dt;
-      view.renderLobby(this.lobbyTime, this.stage);
+      view.renderLobby(this.lobbyTime, this.phase === 'lobby' && regionOf(this.stage) !== this.region ? this.region * REGION_SIZE + 1 : this.stage);
       this.showView();
       return;
     }
@@ -619,8 +667,8 @@ export class DragonFlockScene extends MiniGameScene {
       view.react(state, events);
       this.react(state, events);
     }
-    // 끝없는 비행에서는 세 구간마다 하늘빛이 바뀐다.
-    if (state.endless) view.setSky(Math.floor(segmentsOf(state) / 3) % 3);
+    // 끝없는 비행에서는 세 구간마다 하늘빛이 바뀌고, 두 지역의 하늘을 차례로 지난다.
+    if (state.endless) view.setSky(Math.floor(segmentsOf(state) / 3));
     view.render(state, dt);
     this.showView();
     this.drawHud(state);
@@ -665,6 +713,8 @@ export class DragonFlockScene extends MiniGameScene {
         if (this.time.now - this.popSoundAt < 70) continue;
         this.popSoundAt = this.time.now;
         sfx.pop();
+      } else if (event.type === 'wall') {
+        sfx.whoosh();
       } else if (event.type === 'strike') {
         sfx.sizzle();
       } else if (event.type === 'rainbow') {
@@ -676,7 +726,7 @@ export class DragonFlockScene extends MiniGameScene {
       } else if (event.type === 'boss') {
         sfx.whoosh();
         music.play(BOSS_SONG);
-        showBanner(this, height * 0.2, state.def.boss.king ? '먹구름 대왕!' : '큰 먹구름!', THEME_CSS.bad, 1200, DEPTH.banner, FONT_SIZE.large);
+        showBanner(this, height * 0.2, `${bossName(state)}!`, THEME_CSS.bad, 1200, DEPTH.banner, FONT_SIZE.large);
       }
     }
   }

@@ -37,6 +37,37 @@ export const SKY_SONG: Song = {
   drumVolume: 0.3,
 };
 
+/** 서리 하늘: 오르골 같은 맑은 가락. 화음은 Dm, B♭, F, C로 돌고, 하늘길보다 느긋하다. */
+export const FROST_SONG: Song = {
+  bpm: 100,
+  bars: 8,
+  voices: [
+    {
+      wave: 'triangle',
+      volume: 0.22,
+      gate: 0.6,
+      bars: ['d3 . a3 . f3 . a3 . d3 . a3 . f3 . a3 .', 'a#2 . f3 . d3 . f3 . a#2 . f3 . d3 . f3 .', 'f3 . c4 . a3 . c4 . f3 . c4 . a3 . c4 .', 'c3 . g3 . e3 . g3 . c3 . g3 . e3 . g3 .'],
+    },
+    {
+      wave: 'sine',
+      volume: 0.3,
+      bars: [
+        'a5*2 f5*2 d5*4 f5*2 a5*6',
+        'a#5*2 a5*2 f5*4 d5*2 f5*6',
+        'c6*2 a5*2 f5*4 a5*2 c6*6',
+        'g5*4 e5*2 g5*2 c5*8',
+        'd6*4 a5*2 f5*2 a5*2 d6*6',
+        'c6*2 a#5*2 f5*4 a#5*2 d6*6',
+        'c6*4 a5*2 c6*2 f5*4 a5*4',
+        'g5*2 a5*2 e5*8 .*4',
+      ],
+    },
+    { wave: 'sine', volume: 0.1, soft: true, bars: ['a4*16', 'f4*16', 'c5*16', 'g4*16'] },
+  ],
+  drums: ['k . . h . . h . s . . h . . h .'],
+  drumVolume: 0.22,
+};
+
 /** 대장: 낮은 음을 잇달아 두드리고, 짧은 가락이 두 마디마다 묻고 답한다. */
 export const BOSS_SONG: Song = {
   bpm: 138,

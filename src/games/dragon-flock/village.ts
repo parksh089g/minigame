@@ -6,9 +6,9 @@ import type Phaser from 'phaser';
 import { FONT_SIZE, GAME_WIDTH, THEME, THEME_CSS } from '../../config';
 import { sfx } from '../../core/sfx';
 import { addText, drawPanel, PixelButton } from '../../core/ui';
-import { NEST_MAX, NEST_STEP, NESTS, nestCost, type Nest } from './data';
+import { NEST_STEP, NESTS, nestCost, type Nest } from './data';
 import { drawCandy, drawKindIcon, drawStar } from './icons';
-import { buyNest, canBuy, dragonStore } from './store';
+import { buyNest, canBuy, dragonStore, nestMax } from './store';
 
 export const NEST_TEXT: Readonly<Record<Nest, { name: string; effect: (level: number) => string }>> = {
   rock: { name: '바위 둥지', effect: (level) => `방패 +${level * NEST_STEP.shield}` },
@@ -64,6 +64,7 @@ export function buildVillage(
   });
   const draw = (): void => {
     g.clear();
+    const most = nestMax(dragonStore.data);
     for (const { nest, y, effect, button } of rows) {
       const level = dragonStore.data.nests[nest];
       drawPanel(g, ROW.left, y, width, ROW.height, { radius: 13 });
@@ -76,8 +77,8 @@ export function buildVillage(
         g.fillCircle(at.x - 3, at.y - 3, 2.2);
         g.fillCircle(at.x + 3, at.y + 3, 2.2);
       } else drawKindIcon(g, nest, at.x, at.y);
-      for (let i = 0; i < NEST_MAX; i += 1) drawStar(g, ROW.left + 43 + i * 11, y + 42, 4.5, i < level ? THEME.gold : THEME.shadow);
-      const full = level >= NEST_MAX;
+      for (let i = 0; i < most; i += 1) drawStar(g, ROW.left + 43 + i * 11, y + 42, 4.5, i < level ? THEME.gold : THEME.shadow);
+      const full = level >= most;
       effect.setText(NEST_TEXT[nest].effect(full ? level : level + 1));
       button.setLabel(full ? '최고' : String(nestCost(level + 1)));
       button.setStyle(canBuy(dragonStore.data, nest) ? 'green' : 'neutral');

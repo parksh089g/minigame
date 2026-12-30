@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { playEndless, playStage } from './bot';
-import { homeCost, KINDS, MAX_KIND, NEST_MAX, nestCost, NESTS, NO_NESTS, RAINBOW, RESIDENT_CANDY, RESIDENTS, STAGES } from './data';
-import { applyGate, canGrow, candyOf, createRun, feedGate, flockSize, progressOf, rainbowReady, scoreOf, segmentsOf, starsOf, step, type Gate } from './sim';
+import { BOSS, homeCost, KINDS, MAX_KIND, NEST_MAX, NEST_MORE, nestCost, NESTS, NO_NESTS, RAINBOW, RESIDENT_CANDY, RESIDENTS, REGION_SIZE, REGIONS, regionOf, STAGES, WAVE_COUNTER } from './data';
+import { applyGate, canGrow, candyOf, createRun, feedGate, flockSize, progressOf, rainbowReady, scoreOf, segmentsOf, starsOf, step, type Gate, type RunState } from './sim';
 import {
   buyNest,
   canBuy,
@@ -9,6 +9,7 @@ import {
   createMeta,
   endlessOpen,
   fixHome,
+  nestMax,
   normalizeMeta,
   openStage,
   residentsOf,
@@ -145,6 +146,107 @@ describe('판', () => {
   });
 });
 
+describe('서리 하늘', () => {
+  /** 9단계의 길을 비우고 한 갈래의 용만 남긴다. */
+  const alone = (kind: 'rock' | 'fire' | 'bolt', count: number): RunState => {
+    const run = createRun(9);
+    run.flock = { rock: 0, fire: 0, bolt: 0, [kind]: count };
+    run.gates = [];
+    run.shield = 0;
+    return run;
+  };
+
+  it('지역마다 단계가 여덟이고, 마지막 단계에만 큰 대장이 온다', () => {
+    expect(STAGES).toHaveLength(REGIONS.length * REGION_SIZE);
+    expect(STAGES.map(({ boss }) => boss.king)).toEqual(STAGES.map((_, i) => (i + 1) % REGION_SIZE === 0));
+    expect([1, 8, 9, 16].map(regionOf)).toEqual([0, 0, 1, 1]);
+  });
+
+  it('얼음벽은 길을 다 막아서, 어디로 가도 부딪히거나 깨야 지나간다', () => {
+    for (const target of [-3.5, -1.7, 0, 1.7, 3.5]) {
+      const run = alone('bolt', 20);
+      const first = Math.min(...run.foes.filter((foe) => foe.kind === 'ice').map((foe) => foe.z));
+      run.foes = run.foes.filter((foe) => foe.kind === 'ice' && foe.z === first);
+      expect(run.foes).toHaveLength(5);
+      for (const foe of run.foes) foe.hp = 9999;
+      run.x = target;
+      while (run.z < first + 2) {
+        // 쏘지 않고 지나가 본다.
+        run.cooldown.bolt = 99;
+        step(run, { target }, 1 / 60);
+      }
+      expect(flockSize(run.flock), `x ${target}`).toBeLessThan(20);
+    }
+  });
+
+  it.each([
+    ['ice', 'rock'],
+    ['twisters', 'fire'],
+  ] as const)('%s에는 %s 용이 다른 갈래보다 강하다', (wave, kind) => {
+    expect(WAVE_COUNTER[wave]).toBe(kind);
+    const foeKind = wave === 'ice' ? 'ice' : 'twister';
+    const left = (by: 'rock' | 'fire' | 'bolt'): number => {
+      const run = alone(by, 12);
+      const foe = createRun(11).foes.find((one) => one.kind === foeKind);
+      if (!foe) throw new Error('적이 없다');
+      Object.assign(foe, { x: 0, home: 0, z: 14, hp: 500, max: 500 });
+      run.foes = [foe];
+      for (let i = 0; i < 90; i += 1) {
+        foe.z = run.z + 12;
+        step(run, { target: 0 }, 1 / 60);
+      }
+      return foe.hp;
+    };
+    const others = (['rock', 'fire', 'bolt'] as const).filter((one) => one !== kind).map(left);
+    expect(left(kind)).toBeLessThan(Math.min(...others));
+  });
+
+  it('회오리는 좌우로 흔들리며 다가온다', () => {
+    const run = createRun(11);
+    run.gates = [];
+    const foe = run.foes.find((one) => one.kind === 'twister');
+    if (!foe) throw new Error('회오리가 없다');
+    run.foes = [foe];
+    run.flock = { rock: 0, fire: 0, bolt: 1 };
+    Object.assign(foe, { z: 25, home: 0, hp: 9999 });
+    const xs: number[] = [];
+    for (let i = 0; i < 120; i += 1) {
+      run.cooldown.bolt = 99;
+      step(run, { target: 3.5 }, 1 / 60);
+      xs.push(foe.x);
+    }
+    expect(foe.z).toBeLessThan(25);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(2);
+  });
+
+  it('서리 고래는 멀리 있을 때만 얼음벽을 세운다', () => {
+    /** 대장이 그만큼 다가온 때(초)에 멈춰 세우고 10초 동안 본다. */
+    const walls = (at: number): number => {
+      const run = createRun(16);
+      run.foes = [];
+      run.gates = [];
+      while (run.phase === 'fly') {
+        run.foes = [];
+        run.flock = { rock: 50, fire: 50, bolt: 50 };
+        step(run, { target: 0 }, 1 / 60);
+      }
+      const boss = run.boss;
+      if (!boss) throw new Error('대장이 없다');
+      let seen = 0;
+      for (let i = 0; i < 600; i += 1) {
+        boss.t = at;
+        boss.hp = boss.max;
+        run.flock = { rock: 50, fire: 50, bolt: 50 };
+        step(run, { target: 0 }, 1 / 60);
+        seen += run.events.filter((event) => event.type === 'wall').length;
+      }
+      return seen;
+    };
+    expect(walls(0)).toBeGreaterThan(0);
+    expect(walls(BOSS.approach)).toBe(0);
+  });
+});
+
 describe('끝없는 비행', () => {
   it('구간이 계속 이어지고, 아무리 잘해도 언젠가는 끝난다', () => {
     const run = playEndless('keen', 1);
@@ -183,6 +285,18 @@ describe('용 마을', () => {
     const full = { ...createMeta(), candy: 9999, nests: { rock: 5, fire: 5, bolt: 5, hatch: 5, candy: 5 } };
     expect(NESTS.some((nest) => canBuy(full, nest))).toBe(false);
   });
+
+  it('첫 지역을 다 깨면 건물을 더 높이 올릴 수 있다', () => {
+    const full = { rock: NEST_MAX, fire: NEST_MAX, bolt: NEST_MAX, hatch: NEST_MAX, candy: NEST_MAX };
+    const before = { ...createMeta(), candy: 9999, nests: full, stars: STAGES.map((_, i) => (i < REGION_SIZE - 1 ? 3 : 0)) };
+    expect([nestMax(before), canBuy(before, 'fire')]).toEqual([NEST_MAX, false]);
+    const after = withStars(before, REGION_SIZE, 1);
+    expect([nestMax(after), canBuy(after, 'fire')]).toEqual([NEST_MAX + NEST_MORE, true]);
+    // 다시 읽어도 올린 것이 깎이지 않는다.
+    const raised = buyNest(buyNest(after, 'fire'), 'fire');
+    expect(normalizeMeta(raised).nests.fire).toBe(NEST_MAX + NEST_MORE);
+    expect(canBuy(raised, 'fire')).toBe(false);
+  });
 });
 
 describe('하늘섬', () => {
@@ -218,14 +332,14 @@ describe('하늘섬', () => {
 
   it('저장을 읽을 때 먹구름이 덮인 섬의 집은 고치지 않은 것으로 본다', () => {
     const meta = normalizeMeta({ stars: [3, 1], homes: [1, 0, 1], seen: 9 });
-    expect(meta.homes).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
+    expect(meta.homes).toEqual(STAGES.map((_, i) => (i === 0 ? 1 : 0)));
     expect(meta.seen).toBe(2);
   });
 });
 
 describe('저장', () => {
   it('별만 있던 예전 저장도 그대로 읽고, 넘치는 값은 잘라 낸다', () => {
-    expect(normalizeMeta({ stars: [3, 2] })).toEqual({ ...createMeta(), stars: [3, 2, 0, 0, 0, 0, 0, 0] });
+    expect(normalizeMeta({ stars: [3, 2] })).toEqual({ ...createMeta(), stars: STAGES.map((_, i) => [3, 2][i] ?? 0) });
     const odd = normalizeMeta({ stars: [], candy: -5, endless: '9', nests: { rock: 99, fire: 2.7, bolt: null } });
     expect(odd).toEqual({ ...createMeta(), nests: { rock: 5, fire: 2, bolt: 0, hatch: 0, candy: 0 } });
   });

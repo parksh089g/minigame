@@ -93,7 +93,7 @@ export class GameHud {
   }
 }
 
-/** 화면 가운데(centerY 높이)에 큰 글자를 잠깐 띄운다. size를 주면 그 크기로 띄운다(아래에 붙는 작은 줄). */
+/** 화면 가운데(centerY 높이)에 큰 글자를 잠깐 띄운다. size를 주면 그 크기로 띄운다(아래에 붙는 작은 줄). 저절로 사라지며, 먼저 치우려면 돌려준 글을 지운다. */
 export function showBanner(
   scene: Phaser.Scene,
   centerY: number,
@@ -102,7 +102,7 @@ export function showBanner(
   durationMs: number,
   depth: number,
   size: number = FONT_SIZE.huge,
-): void {
+): Phaser.GameObjects.Text {
   const banner = addText(scene, GAME_WIDTH / 2, Math.round(centerY), label, {
     size,
     color,
@@ -118,6 +118,7 @@ export function showBanner(
     duration: durationMs * 0.4,
     onComplete: () => banner.destroy(),
   });
+  return banner;
 }
 
 /** 점수나 판정 글자가 위로 떠오르며 사라진다. bounds 밖으로 나가지 않게 자리를 맞춘다. */
