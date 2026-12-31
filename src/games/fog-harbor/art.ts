@@ -148,8 +148,8 @@ function jar(ctx: Ctx, x: number, y: number, size: number): void {
 export const BUILDING_SIZE = { width: 74, height: 72 } as const;
 export const LIGHT_SIZE = { width: 72, height: 132 } as const;
 
-/** 레벨 묶음: 1~3, 4~6, 7~9, 10 */
-export const tierOf = (level: number): number => (level >= 10 ? 4 : level >= 7 ? 3 : level >= 4 ? 2 : 1);
+/** 레벨 묶음: 1~3, 4~6, 7~9, 10~12, 13~15 */
+export const tierOf = (level: number): number => (level >= 13 ? 5 : level >= 10 ? 4 : level >= 7 ? 3 : level >= 4 ? 2 : 1);
 
 const HOUSES = {
   hut: { wall: '#fff1dc', wallDark: '#f3dcc2', roof: '#f39bae', roofDark: '#de8198' },
@@ -159,7 +159,8 @@ const HOUSES = {
   quarry: { wall: '#e9e6f5', wallDark: '#d1cce6', roof: '#a99bdc', roofDark: '#8f80c6' },
   herb: { wall: '#eef9ec', wallDark: '#d2ecd2', roof: '#86cfa6', roofDark: '#6ab88c' },
   dock: { wall: '#fff6e6', wallDark: '#ecdcc4', roof: '#5f86c9', roofDark: '#4a6db0' },
-} as const satisfies Record<Exclude<BuildingId, 'light'>, HouseLook>;
+  bench: { wall: '#ffeedd', wallDark: '#eed3b8', roof: '#e58d6b', roofDark: '#cc7354' },
+} as const satisfies Record<Exclude<BuildingId, 'light' | 'wall'>, HouseLook>;
 
 /** 건물마다 그리는 것. (0, 0)이 바닥 가운데이고 위로 갈수록 y가 준다. */
 const DRAW: Readonly<Record<Exclude<BuildingId, 'light'>, (ctx: Ctx, tier: number) => void>> = {
@@ -270,7 +271,54 @@ const DRAW: Readonly<Record<Exclude<BuildingId, 'light'>, (ctx: Ctx, tier: numbe
     oval(ctx, 19, 9, 13, 2, 'rgba(214,238,255,0.8)');
     if (tier >= 4) flag(ctx, -11, -31, '#ffcf5c');
   },
+  bench(ctx, tier) {
+    if (tier >= 3) house(ctx, 9, -8, 22, 32, HOUSES.bench, false);
+    house(ctx, tier >= 3 ? -8 : -6, 0, 27, 29, HOUSES.bench);
+    // 바깥에 내놓은 작업대와 연장
+    box(ctx, 8, -8, 20, 3.4, 1.4, '#d9b185');
+    box(ctx, 10, -5, 2.4, 6, 1, '#a9795a');
+    box(ctx, 23.6, -5, 2.4, 6, 1, '#a9795a');
+    line(ctx, [[12, -9], [16.5, -14.5]], '#a9795a', 1.6);
+    box(ctx, 13.6, -18, 6.6, 3.8, 1.2, '#8f88a8');
+    if (tier >= 2) {
+      box(ctx, 20.6, -13.4, 5, 5.4, 1.6, '#9fd8ec');
+      oval(ctx, 23.1, -14.4, 1.4, 1.4, '#ffffff');
+    }
+    if (tier >= 3) {
+      line(ctx, [[-28, 2], [-28, -13]], '#a9795a', 1.6);
+      oval(ctx, -28, -15, 5, 5, '#ffcf5c');
+      oval(ctx, -28, -15, 2.2, 2.2, '#fff3cf');
+    }
+    if (tier >= 4) flag(ctx, 9, -38, '#ffcf5c');
+  },
+  // 섬 북쪽 바닷가를 막는 돌담. 자라면 양 끝에 등불탑이 선다.
+  wall(ctx, tier) {
+    const stone = ['#b3b7cf', '#c5c9dc'];
+    const tall = tier >= 3 ? 17 : tier >= 2 ? 14 : 10;
+    for (let row = 0; row * 5 < tall; row += 1) {
+      const shift = row % 2 === 0 ? 0 : 4.5;
+      for (let x = -30 + shift; x < 28; x += 9) box(ctx, x, -5 - row * 5, 8.4, 5.4, 1.6, stone[(row + Math.round(x)) & 1]);
+    }
+    if (tier >= 2) for (const x of [-26, -13, 0, 13]) box(ctx, x + 2.4, -tall - 5, 7.4, 6, 1.6, '#d5d9e8');
+    if (tier === 1) for (const x of [-26, -8, 10, 24]) poly(ctx, [[x, -9], [x + 2, -19], [x + 4, -9]], '#a9795a', 1);
+    if (tier < 3) return;
+    for (const side of [-1, 1]) {
+      box(ctx, side * 27 - 6, -22, 12, 24, 2.4, '#a8adc4');
+      box(ctx, side * 27 - 6, -22, 4.4, 24, 2, '#cfd4e6');
+      box(ctx, side * 27 - 5, -31, 10, 9.6, 2, '#fff3c4');
+      oval(ctx, side * 27, -26.4, 2.4, 3, '#ffb93c');
+      poly(ctx, [[side * 27 - 8, -31], [side * 27, -38], [side * 27 + 8, -31]], '#8f80c6', 2);
+    }
+    if (tier >= 4) flag(ctx, 0, -tall - 3, '#ffcf5c');
+  },
 };
+
+function lantern(ctx: Ctx, x: number, y: number): void {
+  line(ctx, [[x, y + 6], [x, y - 15]], '#8d6250', 1.5);
+  oval(ctx, x, y - 16, 5.4, 5.8, 'rgba(255,226,150,0.55)');
+  box(ctx, x - 3, y - 20, 6, 7.6, 2.4, '#ffcf5c');
+  oval(ctx, x, y - 16.2, 1.6, 2.2, '#ffffff');
+}
 
 /** 건물 그림. 바닥 가운데는 그림의 (너비의 절반, 높이 - 10)에 온다. */
 export const BUILDING_FOOT = 10;
@@ -282,18 +330,21 @@ export function buildingTexture(scene: Scene, id: Exclude<BuildingId, 'light'>, 
     shade(ctx, 0, 1, 28);
     if (tier >= 4) ctx.scale(0.92, 0.92);
     DRAW[id](ctx, tier);
+    // 다 자란 건물에는 등불을 두 줄로 매단다.
+    if (tier >= 5) for (const [x, y] of [[-30, -4], [31, -4]] as const) lantern(ctx, x, y);
   }, 1.4);
 }
 
 /** 등불이 있는 곳(등대 바닥에서 위로) */
-export const lampHeight = (level: number): number => 58 + tierOf(level) * 11;
+export const lampHeight = (level: number): number => 58 + Math.min(4, tierOf(level)) * 11;
 
 export function lightTexture(scene: Scene, level: number, lit: boolean): string {
   const tier = tierOf(level);
   return paint(scene, `fh-light:${tier}:${lit}`, LIGHT_SIZE.width, LIGHT_SIZE.height, (ctx) => {
     ctx.translate(LIGHT_SIZE.width / 2, LIGHT_SIZE.height - BUILDING_FOOT);
     const top = -lampHeight(level);
-    const base = 14 + tier;
+    const base = 14 + Math.min(4, tier);
+    const grand = tier >= 5;
     oval(ctx, 0, 1, 31, 8.5, 'rgba(70,90,70,0.25)');
     oval(ctx, 0, -1, 27, 8, '#b9b2cf');
     oval(ctx, 0, -3, 27, 8, '#d9d3ea');
@@ -316,10 +367,10 @@ export function lightTexture(scene: Scene, level: number, lit: boolean): string 
     ctx.fillStyle = '#fffaf2';
     ctx.fill();
     ctx.clip();
-    const bands = tier + 1;
+    const bands = Math.min(4, tier) + 1;
     const step = -top / (bands * 2);
     for (let band = 0; band < bands; band += 1) {
-      ctx.fillStyle = '#f58ea0';
+      ctx.fillStyle = grand ? '#8f80c6' : '#f58ea0';
       ctx.fillRect(-20, -step * (band * 2 + 1.7), 40, step);
     }
     ctx.fillStyle = 'rgba(110,70,120,0.16)';
@@ -336,7 +387,7 @@ export function lightTexture(scene: Scene, level: number, lit: boolean): string 
     if (lit) oval(ctx, 0, top - 1.5, 2.2, 2.8, '#ffffff');
     line(ctx, [[-3.6, top - 8], [-3.6, top + 5]], '#7a6aa8', 1);
     line(ctx, [[3.6, top - 8], [3.6, top + 5]], '#7a6aa8', 1);
-    poly(ctx, [[-9.5, top - 8], [0, top - 18], [9.5, top - 8]], '#e9788f', 3);
+    poly(ctx, [[-9.5, top - 8], [0, top - 18], [9.5, top - 8]], grand ? '#ffcf5c' : '#e9788f', 3);
     oval(ctx, 0, top - 19.5, 2, 2, '#ffcf5c');
     if (tier >= 4) flag(ctx, 0, top - 19, '#ffcf5c');
   }, 1.4);
@@ -550,7 +601,7 @@ function fish(ctx: Ctx, x: number, y: number, size: number, hanging = false): vo
   ctx.restore();
 }
 
-export type FogIcon = Resource | 'shell' | 'person' | 'sick' | 'mood-good' | 'mood-soso' | 'mood-bad' | `weather-${Weather}` | 'up' | 'hammer' | 'harpoon' | 'compass' | 'star' | 'star-off' | 'friend' | 'chest' | 'story';
+export type FogIcon = Resource | 'shell' | 'person' | 'sick' | 'mood-good' | 'mood-soso' | 'mood-bad' | `weather-${Weather}` | 'up' | 'hammer' | 'harpoon' | 'compass' | 'star' | 'star-off' | 'friend' | 'chest' | 'story' | 'wall' | 'frame' | 'moon' | 'flask';
 
 const ICONS: Readonly<Record<FogIcon, (ctx: Ctx) => void>> = {
   wood(ctx) {
@@ -645,6 +696,29 @@ const ICONS: Readonly<Record<FogIcon, (ctx: Ctx) => void>> = {
   story(ctx) {
     box(ctx, 2.4, 2.4, 11.2, 11.4, 2, '#fff3cf');
     for (const [y, right] of [[5.4, 11.4], [8.1, 11.4], [10.8, 8.4]] as const) line(ctx, [[4.8, y], [right, y]], '#b99a6c', 1.2);
+  },
+  wall(ctx) {
+    for (const [x, y] of [[1.6, 9.6], [6.2, 9.6], [10.8, 9.6], [3.8, 5.8], [8.4, 5.8]] as const) box(ctx, x, y, 4.2, 3.6, 1, y > 6 ? '#8f95b8' : '#aab0cc');
+    for (const x of [1.6, 6.2, 10.8]) box(ctx, x, 2.4, 4.2, 3, 1, '#c5c9dc');
+  },
+  frame(ctx) {
+    for (const x of [3, 8, 13]) line(ctx, [[x, 14], [x, 2.6]], '#a9795a', 1.6);
+    for (const y of [5, 10]) line(ctx, [[1.8, y], [14.2, y]], '#d99a67', 1.8);
+  },
+  moon(ctx) {
+    oval(ctx, 8, 8, 6.4, 6.4, '#8172d0');
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(8, 8, 6.4, 6.4, 0, 0, Math.PI * 2);
+    ctx.clip();
+    oval(ctx, 7.4, 8, 4.2, 4.4, '#ffe08a');
+    oval(ctx, 9.8, 6.6, 3.8, 4, '#8172d0');
+    ctx.restore();
+  },
+  flask(ctx) {
+    poly(ctx, [[6.4, 3.4], [9.6, 3.4], [9.6, 7], [13, 13], [3, 13], [6.4, 7]], '#c9efff', 1.4);
+    poly(ctx, [[5, 10], [11, 10], [12.6, 13], [3.4, 13]], '#b78ae0', 1.2);
+    box(ctx, 5.4, 1.6, 5.2, 2.2, 1, '#a9795a');
   },
   hammer(ctx) {
     line(ctx, [[4, 13], [10, 6]], '#a9795a', 2.2);

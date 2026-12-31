@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { BACK_MOST, FRONT_MOST, HEROES, HERO, HUNT, TILES, TOWN_SKILL } from './hero-data';
-import { canStar, createVoyage, huntsLeft, levelCap, levelCost, partyPower, raiseStar, toggleParty, townSkill } from './heroes';
+import { BACK_MOST, bossOf, FRONT_MOST, HEROES, HERO, HUNT, SEAS, TILES, TOWN_SKILL } from './hero-data';
+import { canStar, createVoyage, farthestSea, huntsLeft, join, levelCap, levelCost, partyPower, raiseStar, toggleParty, townSkill } from './heroes';
 import { play, REGULAR } from './bot';
-import { BUILDINGS, RESOURCES } from './data';
+import { BUILDINGS, RESOURCES, TOP_LEVEL } from './data';
 import { advance, build, createVillage, goalOf, housing, madePerMinute, normalizeVillage, setWorkers, usedPerMinute, type Village } from './rules';
-import { clearTile, harborGoal, huntOf, isFight, nextTile, tileOf, tileState, touches, train, trainBlock, winHunt } from './voyage';
+import { clearTile, voyageGoal, huntOf, isFight, nextTile, tileOf, tileState, touches, train, trainBlock, winHunt } from './voyage';
 
 const T = Date.parse('2027-01-05T12:00:00+09:00');
 const DAY = 86_400_000;
+const FIRST = TILES.filter((tile) => tile.sea === 1);
 
 /** 선착장까지 지은 마을 */
 function sailing(light = 3): Village {
@@ -21,7 +22,7 @@ function sailing(light = 3): Village {
 }
 
 const clearAll = (village: Village): void => {
-  village.levels.light = 10;
+  village.levels.light = TOP_LEVEL;
   for (let tries = 0; tries < TILES.length; tries += 1) for (const tile of TILES) clearTile(village, tile);
 };
 
@@ -30,7 +31,7 @@ describe('안개 지도', () => {
     expect(new Set(TILES.map((tile) => tile.id)).size).toBe(TILES.length);
     const village = sailing();
     clearAll(village);
-    expect(village.voyage.cleared).toHaveLength(TILES.length - 1);
+    expect(village.voyage.cleared).toHaveLength(TILES.length - SEAS.length);
     expect([...village.voyage.joined].sort()).toEqual([...HEROES].sort());
   });
 
@@ -38,22 +39,44 @@ describe('안개 지도', () => {
     for (const a of TILES) for (const b of TILES) if (touches(a, b) && a.row < b.row) expect(a.light).toBeGreaterThanOrEqual(b.light);
     const village = sailing(10);
     for (let tries = 0; tries < TILES.length; tries += 1) for (const tile of TILES) if (!isFight(tile)) clearTile(village, tile);
-    const boss = TILES.find((tile) => tile.kind === 'boss');
-    expect(boss && tileState(village, boss)).toBe('far');
+    for (const boss of TILES.filter((tile) => tile.kind === 'boss')) expect(tileState(village, boss)).toBe('far');
   });
 
   it('선착장을 지으면 영웅 셋이 함께하고, 옆 칸부터 갈 수 있다', () => {
     const village = sailing();
     expect(village.voyage.party).toEqual(['haram', 'maru', 'nari']);
     expect(TILES.filter((tile) => tileState(village, tile) === 'open').map((tile) => tile.row)).toEqual([6, 6, 5, 5]);
-    const far = TILES[TILES.length - 1];
+    const far = FIRST[FIRST.length - 1];
     expect(clearTile(village, far)).toBeNull();
+  });
+
+  it('앞 바다의 우두머리를 이겨야 다음 바다가 열리고, 바다마다 우두머리가 하나다', () => {
+    const village = sailing(TOP_LEVEL);
+    const first = tileOf('2:6:1');
+    if (!first) throw new Error('칸이 없다');
+    expect(tileState(village, first)).toBe('far');
+    expect(farthestSea(village.voyage)).toBe(1);
+    village.voyage.cleared.push(bossOf(1));
+    expect(tileState(village, first)).toBe('open');
+    expect(farthestSea(village.voyage)).toBe(2);
+    for (const { id } of SEAS) expect(TILES.filter((tile) => tile.sea === id && tile.kind === 'boss').map((tile) => tile.id)).toEqual([bossOf(id)]);
+    // 우두머리를 이기지 않은 저장에 적힌 다음 바다의 칸은 버린다.
+    const saved = { ...JSON.parse(JSON.stringify(village)), voyage: { cleared: ['1:6:1', '2:6:1'] } };
+    expect(normalizeVillage(saved)?.voyage.cleared).toEqual(['1:6:1']);
+  });
+
+  it('새로 만난 영웅은 편성에서 가장 어린 영웅만큼 자라서 온다', () => {
+    const { voyage } = sailing();
+    for (const id of voyage.party) voyage.heroes[id].level = 9;
+    voyage.heroes.maru.level = 7;
+    join(voyage, 'sora');
+    expect(voyage.heroes.sora.level).toBe(7);
   });
 
   it('등대 빛이 닿지 않는 칸은 길이 이어져도 갈 수 없다', () => {
     const village = sailing(3);
-    for (let tries = 0; tries < 5; tries += 1) for (const tile of TILES) if (tile.row >= 5) clearTile(village, tile);
-    const next = TILES.filter((tile) => tile.row === 4);
+    for (let tries = 0; tries < 5; tries += 1) for (const tile of FIRST) if (tile.row >= 5) clearTile(village, tile);
+    const next = FIRST.filter((tile) => tile.row === 4);
     expect(next.every((tile) => tileState(village, tile) === 'dim')).toBe(true);
     village.levels.light = 4;
     expect(next.every((tile) => tileState(village, tile) === 'open')).toBe(true);
@@ -92,12 +115,12 @@ describe('안개 지도', () => {
   it('할 일 줄은 마을에서 기다릴 때만 탐험을 권한다', () => {
     const village = sailing();
     village.works = [];
-    expect(harborGoal(village)).toEqual(goalOf(village));
+    expect(voyageGoal(village)).toEqual(goalOf(village));
     village.stock = { wood: 0, fish: 100, stone: 0, oil: 1e6 };
     for (const id of ['lumber', 'fisher', 'oil', 'quarry'] as const) setWorkers(village, id, 9);
     setWorkers(village, 'herb', 9);
     expect(goalOf(village).waiting).toBe(true);
-    expect(harborGoal(village).target).toBe('map');
+    expect(voyageGoal(village).target).toBe('map');
   });
 });
 
@@ -141,7 +164,7 @@ describe('영웅', () => {
 describe('떠도는 안개 짐승', () => {
   it('한 칸이라도 이긴 뒤에 나오고, 하루 세 번이며 시계를 뒤로 돌려도 다시 나오지 않는다', () => {
     const village = sailing();
-    expect(huntOf(village.voyage, T)).toBeNull();
+    expect(huntOf(village, T)).toBeNull();
     const first = tileOf('1:6:1');
     if (!first) throw new Error('칸이 없다');
     clearTile(village, first);
@@ -193,8 +216,17 @@ describe('탐험의 빠르기', () => {
     expect(boss('hand')).toBeLessThan(auto);
   });
 
+  it('두 번째 바다는 한 주, 세 번째 바다는 세 주 안에 지난다', () => {
+    const { cleared } = play({ ...REGULAR, voyage: 'hand' }, 21);
+    const days = SEAS.map(({ id }) => (cleared.find((tile) => tile.id === bossOf(id))?.hours ?? Infinity) / 24);
+    expect(days[1]).toBeGreaterThan(3);
+    expect(days[1]).toBeLessThan(7);
+    expect(days[2]).toBeGreaterThan(8);
+    expect(days[2]).toBeLessThan(21);
+  });
+
   it('탐험을 하지 않아도 갈 곳이 막히지 않는다', () => {
     expect(nextTile(createVillage(T))).toBeNull();
-    expect(play({ ...REGULAR, voyage: 'none' }, 14).reached).toHaveLength(10);
+    expect(play({ ...REGULAR, voyage: 'none' }, 21).reached).toHaveLength(TOP_LEVEL);
   });
 });

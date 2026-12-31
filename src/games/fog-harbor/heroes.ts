@@ -12,11 +12,14 @@ import {
   HEROES,
   HUNT,
   ROLE,
+  SEAS,
   TILES,
   TOP_STAR,
   TOWN_SKILL,
+  bossOf,
   type HeroDef,
   type HeroId,
+  type SeaId,
 } from './hero-data';
 
 export interface HeroState {
@@ -45,6 +48,14 @@ export const createVoyage = (): Voyage => ({
   hunts: { day: 0, won: 0 },
 });
 
+// ───────── 바다 ─────────
+
+export const tileSea = (id: string): SeaId => SEAS.find((sea) => id.startsWith(`${sea.id}:`))?.id ?? 1;
+/** 그 바다로 갈 수 있는지: 앞 바다의 우두머리를 모두 이겼다. */
+export const seaOpen = (voyage: Voyage, sea: SeaId): boolean => SEAS.every(({ id }) => id >= sea || voyage.cleared.includes(bossOf(id)));
+/** 갈 수 있는 가장 먼 바다 */
+export const farthestSea = (voyage: Voyage): SeaId => SEAS.reduce<SeaId>((far, { id }) => (seaOpen(voyage, id) ? id : far), 1);
+
 // ───────── 능력 ─────────
 
 /** 레벨과 별이 체력과 공격에 곱해지는 값 */
@@ -66,7 +77,7 @@ export const levelCap = (dock: number): number => dock * GROW.capEach;
 
 /** level에서 한 레벨 올리는 값 */
 export function levelCost(level: number): Cost {
-  const grown = GROW.costGrowth ** (level - 1);
+  const grown = GROW.costGrowth ** (Math.min(level, GROW.lateFrom) - 1) * GROW.lateGrowth ** Math.max(0, level - GROW.lateFrom);
   const tidy = (value: number): number => {
     const unit = value >= 10_000 ? 500 : value >= 1_000 ? 50 : value >= 100 ? 5 : 1;
     return Math.round(value / unit) * unit;
@@ -97,9 +108,13 @@ const isFront = (id: HeroId): boolean => HERO[id].role === 'shield';
 const rowRoom = (party: readonly HeroId[], id: HeroId): boolean =>
   party.filter((other) => isFront(other) === isFront(id)).length < (isFront(id) ? FRONT_MOST : BACK_MOST);
 
-/** 영웅이 함께한다. 자리가 있으면 바로 편성에 넣는다. */
+/** 영웅이 함께한다. 편성에서 가장 어린 영웅만큼은 자란 채로 와서 바로 쓸 수 있고, 자리가 있으면 바로 편성에 넣는다. */
 export function join(voyage: Voyage, id: HeroId): void {
   if (voyage.joined.includes(id)) return;
+  if (voyage.party.length > 0) {
+    const hero = voyage.heroes[id];
+    hero.level = Math.max(hero.level, Math.min(...voyage.party.map((other) => voyage.heroes[other].level)));
+  }
   voyage.joined.push(id);
   if (rowRoom(voyage.party, id)) voyage.party.push(id);
 }
@@ -127,7 +142,7 @@ export function toggleParty(voyage: Voyage, id: HeroId): PartyBlock | null {
 export const townSkill = ({ level, star }: Pick<HeroState, 'level' | 'star'>): number =>
   Math.min(TOWN_SKILL.most, TOWN_SKILL.base + TOWN_SKILL.level * (level - 1) + TOWN_SKILL.star * (star - 1));
 
-/** 그 일터(또는 등대)를 돕는 영웅의 특기를 더한 비율. 없으면 0 */
+/** 그 일터(또는 등대, 작업대, 방벽)를 돕는 영웅의 특기를 더한 비율. 없으면 0 */
 export function townBonus(voyage: Voyage, town: HeroDef['town']): number {
   return voyage.joined.reduce((sum, id) => (HERO[id].town === town ? sum + townSkill(voyage.heroes[id]) : sum), 0);
 }
@@ -154,7 +169,9 @@ export function normalizeVoyage(raw: unknown, dock: number, today: number): Voya
   if (!isObject(raw)) return voyage;
   const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
   const cleared = new Set(list(raw.cleared));
-  voyage.cleared = TILES.filter((tile) => tile.kind !== 'home' && cleared.has(tile.id)).map((tile) => tile.id);
+  for (const tile of TILES) if (tile.kind !== 'home' && cleared.has(tile.id)) voyage.cleared.push(tile.id);
+  // 앞 바다의 우두머리를 이기지 않은 바다의 기록은 버린다.
+  voyage.cleared = voyage.cleared.filter((id) => seaOpen(voyage, tileSea(id)));
   // 만난 영웅은 걷은 칸을 따른다. 칸은 걷었는데 영웅이 없는 저장이 생기지 않는다.
   for (const tile of TILES) if (tile.kind === 'friend' && voyage.cleared.includes(tile.id)) join(voyage, tile.hero);
   const heroes = isObject(raw.heroes) ? raw.heroes : {};

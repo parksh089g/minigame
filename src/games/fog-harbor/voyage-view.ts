@@ -10,12 +10,13 @@ import { iconTexture, lightTexture, type FogIcon } from './art';
 import { startFight, type Fight } from './battle';
 import { BattleView } from './battle-view';
 import { BUILDING, RESOURCES, RESOURCE_NAME, type Cost } from './data';
-import { BEAST, FIGHT, HERO, HEROES, HUNT, ROLE, SEA_NAME, TILES, TOP_STAR, type HeroId, type Reward, type TileDef } from './hero-data';
-import { canStar, heroPower, huntsLeft, levelCap, levelCost, partyPower, raiseStar, starCost, toggleParty, townSkill } from './heroes';
+import { BEAST, bossOf, FIGHT, HERO, HEROES, HUNT, ROLE, SEAS, TILES, TOP_STAR, type HeroId, type Reward, type SeaId, type TileDef } from './hero-data';
+import { canStar, farthestSea, huntsLeft, levelCap, levelCost, raiseStar, starCost, toggleParty, townSkill } from './heroes';
+import { finishWave, heldSoFar, holdNow, nightPhase, WAVES, waveSetup, type NightReport } from './night';
 import { panelButton } from './panels';
 import { formatAmount, lacking, type Village } from './rules';
-import { beastSize, beastTexture, heroTexture, hexTexture, mistTexture, type HexLook } from './voyage-art';
-import { clearTile, huntHero, huntOf, isFight, nextTile, setupFor, tileOf, tileState, train, trainBlock, winHunt } from './voyage';
+import { beastSize, beastTexture, heroTexture, hexTexture, mistTexture, type HexLook, type MistLook } from './voyage-art';
+import { clearTile, huntHero, huntOf, isFight, nextTile, setupFor, strengthOf, teamPower, tileOf, tileState, train, trainBlock, winHunt } from './voyage';
 
 type Container = Phaser.GameObjects.Container;
 type Text = Phaser.GameObjects.Text;
@@ -35,11 +36,16 @@ export interface VoyageHost {
   changed(): void;
   /** 전투가 시작되거나 끝났다(음악을 바꾼다) */
   battling(on: boolean): void;
+  /** 직접 지키던 밤이 끝났다. 탐험 화면은 이미 닫혀 있다. */
+  dawn(report: NightReport): void;
   calm: boolean;
 }
 
 const W = GAME_WIDTH;
 const HUNT_TARGET = 'hunt';
+const NIGHT_TARGET = 'night';
+/** 영웅 화면 한 쪽에 놓는 영웅 */
+const PAGE = 5;
 const TOP = 40;
 const FOOT = 40;
 const CARD = 98;
@@ -58,6 +64,15 @@ export function rewardText(reward: Reward): string {
   return parts.join(', ');
 }
 
+/** 마을 특기를 한 줄로 */
+function townText(town: (typeof HERO)[HeroId]['town'], percent: number): string {
+  if (town === 'lamp') return `등대가 기름을 ${percent}% 덜 써요`;
+  if (town === 'herb') return `약초집이 ${percent}% 더 빨리 낫게 해요`;
+  if (town === 'bench') return `연구가 ${percent}% 빨리 끝나요`;
+  if (town === 'wall') return `방벽이 ${percent}% 더 단단해요`;
+  return `${BUILDING[town].name}이 ${percent}% 더 만들어요`;
+}
+
 export class VoyageView {
   kind: VoyageKind | null = null;
   private view: Container | null = null;
@@ -66,6 +81,10 @@ export class VoyageView {
   private battleTarget = '';
   private speed: 1 | 2 = 1;
   private picked: string | null = null;
+  /** 보고 있는 바다 */
+  private sea: SeaId = 1;
+  /** 영웅 화면의 쪽 */
+  private page = 0;
   private signature = '';
   /** 영웅 화면을 닫으면 돌아갈 곳 */
   private from: 'map' | null = null;
@@ -81,17 +100,26 @@ export class VoyageView {
   open(kind: 'map' | 'heroes', from: 'map' | null = null): void {
     this.clear();
     this.cover();
+    // 지도를 새로 열면 지금 가면 좋은 칸이 있는 바다를, 없으면 가장 먼 바다를 보인다. 영웅 화면에 다녀오면 보던 바다 그대로다.
+    if (this.kind === null) this.sea = nextTile(this.host.village())?.sea ?? farthestSea(this.host.village().voyage);
     this.kind = kind;
     this.from = from;
     this.draw();
   }
 
   resume(start: VoyageStart): void {
-    this.picked = start.picked;
+    const seen = tileOf(start.battle?.target ?? start.picked ?? '')?.sea;
     if (start.battle) {
+      this.picked = start.picked;
+      this.sea = seen ?? farthestSea(this.host.village().voyage);
       this.speed = start.battle.speed;
       this.fightOn(start.battle.fight, start.battle.target);
-    } else if (start.kind !== 'battle') this.open(start.kind);
+    } else if (start.kind !== 'battle') {
+      this.open(start.kind);
+      this.picked = start.picked;
+      if (seen) this.sea = seen;
+      this.draw();
+    }
   }
 
   snapshot(): VoyageStart | undefined {
@@ -166,7 +194,7 @@ export class VoyageView {
     const { voyage } = village;
     const heroes = HEROES.map((id) => `${voyage.heroes[id].level}.${voyage.heroes[id].star}.${voyage.heroes[id].shards}`).join(',');
     const able = voyage.joined.map((id) => trainBlock(village, id)).join(',');
-    return `${village.levels.light}|${village.levels.dock}|${voyage.joined.join()}|${voyage.party.join()}|${heroes}|${able}|${voyage.cleared.length}|${huntsLeft(voyage, Date.now())}|${this.picked}`;
+    return `${village.levels.light}|${village.levels.dock}|${voyage.joined.join()}|${voyage.party.join()}|${heroes}|${able}|${voyage.cleared.length}|${huntsLeft(voyage, Date.now())}|${this.picked}|${this.sea}|${this.page}|${village.research.levels.drill}`;
   }
 
   private draw(): void {
@@ -175,7 +203,7 @@ export class VoyageView {
     const view = scene.add.container(0, 0).setDepth(this.depth);
     this.view = view;
     this.signature = this.signatureOf();
-    view.add(scene.add.image(0, 0, mistTexture(scene, W, scene.scale.height)).setOrigin(0, 0).setInteractive());
+    view.add(scene.add.image(0, 0, mistTexture(scene, W, scene.scale.height, this.sea)).setOrigin(0, 0).setInteractive());
     this.backButton(view);
     if (this.kind === 'heroes') this.drawHeroes(view);
     else this.drawMap(view);
@@ -203,7 +231,20 @@ export class VoyageView {
     back.fillStyle(THEME.white, 0.95).fillRoundedRect(W - 84, 11, 76, 20, 10);
     view.add(back);
     this.icon(view, W - 73, 21, 'harpoon', 14);
-    this.text(view, W - 14, 21, `우리 힘 ${partyPower(this.host.village().voyage)}`, { color: THEME_CSS.inkDeep, align: 1, room: 50 });
+    this.text(view, W - 14, 21, `우리 힘 ${teamPower(this.host.village())}`, { color: THEME_CSS.inkDeep, align: 1, room: 50 });
+  }
+
+  /** 양옆의 버튼으로 넘기는 제목. 넘길 곳이 없는 쪽은 옅어진다. */
+  private pager(view: Container, label: string, back: (() => void) | null, next: (() => void) | null): void {
+    panelButton(this.scene, view, 40, 9, 22, 24, '<', 'neutral', back ?? ((): void => undefined), back !== null);
+    this.text(view, 98, 21, label, { size: 14, color: THEME_CSS.white, align: 0.5, room: 64 });
+    panelButton(this.scene, view, 132, 9, 22, 24, '>', 'neutral', next ?? ((): void => undefined), next !== null);
+  }
+
+  private turnSea(sea: SeaId): void {
+    this.sea = sea;
+    this.picked = null;
+    this.draw();
   }
 
   private backButton(view: Container): void {
@@ -256,16 +297,22 @@ export class VoyageView {
     const village = this.host.village();
     const { voyage } = village;
     const { height } = scene.scale;
-    this.text(view, 42, 21, SEA_NAME, { size: 14, color: THEME_CSS.white, room: 108 });
+    const { sea } = this;
+    const far = farthestSea(voyage);
+    const tiles = TILES.filter((tile) => tile.sea === sea);
+    const { name } = SEAS[sea - 1];
+    if (far === 1) this.text(view, 42, 21, name, { size: 14, color: THEME_CSS.white, room: 108 });
+    else this.pager(view, name, sea > 1 ? () => this.turnSea((sea - 1) as SeaId) : null, sea < far ? () => this.turnSea((sea + 1) as SeaId) : null);
     this.powerChip(view);
 
     const room = height - TOP - FOOT - CARD - 10;
     const radius = Math.min(25.5, room / 11);
     const middle = TOP + (room - radius * 11) / 2 + radius;
     const spot = (tile: TileDef): { x: number; y: number } => ({ x: W / 2 + tile.x * radius * 1.732, y: middle + tile.row * radius * 1.5 });
-    const picked = (this.picked && tileOf(this.picked)) || nextTile(village) || TILES.find((tile) => tileState(village, tile) === 'open') || TILES[0];
+    const chosen = this.picked ? tileOf(this.picked) : nextTile(village);
+    const picked = (chosen?.sea === sea && chosen) || tiles.find((tile) => tileState(village, tile) === 'open') || tiles[0];
 
-    for (const tile of TILES) {
+    for (const tile of tiles) {
       const { x, y } = spot(tile);
       const state = tileState(village, tile);
       const look: HexLook = tile.kind === 'home' ? 'home' : state;
@@ -297,7 +344,7 @@ export class VoyageView {
     const grow = voyage.joined.some((id) => canStar(voyage.heroes[id]) || trainBlock(village, id) === null);
     panelButton(scene, view, LEFT, y, 84, 32, '영웅', 'neutral', () => this.open('heroes', 'map'), true, 'friend');
     if (grow) this.icon(view, LEFT + 81, y + 3, 'up', 12);
-    const hunt = huntOf(voyage, Date.now());
+    const hunt = huntOf(village, Date.now());
     panelButton(scene, view, LEFT + 88, y, 132, 32, left > 0 ? `떠도는 짐승 ${left}번` : '떠도는 짐승은 내일', hunt ? 'yellow' : 'neutral', () => this.showHunt(), hunt !== null, 'harpoon');
   }
 
@@ -315,7 +362,7 @@ export class VoyageView {
       const size = beastSize(lead);
       const image = scene.add.image(x, y - (state === 'open' ? 4 : 0), beastTexture(scene, lead));
       view.add(image.setScale((radius * (tile.kind === 'boss' ? 1.35 : 1)) / size.width).setAlpha(faded));
-      if (state === 'open') this.text(view, x, y + radius * 0.52, String(tile.need), { color: tile.need <= partyPower(this.host.village().voyage) ? THEME_CSS.inkDeep : THEME_CSS.bad, align: 0.5 });
+      if (state === 'open') this.text(view, x, y + radius * 0.52, formatAmount(tile.need), { room: radius * 1.5, color: tile.need <= teamPower(this.host.village()) ? THEME_CSS.inkDeep : THEME_CSS.bad, align: 0.5 });
       return;
     }
     if (tile.kind === 'friend' && state === 'cleared') {
@@ -339,8 +386,10 @@ export class VoyageView {
     const line = (index: number, content: string, color: string = THEME_CSS.ink): Text => this.text(view, x, top + 15 + index * 15, content, { color, room });
     const title = (content: string): Text => this.text(view, x, top + 15, content, { color: THEME_CSS.inkDeep, size: 13, room });
     if (tile.kind === 'home') {
-      title('안개섬 등대마을');
-      line(1.2, `걷은 안개 ${village.voyage.cleared.length}/${TILES.length - 1}칸, 모두의 일 +${village.voyage.cleared.length}%`);
+      const all = TILES.filter((item) => item.sea === tile.sea && item.kind !== 'home');
+      const done = all.filter((item) => village.voyage.cleared.includes(item.id)).length;
+      title(tile.sea === 1 ? '안개섬 등대마을' : `${SEAS[tile.sea - 1].name}의 작은 등대`);
+      line(1.2, `걷은 안개 ${done}/${all.length}칸, 모두의 일 +${village.voyage.cleared.length}%`);
       line(2.2, '빛나는 칸을 눌러 갈 곳을 골라요', THEME_CSS.sub);
       return;
     }
@@ -357,11 +406,11 @@ export class VoyageView {
         line(1.2, '안개를 걷었어요. 모두의 일 +1%', THEME_CSS.good);
         return;
       }
-      const ours = partyPower(village.voyage);
+      const ours = teamPower(village);
       const enough = ours >= tile.need;
       line(1.15, `짐승의 힘 ${tile.need}, ${enough ? '자동으로도 이겨요' : ours >= tile.need * 0.85 ? '직접 누르면 해볼 만해요' : '영웅을 더 키워요'}`, enough ? THEME_CSS.good : THEME_CSS.bad);
-      line(2.1, rewardText(tile.reward), THEME_CSS.sub);
-      panelButton(scene, view, x, top + CARD - 40, room, 30, '출발하기', 'pink', () => this.fightOn(startFight(setupFor(village.voyage, tile)), tile.id));
+      line(2.1, tile.kind === 'boss' && tile.sea < SEAS.length ? '이기면 다음 바다로 가는 길이 열려요' : rewardText(tile.reward), THEME_CSS.sub);
+      panelButton(scene, view, x, top + CARD - 40, room, 30, '출발하기', 'pink', () => this.fightOn(startFight(setupFor(village, tile)), tile.id));
       return;
     }
     if (tile.kind === 'friend') {
@@ -441,15 +490,17 @@ export class VoyageView {
 
   private showHunt(): void {
     const now = Date.now();
-    const { voyage } = this.host.village();
-    const hunt = huntOf(voyage, now);
+    const village = this.host.village();
+    const { voyage } = village;
+    const hunt = huntOf(village, now);
     if (!hunt) return;
     const { view, y } = this.popup('떠도는 안개 짐승', 158, () => this.closePop());
     hunt.beasts.forEach((id, index) => {
       view.add(this.scene.add.image(W / 2 + (index - (hunt.beasts.length - 1) / 2) * 50, y + 20, beastTexture(this.scene, id)));
     });
-    const enough = partyPower(voyage) >= hunt.need;
-    this.text(view, W / 2, y + 56, `짐승의 힘 ${hunt.need}, 우리 힘 ${partyPower(voyage)}`, { align: 0.5, size: 12, color: enough ? THEME_CSS.good : THEME_CSS.bad });
+    const ours = teamPower(village);
+    const enough = ours >= hunt.need;
+    this.text(view, W / 2, y + 56, `짐승의 힘 ${hunt.need}, 우리 힘 ${ours}`, { align: 0.5, size: 12, color: enough ? THEME_CSS.good : THEME_CSS.bad });
     this.text(view, W / 2, y + 74, `이기면 ${HERO[huntHero(voyage, now)].name} 조각 ${HUNT.shards}개와 자원을 얻어요`, { align: 0.5, room: 192, color: THEME_CSS.ink });
     this.text(view, W / 2, y + 90, `하루 ${HUNT.aDay}번, 오늘 ${huntsLeft(voyage, now)}번 남았어요`, { align: 0.5, room: 192 });
     panelButton(this.scene, view, W / 2 - 60, y + 106, 120, 34, '출발하기', 'pink', () => this.fightOn(startFight(hunt), HUNT_TARGET));
@@ -462,13 +513,51 @@ export class VoyageView {
     this.cover();
     this.kind = 'battle';
     this.battleTarget = target;
-    this.battle = new BattleView(this.scene, fight, { calm: this.host.calm, ended: (won) => this.showResult(won), leave: () => this.leaveBattle() }, this.depth, this.speed);
+    const night = target === NIGHT_TARGET;
+    const look: MistLook = night ? 'night' : (tileOf(target)?.sea ?? farthestSea(this.host.village().voyage));
+    const title = night ? `물결 ${heldSoFar(this.host.village(), Date.now()) + 1}/${WAVES}` : undefined;
+    this.battle = new BattleView(this.scene, fight, { calm: this.host.calm, look, title, ended: (won) => this.showResult(won), leave: () => this.leaveBattle() }, this.depth, this.speed);
     this.host.battling(true);
   }
 
   private leaveBattle(): void {
     if (this.battle) this.speed = this.battle.speed;
-    this.open('map');
+    if (this.battleTarget === NIGHT_TARGET) this.close();
+    else this.open('map');
+  }
+
+  // ───────── 짙은 안개 밤 ─────────
+
+  /** 다음 물결을 직접 막으러 나선다. 자정이 지났으면 아무 일도 없다. */
+  defend(): void {
+    const village = this.host.village();
+    const now = Date.now();
+    if (nightPhase(village, now) !== 'open') {
+      this.close();
+      return;
+    }
+    this.fightOn(startFight(waveSetup(village, heldSoFar(village, now))), NIGHT_TARGET);
+  }
+
+  private endNight(report: NightReport | null): void {
+    this.close();
+    if (report) this.host.dawn(report);
+  }
+
+  private showWave(won: boolean): void {
+    const village = this.host.village();
+    const report = finishWave(village, won, Date.now());
+    this.host.changed();
+    const held = heldSoFar(village, Date.now());
+    if (report || held === 0) {
+      this.endNight(report);
+      return;
+    }
+    sfx.fanfare();
+    const { view, y } = this.popup(`${held === 1 ? '첫' : '두'} 번째 물결을 막았어요!`, 64, null);
+    this.text(view, W / 2, y + 4, '더 센 물결이 다가와요. 영웅은 기운을 되찾았어요', { align: 0.5, color: THEME_CSS.ink, room: 192 });
+    panelButton(this.scene, view, LEFT + 14, y + 24, 92, 34, '맡겨 두기', 'neutral', () => this.endNight(holdNow(village, Date.now())));
+    panelButton(this.scene, view, RIGHT - 106, y + 24, 92, 34, '다음 물결', 'pink', () => this.defend());
   }
 
   private showResult(won: boolean): void {
@@ -477,15 +566,20 @@ export class VoyageView {
     if (!battle) return;
     const { broken } = battle.fight;
     this.speed = battle.speed;
+    if (target === NIGHT_TARGET) {
+      this.showWave(won);
+      return;
+    }
     if (won) {
       const tile = tileOf(target);
       const reward = target === HUNT_TARGET ? winHunt(village, Date.now()) : tile ? clearTile(village, tile) : null;
       sfx.fanfare();
       this.host.changed();
       const parts = reward ? [reward.goods ? goodsText(reward.goods) : '', reward.shells ? `별조개 ${reward.shells}개` : '', reward.shards ? `${HERO[reward.shards.hero].name} 조각 ${reward.shards.count}개` : ''].filter(Boolean) : [];
-      const boss = tile?.kind === 'boss';
-      const notes = [boss ? '안개 거북이 길을 비켜 주었어요' : '', broken > 0 ? `직접 끊은 큰 공격 ${broken}번` : ''].filter(Boolean);
-      const { view, y } = this.popup(boss ? `${SEA_NAME}를 다 밝혔어요!` : '이겼어요!', parts.length * 18 + notes.length * 16 + 54, null);
+      const boss = tile && tile.id === bossOf(tile.sea) ? SEAS[tile.sea - 1] : null;
+      const next = boss ? SEAS.find(({ id }) => id === boss.id + 1) : undefined;
+      const notes = [boss?.won ?? '', next ? `${next.name}${hasTail(next.name) ? '으로' : '로'} 가는 길이 열렸어요` : '', broken > 0 ? `직접 끊은 큰 공격 ${broken}번` : ''].filter(Boolean);
+      const { view, y } = this.popup(boss ? `${boss.name}${withMark(boss.name)} 다 밝혔어요!` : '이겼어요!', parts.length * 18 + notes.length * 16 + 54, null);
       let at = y;
       for (const part of parts) {
         this.text(view, W / 2, at + 4, part, { color: THEME_CSS.good, size: 13, align: 0.5, room: 190 });
@@ -497,6 +591,7 @@ export class VoyageView {
       }
       panelButton(this.scene, view, W / 2 - 55, at + 12, 110, 32, '좋아요', 'pink', () => {
         this.picked = null;
+        if (next) this.sea = next.id;
         this.open('map');
       });
       return;
@@ -511,9 +606,9 @@ export class VoyageView {
   }
 
   private again(target: string): void {
-    const { voyage } = this.host.village();
+    const village = this.host.village();
     const tile = tileOf(target);
-    const setup = target === HUNT_TARGET ? huntOf(voyage, Date.now()) : tile && isFight(tile) ? setupFor(voyage, tile) : null;
+    const setup = target === HUNT_TARGET ? huntOf(village, Date.now()) : tile && isFight(tile) ? setupFor(village, tile) : null;
     if (setup) this.fightOn(startFight(setup), target);
     else this.open('map');
   }
@@ -524,11 +619,18 @@ export class VoyageView {
     const { scene } = this;
     const village = this.host.village();
     const { height } = scene.scale;
-    this.text(view, 42, 21, '영웅', { size: 14, color: THEME_CSS.white });
+    const pages = Math.ceil(HEROES.length / PAGE);
+    this.page = Math.min(this.page, pages - 1);
+    const { page } = this;
+    const turn = (step: number) => (): void => {
+      this.page += step;
+      this.draw();
+    };
+    this.pager(view, `영웅 ${page + 1}/${pages}`, page > 0 ? turn(-1) : null, page < pages - 1 ? turn(1) : null);
     this.powerChip(view);
     const stock = [...RESOURCES].filter((resource) => resource === 'fish' || resource === 'stone').map((resource) => `${RESOURCE_NAME[resource]} ${formatAmount(village.stock[resource])}`);
-    const row = Math.min(62, (height - TOP - 28) / HEROES.length);
-    HEROES.forEach((id, index) => this.heroRow(view, id, TOP + index * row, row - 4));
+    const row = Math.min(62, (height - TOP - 28) / PAGE);
+    HEROES.slice(page * PAGE, (page + 1) * PAGE).forEach((id, index) => this.heroRow(view, id, TOP + index * row, row - 4));
     this.text(view, W / 2, height - 14, `가진 ${stock.join(', ')}. 레벨은 선착장 1레벨마다 3까지`, { color: THEME_CSS.white, align: 0.5, room: 216 });
   }
 
@@ -563,7 +665,7 @@ export class VoyageView {
     }));
     this.text(view, LEFT + 46, middle - 11, def.name, { color: THEME_CSS.inkDeep, size: 13 });
     this.stars(view, LEFT + 80, middle - 11, hero.star);
-    this.text(view, LEFT + 46, middle + 3, `${hero.level}레벨 힘 ${heroPower(hero)}`, { color: THEME_CSS.ink, room: 78 });
+    this.text(view, LEFT + 46, middle + 3, `${hero.level}레벨 힘 ${strengthOf(village, id)}`, { color: THEME_CSS.ink, room: 78 });
     this.text(view, LEFT + 46, middle + 15, `${ROLE[def.role].name}, ${def.skill.name}`, { room: 78 });
     panelButton(scene, view, RIGHT - 92, middle - 14, 38, 28, inParty ? '빼기' : '넣기', inParty ? 'yellow' : 'neutral', () => {
       const block = toggleParty(voyage, id);
@@ -602,7 +704,7 @@ export class VoyageView {
     view.add(this.scene.add.image(LEFT + 40, y + 24, heroTexture(this.scene, id)).setScale(1.15));
     const x = LEFT + 76;
     this.stars(view, x + 5, y + 2, hero.star, 12);
-    this.text(view, x, y + 19, `${hero.level}레벨, 힘 ${heroPower(hero)}`, { color: THEME_CSS.inkDeep, size: 13 });
+    this.text(view, x, y + 19, `${hero.level}레벨, 힘 ${strengthOf(village, id)}`, { color: THEME_CSS.inkDeep, size: 13 });
     this.text(view, x, y + 36, `${ROLE[def.role].name}: ${def.role === 'shield' ? '앞줄에서 막아요' : def.role === 'harpoon' ? '뒷줄에서 세게 쳐요' : '뒷줄에서 도와요'}`, { room: 124 });
     const need = starCost(hero.star);
     this.text(view, x, y + 51, need === null ? '별을 다 달았어요' : `다음 별까지 조각 ${hero.shards}/${need}`, { room: 124, color: THEME_CSS.accent });
@@ -610,7 +712,7 @@ export class VoyageView {
     this.text(view, left, y + 72, `기술 ${def.skill.name}`, { color: THEME_CSS.inkDeep, size: 12 });
     this.text(view, left, y + 87, `${def.skill.about} (${def.skill.cool}초마다)`, { room: 192, color: THEME_CSS.ink });
     const percent = Math.round(townSkill(hero) * 1000) / 10;
-    const town = def.town === 'lamp' ? `등대가 기름을 ${percent}% 덜 써요` : def.town === 'herb' ? `약초집이 ${percent}% 더 빨리 낫게 해요` : `${BUILDING[def.town].name}이 ${percent}% 더 만들어요`;
+    const town = townText(def.town, percent);
     this.text(view, left, y + 106, '마을 특기', { color: THEME_CSS.inkDeep, size: 12 });
     this.text(view, left, y + 121, town, { room: 192, color: THEME_CSS.ink });
     const block = trainBlock(village, id);

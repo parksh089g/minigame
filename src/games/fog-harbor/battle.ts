@@ -42,6 +42,7 @@ export type FightEvent =
   | { kind: 'broken'; from: Fighter }
   | { kind: 'big'; from: Fighter }
   | { kind: 'down'; who: Fighter }
+  | { kind: 'rise'; who: Fighter }
   | { kind: 'end'; won: boolean };
 
 export interface Fight {
@@ -55,6 +56,8 @@ export interface Fight {
 
 export interface FightSetup {
   party: readonly { id: HeroId; level: number; star: number }[];
+  /** 영웅의 체력과 공격에 곱하는 값(훈련 연구) */
+  boost?: number;
   beasts: readonly BeastId[];
   /** 자동으로 두었을 때 이 힘이면 이긴다 */
   need: number;
@@ -62,8 +65,11 @@ export interface FightSetup {
 
 const base = { shield: 0, taunt: 0, cheer: 0, cheerRate: 1, stun: 0 } as const;
 
-function ally(id: HeroId, state: Pick<HeroState, 'level' | 'star'>, index: number): Fighter {
-  const { hp, attack, every } = statsOf(id, state);
+function ally(id: HeroId, state: Pick<HeroState, 'level' | 'star'>, index: number, boost: number): Fighter {
+  const stats = statsOf(id, state);
+  const { every } = stats;
+  const hp = stats.hp * boost;
+  const attack = stats.attack * boost;
   const { role, skill } = HERO[id];
   return {
     ...base,
@@ -118,10 +124,10 @@ function foe(id: BeastId, scale: number, index: number): Fighter {
   };
 }
 
-export function startFight({ party, beasts, need }: FightSetup): Fight {
+export function startFight({ party, beasts, need, boost = 1 }: FightSetup): Fight {
   const scale = (need * TOUGH) / packWeight(beasts);
   return {
-    allies: party.map(({ id, level, star }, index) => ally(id, { level, star }, index)),
+    allies: party.map(({ id, level, star }, index) => ally(id, { level, star }, index, boost)),
     foes: beasts.map((id, index) => foe(id, scale, index)),
     time: 0,
     over: null,
@@ -189,6 +195,30 @@ function cast(fight: Fight, from: Fighter, byHand: boolean, events: FightEvent[]
     const behind = others.find((other) => other !== target && other.row === 'back') ?? others.find((other) => other !== target);
     if (target) hurt(from, target, power * effect.amount, true, events);
     if (behind) hurt(from, behind, power * effect.behind, true, events);
+  } else if (effect.kind === 'daze') {
+    for (const other of others) {
+      hurt(from, other, power * effect.amount, true, events);
+      other.stun = Math.max(other.stun, effect.seconds);
+    }
+  } else if (effect.kind === 'forge') {
+    from.shield = Math.max(from.shield, power * effect.shield);
+    events.push({ kind: 'shield', to: from });
+    const target = pickTarget(fight, from);
+    if (target) hurt(from, target, power * effect.amount, true, events);
+  } else if (effect.kind === 'volley') {
+    for (let shot = 0; shot < effect.shots; shot += 1) {
+      const target = [...enemiesOf(fight, from)].sort((a, b) => a.hp - b.hp)[0];
+      if (target) hurt(from, target, power * effect.amount, true, events);
+    }
+  } else if (effect.kind === 'wake') {
+    const fallen = fight.allies.find((friend) => friend.hp <= 0);
+    if (fallen) {
+      fallen.hp = Math.min(fallen.most, fallen.most * effect.share * (byHand ? FIGHT.byHand : 1));
+      fallen.next = 0.6;
+      events.push({ kind: 'rise', who: fallen });
+    } else {
+      for (const friend of friends) heal(friend, power * effect.amount, events);
+    }
   } else {
     for (const friend of friends) {
       friend.cheer = effect.seconds;

@@ -7,6 +7,7 @@ import { AWAY, COMPANY_GAME_ID } from '../games/sprout-company/data';
 import { createGoals } from '../games/sprout-company/goals';
 import { createCompany } from '../games/sprout-company/rules';
 import { AWAY_SECONDS } from '../games/fog-harbor/data';
+import { joinFirst } from '../games/fog-harbor/heroes';
 import { createVillage } from '../games/fog-harbor/rules';
 import { createMeta as createTowerMeta, createRun as createTowerRun } from '../games/cloud-tower/run';
 import { createMeta as createDragonMeta } from '../games/dragon-flock/store';
@@ -190,5 +191,17 @@ describe('안개섬 등대마을의 할 일', () => {
     village.levels.light = 3;
     village.stock.oil = 0;
     expect(harborTodo(village, T + 60_000)).toEqual({ text: '기름 부족' });
+  });
+
+  it('닫아 둔 사이 끝난 연구를 알리고, 짙은 안개 밤이 열려 있으면 그것을 먼저 알린다', () => {
+    const night = Date.parse('2027-01-05T22:00:00+09:00');
+    const village = createVillage(night - 5 * 86_400_000);
+    village.savedAt = night - 7_200_000;
+    village.levels.light = 8;
+    village.stock.oil = 1e6;
+    joinFirst(village.voyage);
+    village.research.work = { id: 'craft', left: 1800, total: 1800 };
+    expect(harborTodo(village, night - 3_600_000 - 1)).toEqual({ text: '연구 끝' });
+    expect(harborTodo(village, night)).toEqual({ text: '안개 밤' });
   });
 });

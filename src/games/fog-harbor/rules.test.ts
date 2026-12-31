@@ -149,12 +149,14 @@ describe('마을의 시간', () => {
 });
 
 describe('날씨', () => {
-  it('첫날은 맑고, 짙은 안개는 이틀 잇달아 오지 않으며, 세 날씨가 고루 온다', () => {
+  it('첫날은 맑고, 짙은 안개는 화요일과 금요일에만 오며, 세 날씨가 고루 온다', () => {
     const founded = rankDayOf(T);
     expect(weatherOf({ founded }, founded)).toBe('clear');
     const days = Array.from({ length: 400 }, (_, index) => weatherOf({ founded }, founded + 1 + index));
     days.forEach((weather, index) => {
-      if (weather === 'thick') expect(days[index + 1]).not.toBe('thick');
+      // 1970년 1월 1일은 목요일이다.
+      const weekday = (founded + 1 + index + 4) % 7;
+      expect(weather === 'thick').toBe(weekday === 2 || weekday === 5);
     });
     for (const weather of ['clear', 'haze', 'thick']) expect(days.filter((item) => item === weather).length).toBeGreaterThan(50);
   });
@@ -317,18 +319,20 @@ describe('글', () => {
 });
 
 describe('걸리는 날수', () => {
-  it('첫날 한 시간이면 등대 5레벨, 하루 네 번 들르면 사흘 안팎에 10레벨이다', () => {
-    const { reached, darkVisits } = play(REGULAR, 14);
+  it('첫날 한 시간이면 등대 5레벨, 하루 네 번 들르면 사흘 안팎에 10레벨, 두 주 안에 15레벨이다', () => {
+    const { reached, darkVisits } = play(REGULAR, 20);
     expect(reached[1] * 60).toBeLessThan(4);
     expect(reached[4]).toBeLessThan(1.1);
     expect(reached[4]).toBeGreaterThan(0.4);
     expect(reached[9] / 24).toBeGreaterThan(2);
     expect(reached[9] / 24).toBeLessThan(4.5);
+    expect(reached[14] / 24).toBeGreaterThan(7);
+    expect(reached[14] / 24).toBeLessThan(14);
     expect(darkVisits).toBe(0);
   });
 
   it('하루 한 번, 잠깐만 들러도 막히지 않고 3주 안에 10레벨이 된다', () => {
     const { reached } = play({ firstMinutes: 15, hours: [21], visitMinutes: 4, lamp: 'normal', careful: false, voyage: 'none' }, 21);
-    expect(reached).toHaveLength(TOP_LEVEL);
+    expect(reached.length).toBeGreaterThanOrEqual(10);
   });
 });

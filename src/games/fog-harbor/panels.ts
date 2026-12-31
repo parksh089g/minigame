@@ -1,5 +1,5 @@
 /**
- * 안개섬 등대마을의 겹쳐 뜨는 창: 건물, 주민, 등불, 의뢰, 돌아왔을 때의 알림, 첫인사.
+ * 안개섬 등대마을의 겹쳐 뜨는 창: 건물, 주민, 등불, 의뢰, 연구, 짙은 안개 밤, 돌아왔을 때의 알림, 첫인사.
  * 마을을 고치는 일은 rules.ts의 함수로 하고, 고친 뒤에는 host.changed()로 화면에 알린다.
  */
 import Phaser from 'phaser';
@@ -16,21 +16,31 @@ import {
   JOBS,
   LAMP,
   LAMPS,
+  NIGHT,
   OIL,
   QUEST_SHELLS,
   QUESTS,
+  RESEARCH,
+  RESEARCHES,
+  RESEARCH_TOP,
   RESOURCES,
   RESOURCE_NAME,
   SHELL_SECONDS,
   SICK,
   WEATHER,
   type BuildingId,
+  type Cost,
   type JobId,
+  type ResearchId,
 } from './data';
+import { HERO, NIGHT_PACKS } from './hero-data';
+import { guardOf, heldSoFar, holdNow, nightPhase, packOf, untilNight, wallPower, WAVES, waveNeed, type NightReport } from './night';
+import { benchFor, canStudy, rushStudy, startStudy, studyBlock, studyCost, studySeconds, studySteps } from './research';
 import {
   autoAssign,
   build,
   buildBlock,
+  buildSeconds,
   burnsOil,
   canFestival,
   claimQuest,
@@ -49,7 +59,6 @@ import {
   rateAt,
   rush,
   rushCost,
-  secondsFor,
   setWorkers,
   slotsOf,
   usedPerMinute,
@@ -60,14 +69,23 @@ import {
   type VillageEvent,
 } from './rules';
 import { levelCap } from './heroes';
+import { beastTexture } from './voyage-art';
 
 type Container = Phaser.GameObjects.Container;
 
-export type PanelKind = BuildingId | 'people' | 'lamp' | 'quests' | 'away' | 'intro';
+export type PanelKind = BuildingId | 'people' | 'lamp' | 'quests' | 'away' | 'intro' | 'research' | 'night' | 'dawn';
 
 export interface PanelHost {
   village(): Village;
   away(): Away | null;
+  /** 알리려는 밤의 결과 */
+  dawn(): NightReport | null;
+  /** 밤의 결과를 다 보았다 */
+  dawnSeen(): void;
+  /** 짙은 안개 밤을 직접 지키러 나선다 */
+  defend(): void;
+  /** 저절로 치른 밤의 결과를 알린다 */
+  settled(report: NightReport): void;
   /** 마을이 바뀌었으니 저장하고 화면을 맞춘다. 별조개로 끝낸 공사가 있으면 함께 넘긴다. */
   changed(events?: readonly VillageEvent[]): void;
   /** 탐험 화면을 연다 */
@@ -166,12 +184,16 @@ export class HarborPanels {
     else if (kind === 'quests') this.buildQuests(view);
     else if (kind === 'away') this.buildAway(view);
     else if (kind === 'intro') this.buildIntro(view);
+    else if (kind === 'research') this.buildResearch(view);
+    else if (kind === 'night') this.buildNight(view);
+    else if (kind === 'dawn') this.buildDawn(view);
     else this.buildBuilding(view, kind);
     this.signature = this.signatureOf(kind);
     this.runLive();
   }
 
   close(): void {
+    if (this.kind === 'dawn') this.host.dawnSeen();
     this.view?.destroy(true);
     this.view = null;
     this.kind = null;
@@ -181,7 +203,7 @@ export class HarborPanels {
   /** 창에 보이는 것이 달라졌으면 다시 그리고, 아니면 흐르는 글만 맞춘다. */
   sync(): void {
     if (!this.kind) return;
-    if (this.signatureOf(this.kind) !== this.signature) this.open(this.kind);
+    if (this.kind !== 'dawn' && this.signatureOf(this.kind) !== this.signature) this.open(this.kind);
     else this.runLive();
   }
 
@@ -201,12 +223,17 @@ export class HarborPanels {
     if (kind === 'people') return `${crew}|${village.levels.hut}|${village.levels.light}`;
     if (kind === 'lamp') return `${village.lamp}|${burnsOil(village)}|${village.festival.left > 0}|${canFestival(village, Date.now())}|${rankDayOf(Date.now())}`;
     if (kind === 'quests') return `${village.quests.day}|${village.shells}|${village.quests.list.map((quest) => `${Math.floor(quest.done)}${quest.claimed}`).join(',')}`;
-    if (kind === 'away' || kind === 'intro') return kind;
+    if (kind === 'away' || kind === 'intro' || kind === 'dawn') return kind;
+    if (kind === 'research') {
+      const { levels, work } = village.research;
+      return `${village.levels.bench}|${RESEARCHES.map((id) => `${levels[id]}${studyBlock(village, id)}`).join(',')}|${work?.id}|${work ? `${rushCost(work)}${village.shells >= rushCost(work)}` : ''}`;
+    }
+    if (kind === 'night') return `${nightPhase(village, Date.now())}|${guardOf(village).total}|${village.levels.light}|${heldSoFar(village, Date.now())}|${village.night.held}`;
     const work = village.works.find((item) => item.id === kind);
     const lack = Object.keys(lacking(village, costOf(kind, village.levels[kind] + 1))).join(',');
     const needs = missingFor(village).map(({ id }) => id).join(',');
     const enough = work ? village.shells >= rushCost(work) : '';
-    return `${crew}|${village.levels[kind]}|${buildBlock(village, kind)}|${lack}|${needs}|${enough}|${work ? rushCost(work) : ''}`;
+    return `${crew}|${village.levels[kind]}|${buildBlock(village, kind)}|${lack}|${needs}|${enough}|${work ? rushCost(work) : ''}|${kind === 'bench' && canStudy(village)}`;
   }
 
   // ───────── 공통 ─────────
@@ -270,7 +297,7 @@ export class HarborPanels {
     const lines = this.effectLines(id, level);
     const needs = id === 'light' && block !== 'top' && !work ? missingFor(village) : [];
     const showStaff = job !== undefined && level > 0;
-    const sails = id === 'dock' && level > 0;
+    const sails = (id === 'dock' || id === 'bench' || id === 'wall') && level > 0;
     const bodyHeight = 58 + lines.length * 15 + (showStaff ? 34 : 0) + (sails ? 42 : 0) + (needs.length > 0 ? 8 + needs.length * 15 : 0);
     const tail = block === 'top' || block === 'locked' ? 26 : 72;
     let y = this.frame(view, level > 0 ? `${def.name} ${level}레벨` : def.name, bodyHeight + tail);
@@ -295,13 +322,18 @@ export class HarborPanels {
       y += 34;
     }
     if (sails) {
-      const half = (INNER_RIGHT - INNER_LEFT - 6) / 2;
-      panelButton(scene, view, INNER_LEFT, y, half, 32, '안개 지도', 'yellow', () => this.host.explore('map'), true, 'compass');
-      panelButton(scene, view, INNER_LEFT + half + 6, y, half, 32, '영웅', 'neutral', () => this.host.explore('heroes'), true, 'friend');
+      const all = INNER_RIGHT - INNER_LEFT;
+      const half = (all - 6) / 2;
+      if (id === 'bench') {
+        panelButton(scene, view, INNER_LEFT, y, all, 32, '연구하기', 'yellow', () => this.open('research'), true, 'flask');
+        if (canStudy(village)) this.icon(view, INNER_RIGHT - 3, y + 3, 'up', 12);
+      } else if (id === 'wall') panelButton(scene, view, INNER_LEFT, y, all, 32, '짙은 안개 밤 살피기', 'yellow', () => this.open('night'), true, 'moon');
+      else {
+        this.sailButtons(view, y, half);
+      }
       y += 42;
     }
-    if (needs.length > 0) {
-      y += 4;
+    if (needs.length > 0) {      y += 4;
       for (const need of needs) {
         this.text(view, INNER_LEFT, y, `먼저 ${BUILDING[need.id].name} ${need.level}레벨이 필요해요`, { color: THEME_CSS.bad });
         this.text(view, INNER_RIGHT, y, `지금 ${village.levels[need.id]}레벨`, { right: true });
@@ -310,7 +342,7 @@ export class HarborPanels {
       y += 4;
     }
     if (block === 'top' || block === 'locked') {
-      const note = block === 'top' ? '이 바다에서는 다 키웠어요. 다음 섬은 준비 중이에요' : `등대가 ${def.unlock}레벨이 되면 지을 수 있어요`;
+      const note = block === 'top' ? '지금은 여기까지예요. 더 높은 레벨은 준비 중이에요' : `등대가 ${def.unlock}레벨이 되면 지을 수 있어요`;
       this.text(view, MIDDLE, y + 8, note, { color: THEME_CSS.accent, center: true, room: INNER_RIGHT - INNER_LEFT });
       return;
     }
@@ -325,6 +357,11 @@ export class HarborPanels {
         if (build(village, id)) sfx.stack();
       });
     }, !block);
+  }
+
+  private sailButtons(view: Container, y: number, half: number): void {
+    panelButton(this.scene, view, INNER_LEFT, y, half, 32, '안개 지도', 'yellow', () => this.host.explore('map'), true, 'compass');
+    panelButton(this.scene, view, INNER_LEFT + half + 6, y, half, 32, '영웅', 'neutral', () => this.host.explore('heroes'), true, 'friend');
   }
 
   private buildLabel(block: BuildBlock | null, id: BuildingId, next: number): string {
@@ -352,6 +389,11 @@ export class HarborPanels {
       const lines = [`영웅 레벨은 ${compare(`${levelCap(level)}까지`, `${levelCap(next)}까지`)}`];
       return level === 0 ? ['지으면 하람, 마루, 나리가 함께해요', ...lines] : lines;
     }
+    if (id === 'bench') {
+      const step = (at: number): string => `${studySteps(at)}단계까지`;
+      return [`연구 ${compare(step(level), step(next))}`];
+    }
+    if (id === 'wall') return [`지키는 힘 ${compare(formatAmount(wallPower(village, level)), formatAmount(wallPower(village, next)))}`, '화요일과 금요일 밤에 힘을 보태요'];
     const slots = `일자리 ${compare(`${slotsOf(level)}칸`, `${slotsOf(next)}칸`)}`;
     if (id === 'herb') {
       const care = (at: number): string => `${short(SICK.care * 1.2 ** (at - 1))}명`;
@@ -363,9 +405,15 @@ export class HarborPanels {
 
   private costRow(view: Container, middle: number, id: BuildingId, next: number): void {
     const village = this.host.village();
-    const cost = costOf(id, next);
-    const lack = lacking(village, cost);
-    let x = INNER_LEFT;
+    this.costIcons(view, middle, costOf(id, next));
+    this.icon(view, INNER_RIGHT - 46, middle, 'hammer');
+    this.text(view, INNER_RIGHT, middle, formatTime(buildSeconds(village, id, next)), { right: true, room: 38 });
+  }
+
+  /** 드는 자원을 늘어놓는다. 모자란 것은 붉게 적는다. */
+  private costIcons(view: Container, middle: number, cost: Cost, left = INNER_LEFT): void {
+    const lack = lacking(this.host.village(), cost);
+    let x = left;
     for (const resource of RESOURCES) {
       const need = cost[resource];
       if (need === undefined) continue;
@@ -373,19 +421,22 @@ export class HarborPanels {
       const label = this.text(view, x + 16, middle, formatAmount(need), { color: lack[resource] === undefined ? THEME_CSS.good : THEME_CSS.bad });
       x += 22 + label.width;
     }
-    this.icon(view, INNER_RIGHT - 46, middle, 'hammer');
-    this.text(view, INNER_RIGHT, middle, formatTime(secondsFor(id, next)), { right: true, room: 38 });
   }
 
   /** 공사가 얼마나 되었는지와, 별조개로 바로 끝내는 버튼 */
   private workBar(view: Container, top: number, id: BuildingId): void {
+    const find = (): { left: number; total: number } | undefined => this.host.village().works.find((item) => item.id === id);
+    this.rushBar(view, top, find, () => rush(this.host.village(), id));
+  }
+
+  private rushBar(view: Container, top: number, find: () => { left: number; total: number } | null | undefined, finish: () => readonly VillageEvent[]): void {
     const { scene } = this;
     const width = INNER_RIGHT - INNER_LEFT;
     const bar = scene.add.graphics();
     view.add(bar);
     const label = this.text(view, MIDDLE, top + 8, '', { color: THEME_CSS.inkDeep, center: true });
     this.live.push(() => {
-      const work = this.host.village().works.find((item) => item.id === id);
+      const work = find();
       if (!work) return;
       bar.clear();
       bar.fillStyle(THEME.dim, 1).fillRoundedRect(INNER_LEFT, top, width, 15, 7.5);
@@ -393,10 +444,10 @@ export class HarborPanels {
       label.setText(`${formatTime(work.left)} 남았어요`);
     });
     const village = this.host.village();
-    const work = village.works.find((item) => item.id === id);
+    const work = find();
     if (!work) return;
     const need = rushCost(work);
-    panelButton(scene, view, INNER_LEFT, top + 24, width, 34, `별조개 ${need}개로 바로 끝내기`, 'yellow', () => this.act(() => rush(village, id)), village.shells >= need, 'shell');
+    panelButton(scene, view, INNER_LEFT, top + 24, width, 34, `별조개 ${need}개로 바로 끝내기`, 'yellow', () => this.act(finish), village.shells >= need, 'shell');
   }
 
   // ───────── 주민 ─────────
@@ -527,7 +578,146 @@ export class HarborPanels {
     this.rule(view, y);
     this.icon(view, INNER_LEFT + 7, y + 17, 'shell', 16);
     this.text(view, INNER_LEFT + 20, y + 11, `별조개 ${village.shells}개`, { color: THEME_CSS.inkDeep });
-    this.text(view, INNER_LEFT + 20, y + 25, `하나로 공사를 ${SHELL_SECONDS / 60}분 줄여요. 표류 상자에도 있어요`, { room: 170 });
+    this.text(view, INNER_LEFT + 20, y + 25, `하나로 공사나 연구를 ${SHELL_SECONDS / 60}분 줄여요. 표류 상자에도 있어요`, { room: 170 });
+  }
+
+  // ───────── 작업대의 연구 ─────────
+
+  private buildResearch(view: Container): void {
+    const { scene } = this;
+    const village = this.host.village();
+    const { levels, work } = village.research;
+    const row = 47;
+    let y = this.frame(view, '작업대 연구', RESEARCHES.length * row + (work ? 66 : 20)) - 4;
+    const icons: Readonly<Record<ResearchId, FogIcon>> = { craft: 'hammer', wick: 'oil', frame: 'frame', drill: 'harpoon', mortar: 'wall' };
+    for (const id of RESEARCHES) {
+      const def = RESEARCH[id];
+      const level = levels[id];
+      const block = studyBlock(village, id);
+      this.rule(view, y);
+      this.icon(view, INNER_LEFT + 8, y + 15, icons[id], 16);
+      this.text(view, INNER_LEFT + 21, y + 11, `${def.name} ${level}/${RESEARCH_TOP}`, { color: THEME_CSS.inkDeep, small: false, room: 116 });
+      const percent = (at: number): string => `${Math.round(def.each * at * 1000) / 10}%`;
+      this.text(view, INNER_LEFT + 21, y + 24, block === 'top' ? `${def.about} (${percent(level)})` : `${def.about} (${percent(level)}, 다음 ${percent(level + 1)})`, { room: 111 });
+      if (work?.id === id) this.text(view, INNER_RIGHT - 28, y + row / 2, '연구 중', { center: true, color: THEME_CSS.accent });
+      else if (block === 'top') this.text(view, INNER_RIGHT - 28, y + row / 2, '다 익혔어요', { center: true, color: THEME_CSS.good });
+      else {
+        this.costIcons(view, y + 38, studyCost(id, level + 1), INNER_LEFT + 14);
+        const label = block === 'bench' ? `작업대 ${benchFor(level + 1)}` : '연구';
+        panelButton(scene, view, INNER_RIGHT - 54, y + 5, 54, 26, label, block === null ? 'pink' : 'neutral', () => {
+          this.act(() => {
+            if (startStudy(village, id)) sfx.stack();
+          });
+        }, block === null);
+        this.text(view, INNER_RIGHT, y + 39, formatTime(studySeconds(village, level + 1)), { right: true, room: 52 });
+      }
+      y += row;
+    }
+    this.rule(view, y);
+    if (work) this.rushBar(view, y + 8, () => this.host.village().research.work, () => rushStudy(this.host.village()));
+    else this.text(view, MIDDLE, y + 12, '한 번에 하나씩, 마을을 닫아 두어도 이어져요', { center: true, room: 192, color: THEME_CSS.faint });
+  }
+
+  // ───────── 짙은 안개 밤 ─────────
+
+  private buildNight(view: Container): void {
+    const { scene } = this;
+    const village = this.host.village();
+    const now = Date.now();
+    const phase = nightPhase(village, now);
+    const guard = guardOf(village);
+    const held = phase === 'open' ? heldSoFar(village, now) : 0;
+    const row = 34;
+    let y = this.frame(view, '짙은 안개 밤', 24 + 66 + WAVES * row + 50);
+    const when = this.text(view, MIDDLE, y + 4, '', { center: true, color: phase === 'open' ? THEME_CSS.bad : THEME_CSS.ink });
+    this.live.push(() => {
+      const time = Date.now();
+      const wait = untilNight(this.host.village(), time);
+      const hours = Math.floor(wait / 3600);
+      when.setText(
+        phase === 'open'
+          ? '안개 짐승이 몰려왔어요! 자정까지 직접 지킬 수 있어요'
+          : phase === 'later'
+            ? `오늘 밤 ${NIGHT.hour - 12}시에 몰려와요 (${formatTime(wait)} 남음)`
+            : `다음 밤까지 ${hours >= 24 ? `${Math.floor(hours / 24)}일 ${hours % 24}시간` : formatTime(wait)}`,
+      );
+      when.setScale(Math.min(1, 192 / when.width));
+    });
+    y += 18;
+    this.rule(view, y);
+    // 지키는 힘을 이루는 것들
+    const parts: [string, string][] = [
+      ['편성한 영웅', formatAmount(guard.party)],
+      ['쉬는 영웅', `+${formatAmount(guard.rest)}`],
+      ['방벽', village.levels.wall > 0 ? `+${formatAmount(guard.wall)}` : '아직 없어요'],
+      ['등불', guard.lamp === 1 ? '그대로' : `${guard.lamp > 1 ? '+' : '-'}${Math.round(Math.abs(guard.lamp - 1) * 100)}%`],
+    ];
+    parts.forEach(([name, value], index) => {
+      const left = INNER_LEFT + (index % 2) * 100;
+      const middle = y + 12 + Math.floor(index / 2) * 15;
+      this.text(view, left, middle, name, { room: 48 });
+      this.text(view, left + 92, middle, value, { right: true, color: THEME_CSS.ink, room: 42 });
+    });
+    this.text(view, INNER_LEFT, y + 47, '지키는 힘', { color: THEME_CSS.inkDeep, small: false });
+    this.text(view, INNER_RIGHT, y + 47, formatAmount(guard.total), { right: true, color: THEME_CSS.inkDeep, small: false });
+    y += 62;
+    for (let wave = 0; wave < WAVES; wave += 1) {
+      this.rule(view, y);
+      const need = waveNeed(village, wave);
+      this.text(view, INNER_LEFT, y + 11, `${['첫', '두', '세'][wave]} 번째 물결`, { color: THEME_CSS.inkDeep });
+      this.text(view, INNER_LEFT, y + 24, `힘 ${formatAmount(need)}`);
+      NIGHT_PACKS[packOf(village)][wave].forEach((id, index) => {
+        const image = scene.add.image(INNER_LEFT + 64 + index * 17, y + row / 2, beastTexture(scene, id));
+        view.add(image.setScale(18 / image.width));
+      });
+      const [word, color] = wave < held ? ['막았어요', THEME_CSS.good] : guard.total >= need ? ['저절로 막아요', THEME_CSS.good] : guard.total >= need * 0.75 ? ['해볼 만해요', THEME_CSS.accent] : ['버거워요', THEME_CSS.bad];
+      this.text(view, INNER_RIGHT, y + row / 2, word, { right: true, color, room: 50 });
+      y += row;
+    }
+    this.rule(view, y);
+    this.text(view, MIDDLE, y + 11, '많이 막을수록 더 받고, 놓치면 주민 몇이 앓아누워요', { center: true, room: 192, color: THEME_CSS.faint });
+    const half = (INNER_RIGHT - INNER_LEFT - 6) / 2;
+    if (phase === 'open') {
+      panelButton(scene, view, INNER_LEFT, y + 22, half, 34, '맡겨 두기', 'neutral', () => {
+        const report = holdNow(village, Date.now());
+        if (report) this.host.settled(report);
+      });
+      panelButton(scene, view, INNER_LEFT + half + 6, y + 22, half, 34, '직접 지키기', 'pink', () => this.host.defend());
+      return;
+    }
+    panelButton(scene, view, INNER_LEFT, y + 22, half, 34, '영웅 키우기', 'yellow', () => this.host.explore('heroes'));
+    panelButton(scene, view, INNER_LEFT + half + 6, y + 22, half, 34, '등불 살피기', 'neutral', () => this.open('lamp'));
+  }
+
+  /** 밤의 결과 */
+  private buildDawn(view: Container): void {
+    const report = this.host.dawn();
+    if (!report) return;
+    const { held, sick, reward, byHand } = report;
+    const goods = RESOURCES.filter((resource) => (reward.goods?.[resource] ?? 0) > 0);
+    const extra = [reward.shells ? `별조개 ${reward.shells}개` : '', reward.shards ? `${HERO[reward.shards.hero].name} 조각 ${reward.shards.count}개` : ''].filter(Boolean).join(', ');
+    const notes = [sick > 0 ? `안개가 스며들어 ${sick}명이 앓아누웠어요` : held === WAVES ? '아무도 앓지 않았어요' : '', byHand && held > 0 ? '영웅들과 함께 직접 지켰어요' : '', held < WAVES ? '영웅과 방벽을 키우면 더 막을 수 있어요' : ''].filter(Boolean);
+    const title = held === WAVES ? '섬을 지켜 냈어요!' : held > 0 ? '안개 밤이 지나갔어요' : '안개에 밀렸어요';
+    let y = this.frame(view, title, 56 + (goods.length > 0 ? 42 : 0) + 20 + notes.length * 16 + 44, false);
+    for (let wave = 0; wave < WAVES; wave += 1) {
+      const icon = this.scene.add.image(MIDDLE + (wave - 1) * 40, y + 16, iconTexture(this.scene, 'wall')).setDisplaySize(30, 30);
+      view.add(wave < held ? icon : icon.setTint(0x9a94b8).setAlpha(0.35));
+    }
+    this.text(view, MIDDLE, y + 43, `물결 ${WAVES}번 가운데 ${held}번을 막았어요`, { center: true, color: THEME_CSS.inkDeep, small: false, room: 192 });
+    y += 56;
+    goods.forEach((resource, index) => {
+      const x = MIDDLE + (index - (goods.length - 1) / 2) * 56;
+      this.icon(view, x, y + 9, resource, 20);
+      this.text(view, x, y + 28, `+${formatAmount(reward.goods?.[resource] ?? 0)}`, { center: true, color: THEME_CSS.good, small: false });
+    });
+    if (goods.length > 0) y += 42;
+    this.text(view, MIDDLE, y + 6, extra, { center: true, color: THEME_CSS.good, small: false, room: 192 });
+    y += 20;
+    for (const note of notes) {
+      this.text(view, MIDDLE, y + 6, note, { center: true, color: THEME_CSS.ink, room: 192 });
+      y += 16;
+    }
+    panelButton(this.scene, view, MIDDLE - 50, y + 8, 100, 30, '좋아요', 'pink', () => this.close());
   }
 
   // ───────── 돌아왔을 때와 첫인사 ─────────
@@ -535,7 +725,7 @@ export class HarborPanels {
   private buildAway(view: Container): void {
     const away = this.host.away();
     if (!away) return;
-    const built = away.events.flatMap((event) => (event.kind === 'built' ? [`${BUILDING[event.id].name} ${event.level}레벨 완성`] : []));
+    const built = away.events.flatMap((event) => (event.kind === 'built' ? [`${BUILDING[event.id].name} ${event.level}레벨 완성`] : event.kind === 'studied' ? [`${RESEARCH[event.id].name} ${event.level}단계 연구를 마쳤어요`] : []));
     const count = (kind: VillageEvent['kind']): number => away.events.filter((event) => event.kind === kind).length;
     const notes = [...built.slice(0, 3)];
     if (count('arrived') > 0) notes.push(`새 주민 ${count('arrived')}명이 왔어요`);

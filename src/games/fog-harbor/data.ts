@@ -1,5 +1,5 @@
 /**
- * 안개섬 등대마을의 내용: 자원, 건물, 등대의 빛, 날씨, 의뢰.
+ * 안개섬 등대마을의 내용: 자원, 건물, 연구, 등대의 빛, 날씨, 짙은 안개 밤, 의뢰.
  * 수를 고칠 때는 여기 표만 고친다. 계산(rules.ts)과 화면은 표를 읽어서 움직이고, 자동 플레이(bot.ts)의 테스트가 걸리는 날수를 지킨다.
  * 세이브에는 여기 적힌 id와 레벨만 남으므로, id는 한 번 정하면 바꾸지 않는다.
  */
@@ -24,7 +24,7 @@ export const RESOURCE_NAME: Readonly<Record<Resource, string>> = {
 
 // ───────── 건물 ─────────
 
-export const BUILDINGS = ['light', 'hut', 'lumber', 'fisher', 'oil', 'quarry', 'herb', 'dock'] as const;
+export const BUILDINGS = ['light', 'hut', 'lumber', 'fisher', 'oil', 'quarry', 'herb', 'dock', 'bench', 'wall'] as const;
 export type BuildingId = (typeof BUILDINGS)[number];
 
 /** 주민이 일하는 건물 */
@@ -32,7 +32,7 @@ export const JOBS = ['lumber', 'fisher', 'oil', 'quarry', 'herb'] as const;
 export type JobId = (typeof JOBS)[number];
 
 /** 지금까지 만든 가장 높은 레벨. 다음 섬이 나오면 올린다. */
-export const TOP_LEVEL = 10;
+export const TOP_LEVEL = 15;
 
 export type Cost = Partial<Record<Resource, number>>;
 
@@ -59,17 +59,20 @@ export const BUILDING: Readonly<Record<BuildingId, BuildingDef>> = {
   quarry: { name: '채석장', about: '돌을 캐요', unlock: 3, cost: { wood: 24, fish: 10 }, makes: 'stone', rate: 5 },
   herb: { name: '약초집', about: '안개에 앓는 주민을 낫게 해요', unlock: 4, cost: { wood: 16, stone: 8 } },
   dock: { name: '선착장', about: '영웅들이 모여 안개 바다로 나가요', unlock: 3, cost: { wood: 18, fish: 10 } },
+  bench: { name: '작업대', about: '마을 솜씨를 하나씩 갈고닦아요', unlock: 6, cost: { wood: 18, stone: 9 } },
+  wall: { name: '방벽', about: '짙은 안개 밤에 몰려오는 짐승을 막아요', unlock: 7, cost: { wood: 12, stone: 14 } },
 };
 
-/** 레벨마다 짓는 값이 이만큼 곱해진다. */
+/** 레벨마다 짓는 값이 이만큼 곱해진다. 첫 바다를 지난 LATE.from레벨 뒤로는 LATE.growth배로 천천히 는다. */
 export const COST_GROWTH = 2.25;
+export const LATE = { from: 10, growth: 1.8 } as const;
 /** 돌과 기름은 이 레벨로 올릴 때부터 든다. 채석장과 기름집을 짓기 전에 막히지 않게 한다. */
 export const COST_FROM: Readonly<Partial<Record<Resource, number>>> = { stone: 4, oil: 6, fish: 2 };
 /** 레벨마다 한 사람이 만드는 양이 이만큼 곱해진다. */
 export const RATE_GROWTH = 1.2;
 
 /** 등대를 그 레벨로 올리는 데 걸리는 시간(초). 첫 칸이 1레벨이다. */
-export const LIGHT_SECONDS = [0, 15, 60, 3 * MINUTE, 7 * MINUTE, 20 * MINUTE, 45 * MINUTE, 80 * MINUTE, 2 * HOUR, 3 * HOUR] as const;
+export const LIGHT_SECONDS = [0, 15, 60, 3 * MINUTE, 7 * MINUTE, 20 * MINUTE, 45 * MINUTE, 80 * MINUTE, 2 * HOUR, 3 * HOUR, 3 * HOUR, 3.5 * HOUR, 4 * HOUR, 4 * HOUR, 4.5 * HOUR] as const;
 /** 다른 건물은 등대의 이만큼이 걸린다. 새로 짓는 것은 FOUND_SECONDS다. */
 export const OTHER_SECONDS = 0.5;
 export const FOUND_SECONDS = 6;
@@ -83,10 +86,15 @@ export const LIGHT_NEEDS: ReadonlyArray<Readonly<Partial<Record<BuildingId, numb
   { fisher: 2, quarry: 2 },
   { lumber: 4, herb: 1, dock: 1 },
   { hut: 5, oil: 4 },
-  { quarry: 6, fisher: 6 },
-  { lumber: 7, herb: 5 },
+  { quarry: 6, fisher: 6, bench: 1 },
+  { lumber: 7, herb: 5, wall: 1 },
   { hut: 8, oil: 8 },
   { quarry: 9, fisher: 9 },
+  { lumber: 10, wall: 8 },
+  { hut: 11, bench: 9 },
+  { quarry: 12, herb: 10 },
+  { oil: 13, wall: 12 },
+  { hut: 14, fisher: 14, bench: 13 },
 ];
 
 // ───────── 주민 ─────────
@@ -147,6 +155,26 @@ export const OIL = {
 /** 하루 한 번 여는 등대 축제: 이만큼 동안 모두가 rate배로 만든다. */
 export const FESTIVAL = { seconds: HOUR, rate: 2 } as const;
 
+// ───────── 작업대의 연구 ─────────
+
+export const RESEARCHES = ['craft', 'wick', 'frame', 'drill', 'mortar'] as const;
+export type ResearchId = (typeof RESEARCHES)[number];
+
+/** each는 한 단계마다 더해지는 비율, cost는 건물 값처럼 RESEARCH_WORTH의 레벨을 따라 곱해진다. */
+export const RESEARCH: Readonly<Record<ResearchId, { name: string; about: string; each: number; cost: Cost }>> = {
+  craft: { name: '손에 익은 연장', about: '모두가 더 많이 만들어요', each: 0.03, cost: { wood: 16, fish: 8 } },
+  wick: { name: '알뜰한 심지', about: '등대가 기름을 덜 써요', each: 0.04, cost: { wood: 9, stone: 6 } },
+  frame: { name: '튼튼한 비계', about: '공사가 빨리 끝나요', each: 0.03, cost: { wood: 14, stone: 7 } },
+  drill: { name: '바닷가 훈련', about: '영웅의 체력과 공격이 올라요', each: 0.025, cost: { fish: 12, stone: 8 } },
+  mortar: { name: '조개 반죽', about: '방벽이 더 단단해져요', each: 0.08, cost: { stone: 12, oil: 3 } },
+};
+/** 연구마다 1단계부터 필요한 작업대 레벨 */
+export const RESEARCH_NEEDS = [1, 2, 4, 5, 7, 8, 10, 11, 13, 15] as const;
+export const RESEARCH_TOP = RESEARCH_NEEDS.length;
+/** 단계마다의 값과 시간은 이 레벨의 건물을 따른다. 시간은 그 레벨의 등대 공사에 RESEARCH_TIME을 곱한다. */
+export const RESEARCH_WORTH = [5, 6, 7, 8, 9, 10, 11, 12, 13, 15] as const;
+export const RESEARCH_TIME = 0.5;
+
 // ───────── 날씨 ─────────
 
 export const WEATHERS = ['clear', 'haze', 'thick'] as const;
@@ -161,8 +189,10 @@ export const WEATHER: Readonly<Record<Weather, { name: string; about: string; mo
   haze: { name: '안개', about: '빛을 아끼면 앓을 수 있어요', mood: 0, sick: { save: 0.3, normal: 0, bright: 0 } },
   thick: { name: '짙은 안개', about: '환하게 켜야 아무도 앓지 않아요', mood: -12, sick: { save: 1.5, normal: 0.6, bright: 0 } },
 };
-/** 날씨의 확률. 짙은 안개는 이틀 잇달아 오지 않는다. */
-export const WEATHER_ODDS = { thick: 0.28, clear: 0.35 } as const;
+/** 짙은 안개가 오는 요일(0이 일요일, 한국 시각). 등대가 NIGHT.from레벨이면 그날 밤에 짐승이 몰려온다. */
+export const THICK_DAYS: readonly number[] = [2, 5];
+/** 다른 날이 맑을 확률 */
+export const CLEAR_ODDS = 0.49;
 
 export const SICK = {
   /** 불이 꺼진 동안 여덟 명 가운데 한 시간에 앓는 사람 */
@@ -172,6 +202,38 @@ export const SICK = {
   rest: 0.4,
   /** 약초집에서 일하는 한 사람이 한 시간에 낫게 하는 사람(1레벨) */
   care: 2,
+} as const;
+
+// ───────── 짙은 안개 밤 ─────────
+
+export const NIGHT = {
+  /** 이 등대 레벨부터 짐승이 몰려온다 */
+  from: 6,
+  /** 밤이 시작되는 시각(한국 시각). 자정까지 직접 지킬 수 있고, 그때까지 안 했으면 저절로 치른다. */
+  hour: 21,
+  /** 등대가 from레벨일 때의 세기와, 레벨마다 곱해지는 값 */
+  need: 1700,
+  growth: 1.42,
+  /** 물결마다의 세기. 하나를 놓치면 그 밤은 거기서 끝난다. */
+  waves: [0.75, 1, 1.4],
+  /** 막은 물결 수마다 받는 별조개와 조각, 그리고 자원(일터를 다 채우고 이만큼(분) 만드는 양) */
+  shells: [1, 2, 4, 6],
+  shards: [0, 2, 4, 6],
+  minutes: [0, 6, 12, 20],
+  /** 놓친 물결마다 앓아눕는 주민의 비율 */
+  sick: 0.08,
+  /** 오래 비웠으면 가장 가까운 이만큼의 밤만 치른다 */
+  most: 2,
+} as const;
+
+/** 지키는 힘: 편성한 영웅에 쉬는 영웅의 rest만큼과 방벽을 더하고, 등대의 빛에 따라 곱한다. */
+export const GUARD = {
+  rest: 0.3,
+  /** 방벽 1레벨의 힘과 레벨마다 곱해지는 값 */
+  wall: 210,
+  growth: 1.33,
+  lamp: { save: 0.9, normal: 1, bright: 1.15 } as Readonly<Record<Lamp, number>>,
+  dark: 0.75,
 } as const;
 
 // ───────── 닫아 둔 동안 ─────────
