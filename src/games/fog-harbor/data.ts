@@ -24,7 +24,7 @@ export const RESOURCE_NAME: Readonly<Record<Resource, string>> = {
 
 // ───────── 건물 ─────────
 
-export const BUILDINGS = ['light', 'hut', 'lumber', 'fisher', 'oil', 'quarry', 'herb'] as const;
+export const BUILDINGS = ['light', 'hut', 'lumber', 'fisher', 'oil', 'quarry', 'herb', 'dock'] as const;
 export type BuildingId = (typeof BUILDINGS)[number];
 
 /** 주민이 일하는 건물 */
@@ -58,6 +58,7 @@ export const BUILDING: Readonly<Record<BuildingId, BuildingDef>> = {
   oil: { name: '기름집', about: '동백 열매로 등대 기름을 짜요', unlock: 2, cost: { wood: 20, stone: 10 }, makes: 'oil', rate: 4 },
   quarry: { name: '채석장', about: '돌을 캐요', unlock: 3, cost: { wood: 24, fish: 10 }, makes: 'stone', rate: 5 },
   herb: { name: '약초집', about: '안개에 앓는 주민을 낫게 해요', unlock: 4, cost: { wood: 16, stone: 8 } },
+  dock: { name: '선착장', about: '영웅들이 모여 안개 바다로 나가요', unlock: 3, cost: { wood: 18, fish: 10 } },
 };
 
 /** 레벨마다 짓는 값이 이만큼 곱해진다. */
@@ -80,7 +81,7 @@ export const LIGHT_NEEDS: ReadonlyArray<Readonly<Partial<Record<BuildingId, numb
   { lumber: 1, fisher: 1 },
   { hut: 2, oil: 1 },
   { fisher: 2, quarry: 2 },
-  { lumber: 4, herb: 1 },
+  { lumber: 4, herb: 1, dock: 1 },
   { hut: 5, oil: 4 },
   { quarry: 6, fisher: 6 },
   { lumber: 7, herb: 5 },
@@ -204,6 +205,7 @@ export const QUESTS = {
   bright: { text: '등대를 환하게 켜 두기', goal: 30 },
   festival: { text: '등대 축제 열기', goal: 1 },
   tap: { text: '주민과 인사하기', goal: 5 },
+  hunt: { text: '안개 짐승 이기기', goal: 2 },
 } as const;
 export type QuestId = keyof typeof QUESTS;
 export const QUEST_IDS = Object.keys(QUESTS) as QuestId[];

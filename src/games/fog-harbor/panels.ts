@@ -59,6 +59,7 @@ import {
   type Village,
   type VillageEvent,
 } from './rules';
+import { levelCap } from './heroes';
 
 type Container = Phaser.GameObjects.Container;
 
@@ -69,6 +70,8 @@ export interface PanelHost {
   away(): Away | null;
   /** 마을이 바뀌었으니 저장하고 화면을 맞춘다. 별조개로 끝낸 공사가 있으면 함께 넘긴다. */
   changed(events?: readonly VillageEvent[]): void;
+  /** 탐험 화면을 연다 */
+  explore(kind: 'map' | 'heroes'): void;
 }
 
 const STYLES = {
@@ -267,7 +270,8 @@ export class HarborPanels {
     const lines = this.effectLines(id, level);
     const needs = id === 'light' && block !== 'top' && !work ? missingFor(village) : [];
     const showStaff = job !== undefined && level > 0;
-    const bodyHeight = 58 + lines.length * 15 + (showStaff ? 34 : 0) + (needs.length > 0 ? 8 + needs.length * 15 : 0);
+    const sails = id === 'dock' && level > 0;
+    const bodyHeight = 58 + lines.length * 15 + (showStaff ? 34 : 0) + (sails ? 42 : 0) + (needs.length > 0 ? 8 + needs.length * 15 : 0);
     const tail = block === 'top' || block === 'locked' ? 26 : 72;
     let y = this.frame(view, level > 0 ? `${def.name} ${level}레벨` : def.name, bodyHeight + tail);
 
@@ -289,6 +293,12 @@ export class HarborPanels {
       this.text(view, INNER_LEFT + 18, y + 13, '일하는 주민', { color: THEME_CSS.ink });
       this.stepper(view, INNER_RIGHT, y + 13, job);
       y += 34;
+    }
+    if (sails) {
+      const half = (INNER_RIGHT - INNER_LEFT - 6) / 2;
+      panelButton(scene, view, INNER_LEFT, y, half, 32, '안개 지도', 'yellow', () => this.host.explore('map'), true, 'compass');
+      panelButton(scene, view, INNER_LEFT + half + 6, y, half, 32, '영웅', 'neutral', () => this.host.explore('heroes'), true, 'friend');
+      y += 42;
     }
     if (needs.length > 0) {
       y += 4;
@@ -338,6 +348,10 @@ export class HarborPanels {
       return lines;
     }
     if (id === 'hut') return [`살 수 있는 주민 ${compare(`${housing(level)}명`, `${housing(next)}명`)}`];
+    if (id === 'dock') {
+      const lines = [`영웅 레벨은 ${compare(`${levelCap(level)}까지`, `${levelCap(next)}까지`)}`];
+      return level === 0 ? ['지으면 하람, 마루, 나리가 함께해요', ...lines] : lines;
+    }
     const slots = `일자리 ${compare(`${slotsOf(level)}칸`, `${slotsOf(next)}칸`)}`;
     if (id === 'herb') {
       const care = (at: number): string => `${short(SICK.care * 1.2 ** (at - 1))}명`;

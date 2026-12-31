@@ -48,7 +48,7 @@ import {
   type BuildingId,
   type Resource,
 } from './data';
-import { HARBOR_SONG } from './music';
+import { BATTLE_SONG, HARBOR_SONG } from './music';
 import { HarborPanels, panelButton, type PanelKind } from './panels';
 import {
   advance,
@@ -59,7 +59,6 @@ import {
   createVillage,
   formatAmount,
   formatTime,
-  goalOf,
   harvest,
   housing,
   idle,
@@ -78,6 +77,8 @@ import {
   type VillageEvent,
 } from './rules';
 import { villageStore } from './store';
+import { harborGoal, nextTile } from './voyage';
+import { VoyageView, type VoyageStart } from './voyage-view';
 
 type Container = Phaser.GameObjects.Container;
 type Image = Phaser.GameObjects.Image;
@@ -88,13 +89,14 @@ const W = GAME_WIDTH;
 const MARGIN = 8;
 
 /** 섬의 터마다 놓이는 건물: 왼쪽과 오른쪽, 위에서 아래로. 처음 짓는 것들이 등대와 가깝다. */
-const PLOTS: readonly { id: PlotId; side: -1 | 1; row: number }[] = [
+const PLOTS: readonly { id: PlotId; side: -1 | 0 | 1; row: number }[] = [
   { id: 'herb', side: -1, row: 0 },
   { id: 'quarry', side: 1, row: 0 },
   { id: 'lumber', side: -1, row: 1 },
   { id: 'fisher', side: 1, row: 1 },
   { id: 'hut', side: -1, row: 2 },
   { id: 'oil', side: 1, row: 2 },
+  { id: 'dock', side: 0, row: 3 },
 ];
 
 /** 터의 줄 사이(섬 반지름에 대한 비율)와, 가운데 줄이 섬 한가운데에서 내려온 만큼 */
@@ -105,7 +107,7 @@ const ROW_MIDDLE = 14;
 const TOP = { row1: 8, row2: 39, chip: 20 } as const;
 const BOTTOM = { buttons: 32, goal: 26, gap: 6 } as const;
 
-const DEPTH = { ground: 1, town: 5, dusk: 10, glow: 11, fog: 12, sign: 14, hud: 30, fx: 40, panel: 60, banner: 80 } as const;
+const DEPTH = { ground: 1, town: 5, dusk: 10, glow: 11, fog: 12, sign: 14, hud: 30, fx: 40, panel: 60, voyage: 70, banner: 80 } as const;
 
 /** 섬을 걸어 다니는 주민은 많아도 이만큼만 그린다. */
 const MOST_FOLK = 9;
@@ -123,6 +125,7 @@ const AWAY_NOTICE = 120;
 /** 화면 크기가 바뀌어 다시 열 때 넘겨받는 것 */
 export interface HarborStart {
   panel?: PanelKind;
+  voyage?: VoyageStart;
 }
 
 interface PlotView {
@@ -178,10 +181,11 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
   private yieldView: Container | null = null;
   /** create가 불린 횟수. 저장을 읽는 사이에 화면이 다시 만들어졌는지 알아본다. */
   private opened = 0;
-  private restore: PanelKind | null = null;
+  private restore: HarborStart = {};
   private calm = false;
 
   private panels!: HarborPanels;
+  private voyage!: VoyageView;
   private away: Away | null = null;
   private layout!: WorldLayout;
   private seaTop = 0;
@@ -218,7 +222,7 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
 
   create(data?: HarborStart): void {
     this.built = false;
-    this.restore = data?.panel ?? null;
+    this.restore = { panel: data?.panel, voyage: data?.voyage };
     // Phaser는 데이터 없이 다시 시작하면 앞에 받은 데이터를 그대로 넘긴다. 다음에 허브에서 열 때 창이 뜨지 않게 지운다.
     this.sys.settings.data = {};
     this.waiting = false;
@@ -240,8 +244,26 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     this.calm = wantsReducedMotion((query) => window.matchMedia(query));
     this.panels = new HarborPanels(
       this,
-      { village: () => this.state, away: () => this.away, changed: (events) => this.changed(events) },
+      {
+        village: () => this.state,
+        away: () => this.away,
+        changed: (events) => this.changed(events),
+        explore: (kind) => {
+          this.panels.close();
+          this.voyage.open(kind);
+        },
+      },
       DEPTH.panel,
+    );
+    this.voyage = new VoyageView(
+      this,
+      {
+        village: () => this.state,
+        changed: () => this.changed([]),
+        battling: (on) => music.play(on ? BATTLE_SONG : HARBOR_SONG),
+        calm: this.calm,
+      },
+      DEPTH.voyage,
     );
     setHome(null);
     this.buildWorld();
@@ -279,6 +301,7 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
   }
 
   onBackRequest(): void {
+    if (this.voyage.back()) return;
     if (this.panels.kind) {
       this.panels.close();
       return;
@@ -290,7 +313,10 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
   /** 화면 크기가 바뀌어 다시 만들 때(core/refit.ts) 열려 있던 창을 넘긴다. 돌아왔을 때의 알림은 다시 띄우지 않는다. */
   refitData(): HarborStart | undefined {
     const kind = this.panels.kind;
-    return this.built && kind && kind !== 'away' ? { panel: kind } : undefined;
+    const voyage = this.voyage.snapshot();
+    if (!this.built) return undefined;
+    if (voyage) return { voyage };
+    return kind && kind !== 'away' ? { panel: kind } : undefined;
   }
 
   override update(_time: number, delta: number): void {
@@ -300,12 +326,14 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     music.tick();
     // 마을의 시간은 실제 시계로 잰다. Phaser의 delta는 초당 5번도 못 그리는 기기에서 잘려서, 그것으로 재면 15초짜리 공사가 더 오래 걸린다.
     const now = performance.now();
-    const events = advance(this.state, Math.min((now - this.livedAt) / 1000, MAX_LIVED), Date.now());
+    const lived = Math.min((now - this.livedAt) / 1000, MAX_LIVED);
+    const events = advance(this.state, lived, Date.now());
     this.livedAt = now;
     if (events.length > 0) this.changed(events);
     this.moveFolk(dt);
     this.moveCrates(dt);
     this.moveAir();
+    this.voyage.update(lived);
     this.slowTick -= dt;
     if (this.slowTick <= 0) {
       this.slowTick = 0.3;
@@ -332,8 +360,11 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     else this.welcomeBack();
     this.syncAll();
     // 그사이 다른 창(돌아왔을 때의 알림)이 떴으면 그것을 둔다.
-    if (this.restore && !this.panels.kind) this.panels.open(this.restore);
-    this.restore = null;
+    if (!this.panels.kind) {
+      if (this.restore.voyage && this.state.levels.dock > 0) this.voyage.resume(this.restore.voyage);
+      else if (this.restore.panel) this.panels.open(this.restore.panel);
+    }
+    this.restore = {};
   }
 
   /** 닫아 둔 동안을 흘리고, 오래 비웠으면 그동안의 일을 알린다. */
@@ -424,7 +455,8 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     const cx = W / 2;
     const cy = top + (this.seaTop - top) / 2;
     const gap = ry * ROW_GAP;
-    const plots = PLOTS.map(({ side, row }) => ({ x: cx + side * 72, y: cy + ROW_MIDDLE + (row - 1) * gap }));
+    // 선착장은 섬 아래쪽 바닷가에 걸친다.
+    const plots = PLOTS.map(({ side, row }) => ({ x: cx + side * 72, y: side === 0 ? cy + ry + 1 : cy + ROW_MIDDLE + (row - 1) * gap }));
     this.layout = { width: W, height, cx, cy, rx: 113, ry, light: { x: cx, y: cy + Math.min(42, gap * 0.5) }, plots };
     this.add.image(0, 0, worldTexture(this, this.layout)).setOrigin(0, 0).setDepth(DEPTH.ground);
   }
@@ -625,7 +657,7 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     const { cx, cy, rx, ry } = this.layout;
     // 건물 사이의 길: 가운데 띠와 줄 사이의 빈 곳을 다닌다.
     const gap = ry * ROW_GAP;
-    if (Math.random() < 0.5) return { x: cx + (Math.random() - 0.5) * 70, y: cy + ry * (0.5 + Math.random() * 0.24) };
+    if (Math.random() < 0.5) return { x: cx + (Math.random() - 0.5) * 70, y: cy + ry * (0.42 + Math.random() * 0.2) };
     const row = Math.floor(Math.random() * 3) - 1;
     return { x: cx + (Math.random() < 0.5 ? -1 : 1) * (26 + Math.random() * (rx - 60)), y: cy + ROW_MIDDLE + row * gap + 22 };
   }
@@ -709,7 +741,7 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     const left = Math.random() < 0.5;
     const x = left ? -20 : W + 20;
     const y = this.seaTop + 23;
-    const image = this.add.image(x, y, crateTexture(this)).setDepth(DEPTH.sign);
+    const image = this.add.image(x, y, crateTexture(this)).setDepth(DEPTH.ground + 1);
     const crate: CrateView = { image, zone: this.add.zone(0, 0, 1, 1), x, y, speed: (left ? 1 : -1) * (8 + Math.random() * 3) };
     crate.zone.destroy();
     crate.zone = addTapZone(this, x - 20, y - 18, 40, 36, (pressed) => image.setScale(pressed ? 0.92 : 1), () => this.takeCrate(crate)).setDepth(DEPTH.sign + 1);
@@ -807,24 +839,28 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     drawGoal(false);
     this.goalText = addText(this, W / 2, goalTop + BOTTOM.goal / 2 - 1, '', { color: THEME_CSS.inkDeep, originX: 0.5, originY: 0.5 }).setDepth(DEPTH.hud + 1);
     addTapZone(this, MARGIN, goalTop, goalWidth, BOTTOM.goal, drawGoal, () => {
-      const { target } = goalOf(this.state);
+      const { target } = harborGoal(this.state);
       if (!target) return;
       sfx.click();
-      this.panels.open(target);
+      if (target === 'map') this.voyage.open('map');
+      else this.panels.open(target);
     }).setDepth(DEPTH.hud);
 
     const bar = this.add.container(0, 0).setDepth(DEPTH.hud);
-    const buttons: readonly { label: string; kind: PanelKind | null }[] = [
+    const buttons: readonly { label: string; kind: 'people' | 'lamp' | 'quests' | 'dock' | null }[] = [
       { label: '주민', kind: 'people' },
       { label: '등불', kind: 'lamp' },
       { label: '의뢰', kind: 'quests' },
-      { label: '모두 거두기', kind: null },
+      { label: '탐험', kind: 'dock' },
+      { label: '거두기', kind: null },
     ];
     let x = MARGIN;
     for (const { label, kind } of buttons) {
-      const wide = kind ? 46 : 74;
+      const wide = kind ? 40 : 48;
       panelButton(this, bar, x, buttonsTop, wide, BOTTOM.buttons, label, kind ? 'neutral' : 'green', () => {
-        if (kind) this.panels.open(kind);
+        // 선착장을 짓기 전에는 무엇을 갖춰야 하는지 보여 준다.
+        if (kind === 'dock' && this.state.levels.dock > 0) this.voyage.open('map');
+        else if (kind) this.panels.open(kind);
         else this.collectAll();
       });
       if (kind) {
@@ -856,11 +892,12 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     const party = state.festival.left > 0;
     this.festivalPill.setVisible(party);
     if (party) this.festivalText.setText(`축제 두 배 ${formatTime(state.festival.left)}`);
-    this.goalText.setText(goalOf(state).text);
+    this.goalText.setText(harborGoal(state).text);
     this.fit(this.goalText, W - 40);
     this.dots.people?.setVisible(idle(state) > 0 && openSlots(state) > 0);
     this.dots.lamp?.setVisible(burnsOil(state) && state.festival.day < rankDayOf(Date.now()));
     this.dots.quests?.setVisible(state.quests.list.some(questReady));
+    this.dots.dock?.setVisible(nextTile(state) !== null);
   }
 
   /** 글이 room보다 넓으면 그 너비에 차도록 줄인다. */
@@ -874,6 +911,7 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     this.syncFolk();
     this.syncHud();
     this.panels.sync();
+    this.voyage.sync();
   }
 
   // ───────── 거두기와 알림 ─────────

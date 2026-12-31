@@ -4,6 +4,9 @@
  */
 import { rankDayOf, rankDayStart } from '../../online/protocol';
 import { CRATE, JOBS, RESOURCES, TOP_LEVEL, type Lamp } from './data';
+import { finishByHand, finishFight, startFight } from './battle';
+import { TILES } from './hero-data';
+import { canStar, levelCost, raiseStar } from './heroes';
 import {
   advance,
   autoAssign,
@@ -23,8 +26,11 @@ import {
   rush,
   rushCost,
   weatherOf,
+  costOf,
+  lacking,
   type Village,
 } from './rules';
+import { clearTile, huntOf, isFight, setupFor, tileState, train, trainBlock, winHunt } from './voyage';
 
 export interface BotPlan {
   firstMinutes: number;
@@ -35,9 +41,11 @@ export interface BotPlan {
   lamp: Lamp;
   /** 별조개, 축제, 상자를 챙기는지 */
   careful: boolean;
+  /** 탐험을 어떻게 하는지: 안 함, 자동으로만, 기술을 직접 누름 */
+  voyage: 'none' | 'auto' | 'hand';
 }
 
-export const REGULAR: BotPlan = { firstMinutes: 60, hours: [8, 12.5, 18, 22.5], visitMinutes: 5, lamp: 'normal', careful: true };
+export const REGULAR: BotPlan = { firstMinutes: 60, hours: [8, 12.5, 18, 22.5], visitMinutes: 5, lamp: 'normal', careful: true, voyage: 'auto' };
 
 export interface BotReport {
   village: Village;
@@ -45,6 +53,8 @@ export interface BotReport {
   reached: number[];
   darkVisits: number;
   hungryVisits: number;
+  /** 칸의 안개를 걷은 때(시) */
+  cleared: { id: string; hours: number; light: number }[];
 }
 
 function seeded(seed: number): () => number {
@@ -58,10 +68,36 @@ function seeded(seed: number): () => number {
 export function play(plan: BotPlan, days: number, start = Date.parse('2027-01-04T19:00:00+09:00')): BotReport {
   const village = createVillage(start);
   const random = seeded(7);
-  const report: BotReport = { village, reached: [0], darkVisits: 0, hungryVisits: 0 };
+  const report: BotReport = { village, reached: [0], darkVisits: 0, hungryVisits: 0, cleared: [] };
   let now = start;
   const note = (): void => {
     while (report.reached.length < village.levels.light) report.reached.push((now - start) / 3_600_000);
+  };
+
+  /** 영웅을 키우고 갈 수 있는 칸 하나에 간다. 다음에 지을 것에 드는 자원은 남겨 둔다. */
+  const explore = (): void => {
+    const { voyage } = village;
+    if (village.levels.dock < 1) return;
+    for (const id of voyage.joined) if (canStar(voyage.heroes[id])) raiseStar(voyage, id);
+    const next = nextBuild(village);
+    const saved = next ? costOf(next, village.levels[next] + 1) : {};
+    for (let tries = 0; tries < 12; tries += 1) {
+      const weakest = [...voyage.party].sort((a, b) => voyage.heroes[a].level - voyage.heroes[b].level)[0];
+      const cost = levelCost(voyage.heroes[weakest].level);
+      const both = { fish: (saved.fish ?? 0) + (cost.fish ?? 0), stone: (saved.stone ?? 0) + (cost.stone ?? 0) };
+      if (trainBlock(village, weakest) || Object.keys(lacking(village, both)).length > 0) break;
+      train(village, weakest);
+    }
+    const finish = plan.voyage === 'hand' ? finishByHand : finishFight;
+    const open = TILES.filter((tile) => tileState(village, tile) === 'open').sort((a, b) => (isFight(a) ? a.need : 0) - (isFight(b) ? b.need : 0));
+    const tile = open[0];
+    if (tile && (!isFight(tile) || finish(startFight(setupFor(voyage, tile))))) {
+      clearTile(village, tile);
+      report.cleared.push({ id: tile.id, hours: (now - start) / 3_600_000, light: village.levels.light });
+      return;
+    }
+    const hunt = huntOf(voyage, now);
+    if (hunt && finish(startFight(hunt))) winHunt(village, now);
   };
 
   const session = (minutes: number): void => {
@@ -77,6 +113,7 @@ export function play(plan: BotPlan, days: number, start = Date.parse('2027-01-04
         village.lamp = plan.careful && weather === 'thick' && oilSeconds(village, 'bright') > 9 * 3600 ? 'bright' : plan.lamp;
         autoAssign(village, weather);
       }
+      if (plan.voyage !== 'none' && second % 45 === 0) explore();
       if (plan.careful) {
         village.quests.list.forEach((_, index) => claimQuest(village, index));
         if (canFestival(village, now)) openFestival(village, now);

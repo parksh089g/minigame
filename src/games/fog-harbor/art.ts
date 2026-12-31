@@ -6,11 +6,11 @@ import type Phaser from 'phaser';
 import { addHiResCanvas, renderScale } from '../../core/hidpi';
 import type { BuildingId, Resource, Weather } from './data';
 
-type Ctx = CanvasRenderingContext2D;
+export type Ctx = CanvasRenderingContext2D;
 type Scene = Phaser.Scene;
 
 /** 그림 한 장을 굽는다. 이미 있으면 그대로 쓴다. zoom은 키워서 놓을 그림을 더 촘촘하게 굽는 값이다. */
-function paint(scene: Scene, key: string, width: number, height: number, draw: (ctx: Ctx) => void, zoom = 1): string {
+export function paint(scene: Scene, key: string, width: number, height: number, draw: (ctx: Ctx) => void, zoom = 1): string {
   if (scene.textures.exists(key)) return key;
   const density = renderScale() * zoom;
   const canvas = document.createElement('canvas');
@@ -28,14 +28,14 @@ function paint(scene: Scene, key: string, width: number, height: number, draw: (
 
 // ───────── 붓 ─────────
 
-function oval(ctx: Ctx, x: number, y: number, rx: number, ry: number, color: string): void {
+export function oval(ctx: Ctx, x: number, y: number, rx: number, ry: number, color: string): void {
   ctx.fillStyle = color;
   ctx.beginPath();
   ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
   ctx.fill();
 }
 
-function box(ctx: Ctx, x: number, y: number, width: number, height: number, radius: number, color: string): void {
+export function box(ctx: Ctx, x: number, y: number, width: number, height: number, radius: number, color: string): void {
   ctx.fillStyle = color;
   ctx.beginPath();
   ctx.roundRect(x, y, width, height, radius);
@@ -43,7 +43,7 @@ function box(ctx: Ctx, x: number, y: number, width: number, height: number, radi
 }
 
 /** 모서리를 round만큼 둥글린 다각형 */
-function poly(ctx: Ctx, points: readonly (readonly [number, number])[], color: string, round = 2): void {
+export function poly(ctx: Ctx, points: readonly (readonly [number, number])[], color: string, round = 2): void {
   ctx.fillStyle = color;
   ctx.strokeStyle = color;
   ctx.lineWidth = round;
@@ -54,7 +54,7 @@ function poly(ctx: Ctx, points: readonly (readonly [number, number])[], color: s
   ctx.stroke();
 }
 
-function line(ctx: Ctx, points: readonly (readonly [number, number])[], color: string, width: number): void {
+export function line(ctx: Ctx, points: readonly (readonly [number, number])[], color: string, width: number): void {
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   ctx.beginPath();
@@ -125,14 +125,14 @@ function flag(ctx: Ctx, x: number, y: number, color: string): void {
   poly(ctx, [[x + 1, y - 13], [x + 9, y - 10.5], [x + 1, y - 7.5]], color, 1);
 }
 
-function log(ctx: Ctx, x: number, y: number, length = 13): void {
+export function log(ctx: Ctx, x: number, y: number, length = 13): void {
   box(ctx, x, y - 5, length, 5, 2.5, '#b98360');
   box(ctx, x + 2, y - 4.4, length - 4, 1.3, 0.6, '#cf9c78');
   oval(ctx, x + length - 2, y - 2.5, 2.1, 2.5, '#f2d3a8');
   oval(ctx, x + length - 2, y - 2.5, 0.9, 1.1, '#c79468');
 }
 
-function rock(ctx: Ctx, x: number, y: number, size: number): void {
+export function rock(ctx: Ctx, x: number, y: number, size: number): void {
   poly(ctx, [[x - size, y], [x - size * 0.7, y - size * 0.8], [x + size * 0.1, y - size * 1.15], [x + size * 0.8, y - size * 0.7], [x + size, y]], '#a8adc4', 2);
   poly(ctx, [[x - size * 0.6, y - size * 0.72], [x + size * 0.1, y - size * 1.05], [x + size * 0.1, y - size * 0.45], [x - size * 0.4, y - size * 0.3]], '#cfd4e6', 1);
 }
@@ -158,6 +158,7 @@ const HOUSES = {
   oil: { wall: '#fff0d2', wallDark: '#f2d9ac', roof: '#f0b25e', roofDark: '#d99a47' },
   quarry: { wall: '#e9e6f5', wallDark: '#d1cce6', roof: '#a99bdc', roofDark: '#8f80c6' },
   herb: { wall: '#eef9ec', wallDark: '#d2ecd2', roof: '#86cfa6', roofDark: '#6ab88c' },
+  dock: { wall: '#fff6e6', wallDark: '#ecdcc4', roof: '#5f86c9', roofDark: '#4a6db0' },
 } as const satisfies Record<Exclude<BuildingId, 'light'>, HouseLook>;
 
 /** 건물마다 그리는 것. (0, 0)이 바닥 가운데이고 위로 갈수록 y가 준다. */
@@ -252,6 +253,22 @@ const DRAW: Readonly<Record<Exclude<BuildingId, 'light'>, (ctx: Ctx, tier: numbe
     line(ctx, [[16 - wide * 0.85, 1], [16 + wide * 0.85, 1]], '#a9795a', 2);
     for (const x of [-27, -23]) oval(ctx, x, 0, 2.4, 2.8, '#93d3a2');
     if (tier >= 4) flag(ctx, -17, -39, '#ffcf5c');
+  },
+  dock(ctx, tier) {
+    // 바다로 뻗은 나무 다리
+    for (const x of [-20, -8, 8, 20]) box(ctx, x - 1.4, -3, 2.8, 11, 1, '#8d6250');
+    box(ctx, -25, -6, 50, 6, 1.5, '#d9b185');
+    for (const x of [-15, -5, 5, 15]) line(ctx, [[x, -5.4], [x, -0.8]], '#c49a6c', 1);
+    house(ctx, -11, -5, 24, 27, HOUSES.dock);
+    if (tier >= 3) house(ctx, 7, -7, 19, 24, HOUSES.dock, false);
+    // 돛단배
+    const sail = tier >= 2 ? '#f58ea0' : '#ffffff';
+    poly(ctx, [[8, 1], [31, 1], [27, 8], [12, 8]], '#b98360', 2);
+    line(ctx, [[19, 1], [19, -23]], '#8d6250', 1.6);
+    poly(ctx, [[20.5, -22], [30, -3], [20.5, -3]], sail, 1.4);
+    poly(ctx, [[17.5, -18], [10.5, -3], [17.5, -3]], '#fff3cf', 1.4);
+    oval(ctx, 19, 9, 13, 2, 'rgba(214,238,255,0.8)');
+    if (tier >= 4) flag(ctx, -11, -31, '#ffcf5c');
   },
 };
 
@@ -533,7 +550,7 @@ function fish(ctx: Ctx, x: number, y: number, size: number, hanging = false): vo
   ctx.restore();
 }
 
-export type FogIcon = Resource | 'shell' | 'person' | 'sick' | 'mood-good' | 'mood-soso' | 'mood-bad' | `weather-${Weather}` | 'up' | 'hammer';
+export type FogIcon = Resource | 'shell' | 'person' | 'sick' | 'mood-good' | 'mood-soso' | 'mood-bad' | `weather-${Weather}` | 'up' | 'hammer' | 'harpoon' | 'compass' | 'star' | 'star-off' | 'friend' | 'chest' | 'story';
 
 const ICONS: Readonly<Record<FogIcon, (ctx: Ctx) => void>> = {
   wood(ctx) {
@@ -600,11 +617,50 @@ const ICONS: Readonly<Record<FogIcon, (ctx: Ctx) => void>> = {
     line(ctx, [[5, 8.4], [8, 5.2], [11, 8.4]], '#ffffff', 1.9);
     line(ctx, [[8, 5.6], [8, 11.4]], '#ffffff', 1.9);
   },
+  harpoon(ctx) {
+    for (const side of [-1, 1]) {
+      line(ctx, [[8 - side * 5, 13.4], [8 + side * 4.4, 3.4]], '#8d6250', 1.9);
+      poly(ctx, [[8 + side * 2.6, 3.4], [8 + side * 5.6, 1.6], [8 + side * 5.6, 5.4]], '#7f8bb8', 1);
+    }
+  },
+  compass(ctx) {
+    oval(ctx, 8, 8, 6.8, 6.8, '#d99a47');
+    oval(ctx, 8, 8, 5.4, 5.4, '#fffaf2');
+    poly(ctx, [[8, 3.6], [9.8, 8], [6.2, 8]], '#ef6f83', 0.6);
+    poly(ctx, [[8, 12.4], [9.8, 8], [6.2, 8]], '#8f9bc8', 0.6);
+  },
+  star: (ctx) => star(ctx, '#ffc53d', '#ffe08a'),
+  'star-off': (ctx) => star(ctx, '#d9cfe0', '#e8e0ee'),
+  friend(ctx) {
+    oval(ctx, 8, 5.6, 3.4, 3.4, '#ffe3cd');
+    poly(ctx, [[4.4, 4.4], [8.4, 0.8], [11.6, 4.4]], '#f58ea0', 1.2);
+    box(ctx, 3.4, 9.4, 9.2, 5.6, 3, '#86cfa6');
+  },
+  chest(ctx) {
+    box(ctx, 1.8, 4.4, 12.4, 9.6, 2, '#c08a5a');
+    box(ctx, 3, 8.4, 10, 4.6, 1, '#e0b07c');
+    box(ctx, 3, 5.4, 10, 2, 0.8, '#e0b07c');
+    box(ctx, 6.6, 6.6, 2.8, 3.8, 0.8, '#ffcf5c');
+  },
+  story(ctx) {
+    box(ctx, 2.4, 2.4, 11.2, 11.4, 2, '#fff3cf');
+    for (const [y, right] of [[5.4, 11.4], [8.1, 11.4], [10.8, 8.4]] as const) line(ctx, [[4.8, y], [right, y]], '#b99a6c', 1.2);
+  },
   hammer(ctx) {
     line(ctx, [[4, 13], [10, 6]], '#a9795a', 2.2);
     poly(ctx, [[7, 3.6], [9.4, 1.8], [14.2, 6.4], [12, 8.6]], '#8f88a8', 1.2);
   },
 };
+
+function star(ctx: Ctx, color: string, light: string): void {
+  const points = Array.from({ length: 10 }, (_, index): [number, number] => {
+    const angle = (index * Math.PI) / 5 - Math.PI / 2;
+    const reach = index % 2 === 0 ? 6 : 2.9;
+    return [8 + Math.cos(angle) * reach, 8.6 + Math.sin(angle) * reach];
+  });
+  poly(ctx, points, color, 1.6);
+  oval(ctx, 6.6, 7, 1.4, 1, light);
+}
 
 function mood(ctx: Ctx, color: string, smile: number): void {
   oval(ctx, 8, 8, 6.5, 6.5, color);
