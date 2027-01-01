@@ -2,7 +2,7 @@
  * 안개섬 등대마을의 규칙. 화면에도 저장소에도 기대지 않는 함수들이다.
  * 마을(Village)은 advance로 시간을 흘리고, 나머지 함수로 짓고 거두고 맡긴다. 함수들은 받은 마을을 그대로 고친다.
  */
-import { rankDayOf, rankDayStart } from '../../online/protocol';
+import { rankDayOf, rankDayStart, rankWeekStart } from '../../online/protocol';
 import {
   AWAY_SECONDS,
   BUILDING,
@@ -11,6 +11,9 @@ import {
   COST_FROM,
   COST_GROWTH,
   CRATE,
+  DECORS,
+  DECOR_MOOD,
+  DEEDS,
   FESTIVAL,
   FOUND_SECONDS,
   GUIDE_STEPS,
@@ -40,10 +43,12 @@ import {
   SLOTS,
   THICK_DAYS,
   TOP_LEVEL,
+  TRADE,
   WEATHER,
   WORK_SLOTS,
   type BuildingId,
   type Cost,
+  type DecorId,
   type GuideId,
   type JobId,
   type Lamp,
@@ -101,8 +106,22 @@ export interface Village {
   voyage: Voyage;
   /** 작업대의 연구: 마친 단계와 지금 하는 것 */
   research: { levels: Record<ResearchId, number>; work: Study | null };
-  /** 짙은 안개 밤: 마지막으로 치른 날(0이면 아직 시작 전)과 막은 물결, 그리고 직접 지키는 중이면 그 밤에 막은 물결 */
-  night: { done: number; held: number; fighting: { day: number; held: number } | null };
+  /**
+   * 짙은 안개 밤: 마지막으로 치른 날(0이면 아직 시작 전)과 막은 물결, 그리고 직접 지키는 중이면 그 밤에 막은 물결.
+   * again은 직접 지키지 못한 밤이다. 다음 날 하루 동안 한 번 다시 막아 볼 수 있다. held는 저절로 막은 것, now는 지금까지 막은 물결이다.
+   */
+  night: {
+    done: number;
+    held: number;
+    fighting: { day: number; held: number } | null;
+    again: { day: number; held: number; now: number; sick: number } | null;
+  };
+  /** 별조개 교환소에서 바꾼 날과 횟수 */
+  trades: { day: number; count: number };
+  /** 마을에 놓은 꾸밈 */
+  decor: DecorId[];
+  /** 이번 주(월요일의 rankDayOf)의 활약 점수. 주간 랭킹에 오른다. */
+  deeds: { week: number; points: number };
   /** 초반 길잡이가 어디까지 왔는지(guide.ts) */
   guide: GuideId;
 }
@@ -140,9 +159,13 @@ export function createVillage(now: number): Village {
     quests: { day: 0, list: [] },
     voyage: createVoyage(),
     research: { levels: record(RESEARCHES, () => 0), work: null },
-    night: { done: 0, held: 0, fighting: null },
+    night: { done: 0, held: 0, fighting: null, again: null },
+    trades: { day: 0, count: 0 },
+    decor: [],
+    deeds: { week: 0, points: 0 },
     guide: GUIDE_STEPS[0],
   };
+  rollWeek(village, now);
   rollQuests(village, now);
   return village;
 }
@@ -238,6 +261,7 @@ export function moodTarget(village: Village, weather: Weather): number {
   if (isHungry(village)) mood += MOOD.hungry;
   mood += (MOOD.sick * village.sick) / Math.max(1, village.people);
   mood += MOOD.shabby * Math.max(0, village.levels.light - village.levels.hut - 2);
+  mood += DECOR_MOOD * village.decor.length;
   if (village.sick === 0) mood += Math.min(MOOD.tea.most, village.workers.herb * MOOD.tea.each);
   return Math.min(100, Math.max(0, mood));
 }
@@ -522,7 +546,7 @@ export function nextBuild(village: Village): BuildingId | null {
 export interface Goal {
   text: string;
   /** 누르면 여는 창 */
-  target: BuildingId | 'people' | 'map' | 'heroes' | 'night' | 'research' | null;
+  target: BuildingId | 'people' | 'map' | 'heroes' | 'night' | 'research' | 'decor' | null;
   /** 지금 할 수 있는 일은 없고 모이거나 끝나기를 기다려야 하면 true */
   waiting?: boolean;
 }
@@ -609,7 +633,22 @@ export function claimQuest(village: Village, index: number): number {
   const shells = questShells(village);
   quest.claimed = true;
   village.shells += shells;
+  addDeed(village, 'quest');
   return shells;
+}
+
+/** 그 날이 든 주의 월요일 */
+export const weekOf = (day: number): number => rankDayOf(rankWeekStart(rankDayStart(day)));
+
+/** 주가 바뀌었으면 이번 주의 활약을 새로 센다. 시계가 뒤로 갔으면 그대로 둔다. */
+export function rollWeek(village: Village, now: number): void {
+  const week = weekOf(rankDayOf(now));
+  if (week > village.deeds.week) village.deeds = { week, points: 0 };
+}
+
+/** 이번 주의 활약을 더한다. day를 주면(지난 밤을 나중에 치를 때) 그 날이 이번 주일 때만 더한다. */
+export function addDeed(village: Village, kind: keyof typeof DEEDS, count = 1, day?: number): void {
+  if (day === undefined || weekOf(day) === village.deeds.week) village.deeds.points += DEEDS[kind] * count;
 }
 
 /** 다음 날이 시작될 때까지 남은 시간(초) */
@@ -689,11 +728,20 @@ export function normalizeVillage(raw: unknown): Village | null {
   }
   const night = part(raw.night);
   const fighting = part(night.fighting);
+  const again = part(night.again);
   village.night = {
     done: whole(night.done, 0, base.founded, 0),
     held: whole(night.held, 0, 3, 0),
     fighting: typeof fighting.day === 'number' ? { day: whole(fighting.day, 0, base.founded, 0), held: whole(fighting.held, 0, 3, 0) } : null,
+    again:
+      typeof again.day === 'number'
+        ? { day: whole(again.day, 0, base.founded, 0), held: whole(again.held, 0, 2, 0), now: Math.max(whole(again.held, 0, 2, 0), whole(again.now, 0, 2, 0)), sick: whole(again.sick, 0, 99, 0) }
+        : null,
   };
+  village.trades = { day: whole(part(raw.trades).day, 0, base.founded, 0), count: whole(part(raw.trades).count, 0, TRADE.aDay, 0) };
+  village.decor = DECORS.filter((id) => Array.isArray(raw.decor) && raw.decor.includes(id));
+  village.deeds = { week: whole(part(raw.deeds).week, 0, base.deeds.week, 0), points: whole(part(raw.deeds).points, 0, 1e5, 0) };
+  rollWeek(village, savedAt);
   const quests = part(raw.quests);
   const day = whole(quests.day, 0, base.founded, 0);
   const list = (Array.isArray(quests.list) ? quests.list : []).flatMap((item): Quest[] => {

@@ -4,7 +4,7 @@
  */
 import type Phaser from 'phaser';
 import { addHiResCanvas, renderScale } from '../../core/hidpi';
-import type { BuildingId, Resource, Weather } from './data';
+import type { BuildingId, DecorId, Resource, Weather } from './data';
 import { RELICS, type RelicId } from './hero-data';
 import { pageOf, stamp, stampInto, type IslandPage } from './sheet';
 
@@ -233,6 +233,10 @@ export function folkTexture(scene: Scene, kind: number, sick = false): string {
   const who = kind % FOLK_KINDS;
   return paint(scene, `fh-folk:${who}:${sick}`, FOLK_SIZE.width, FOLK_SIZE.height, (ctx) => stamp(ctx, `${sick ? 'sick' : 'folk'}-${who}`), 1.6);
 }
+
+/** 마을에 놓는 꾸밈. 바닥에서 foot만큼 위가 놓이는 자리다. */
+export const DECOR_SIZE = { width: 34, height: 40, foot: 9 } as const;
+export const decorTexture = (scene: Scene, id: DecorId): string => paint(scene, `fh-decor:${id}`, DECOR_SIZE.width, DECOR_SIZE.height, (ctx) => stamp(ctx, `decor-${id}`), 1.5);
 
 export const crateTexture = (scene: Scene): string => paint(scene, 'fh-crate', 34, 32, (ctx) => stamp(ctx, 'drift'), 1.5);
 

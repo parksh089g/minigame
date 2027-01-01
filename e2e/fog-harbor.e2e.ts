@@ -1,7 +1,8 @@
 /**
  * 안개섬 등대마을의 화면 점검: 처음 열어 건물을 짓고 거둘 수 있는지, 앱을 다시 열어도 마을이 남아 있는지,
  * 자란 마을의 창마다 글자가 가리지 않는지, 탐험을 떠나 기술을 눌러 싸우고 보상을 받을 수 있는지,
- * 짙은 안개 밤에 마을을 직접 지킬 수 있고 비운 밤의 결과를 알리는지, 다음 바다로 넘어갈 수 있는지 본다.
+ * 짙은 안개 밤에 마을을 직접 지킬 수 있고 비운 밤의 결과를 알리는지, 다음 바다로 넘어갈 수 있는지,
+ * 남는 자원을 교환소와 꾸미기에 쓸 수 있는지 본다.
  */
 import './app-globals';
 import { expect, type Page } from '@playwright/test';
@@ -445,7 +446,7 @@ it('안개섬 등대마을: 비운 사이 지나간 밤의 결과를 돌아왔�
   expect(await hiddenTexts(page, FOG_SCENE, { from: '작업대 연구' }), '연구 중인 창').toEqual([]);
 });
 
-it('안개섬 등대마을: 첫 우두머리를 이긴 마을은 다음 바다로 넘어가고, 영웅은 두 쪽에 나뉘어 보인다', async ({ page }) => {
+it('안개섬 등대마을: 첫 우두머리를 이긴 마을은 다음 바다로 넘어가고, 영웅은 여러 쪽에 나뉘어 보인다', async ({ page }) => {
   await openApp(page);
   await seedVillage(page, sailingVillage(9, ['1:0:0', '1:4:-1', '1:3:0.5', '1:2:2']));
   await startScene(page, FOG_SCENE, { voyage: { kind: 'map', picked: null, battle: null } });
@@ -455,8 +456,61 @@ it('안개섬 등대마을: 첫 우두머리를 이긴 마을은 다음 바다�
   await expect.poll(() => textPoint(page, FOG_SCENE, '안개 산호 바다'), WAIT).not.toBeNull();
   expect(await hiddenTexts(page, FOG_SCENE, { from: '안개 산호 바다' }), '둘째 바다').toEqual([]);
   await tapText(page, FOG_SCENE, '영웅');
-  await expect.poll(() => textPoint(page, FOG_SCENE, '영웅 1/2'), WAIT).not.toBeNull();
+  await expect.poll(() => textPoint(page, FOG_SCENE, '영웅 1/3'), WAIT).not.toBeNull();
   await tapText(page, FOG_SCENE, '>');
   await expect.poll(() => textPoint(page, FOG_SCENE, '초롱'), WAIT).not.toBeNull();
-  expect(await hiddenTexts(page, FOG_SCENE, { from: '영웅 2/2' }), '영웅 둘째 쪽').toEqual([]);
+  expect(await hiddenTexts(page, FOG_SCENE, { from: '영웅 2/3' }), '영웅 둘째 쪽').toEqual([]);
+});
+
+it('안개섬 등대마을: 놓친 밤을 다음 날 다시 막는다', async ({ page }) => {
+  const morning = TUESDAY_NIGHT + 12 * 3_600_000;
+  await setClock(page, morning);
+  await openApp(page);
+  const village = guardedVillage(morning);
+  const yesterday = rankDayOf(TUESDAY_NIGHT);
+  village.night = { done: yesterday, held: 1, fighting: null, again: { day: yesterday, held: 1, now: 1, sick: 2 } };
+  village.sick = 2;
+  await seedVillage(page, village);
+  await startScene(page, FOG_SCENE);
+  await look(page);
+  await openPanel(page, 'night');
+  expect(await hiddenTexts(page, FOG_SCENE, { from: '짙은 안개 밤' }), '놓친 밤').toEqual([]);
+  await tapText(page, FOG_SCENE, '다시 막기');
+  await expect.poll(async () => (await seeVoyage(page)).kind, WAIT).toBe('battle');
+  await tapText(page, FOG_SCENE, '건너뛰기');
+  await expect.poll(() => textPoint(page, FOG_SCENE, '두 번째 물결을 막았어요!'), WAIT).not.toBeNull();
+  expect(await hiddenTexts(page, FOG_SCENE, { from: '두 번째 물결을 막았어요!' }), '다시 막은 물결').toEqual([]);
+});
+
+it('안개섬 등대마을: 남는 자원을 별조개로 바꾸고 마을을 꾸민다', async ({ page }) => {
+  await openApp(page);
+  const village = sailingVillage(18, ['1:0:0', '2:0:0', '3:0:0']);
+  village.stock = { wood: 1e7, fish: 1e7, stone: 1e7, oil: 1e7 };
+  village.voyage.heroes.haram = { ...village.voyage.heroes.haram, star: 3, shards: 12 };
+  await seedVillage(page, village);
+  await startScene(page, FOG_SCENE);
+  const goods = (): Promise<{ shells: number; iron: number; decor: readonly string[]; trades: number }> =>
+    page.evaluate((key) => {
+      const { shells, voyage, decor, trades } = (window.__pocketArcade?.scene.getScene(key) as unknown as HarborView).state;
+      return { shells, iron: voyage.iron, decor, trades: trades.count };
+    }, FOG_SCENE);
+  await look(page);
+  const before = await goods();
+  await tapText(page, FOG_SCENE, '의뢰');
+  await expect.poll(async () => (await look(page)).panel, WAIT).toBe('quests');
+  expect(await hiddenTexts(page, FOG_SCENE, { from: '오늘의 의뢰' }), '의뢰').toEqual([]);
+  await tapText(page, FOG_SCENE, '교환소');
+  await expect.poll(async () => (await look(page)).panel, WAIT).toBe('trade');
+  expect(await hiddenTexts(page, FOG_SCENE, { from: '별조개 교환소' }), '교환소').toEqual([]);
+  await tapText(page, FOG_SCENE, '2개');
+  await expect.poll(goods, WAIT).toMatchObject({ shells: before.shells + 2, trades: 1 });
+  await tapText(page, FOG_SCENE, '무쇠 6개');
+  await expect.poll(async () => (await goods()).iron, WAIT).toBe(before.iron + 6);
+
+  await openPanel(page, 'hut');
+  await tapText(page, FOG_SCENE, '마을 꾸미기');
+  await expect.poll(async () => (await look(page)).panel, WAIT).toBe('decor');
+  expect(await hiddenTexts(page, FOG_SCENE, { from: '마을 꾸미기' }), '꾸미기').toEqual([]);
+  await tapText(page, FOG_SCENE, '놓기');
+  await expect.poll(async () => (await goods()).decor, WAIT).toEqual(['flowers']);
 });

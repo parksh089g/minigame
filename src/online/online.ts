@@ -5,7 +5,7 @@
 import { exportBundleText, importBundleText } from '../core/bundle';
 import { store } from '../core/store';
 import { api, type ApiFailure, type ApiResult } from './api';
-import { isJoined, withDayScore, withName, withoutName } from './profile';
+import { isJoined, withDayScore, withName, withoutName, withWeekScore } from './profile';
 import {
   cleanCode,
   deviceIdFrom,
@@ -14,6 +14,7 @@ import {
   MAX_BUNDLE_CHARS,
   rankDayOf,
   RANKED_GAMES,
+  rankWeekOf,
   type RankBoard,
   type RankSpan,
   type StashResult,
@@ -128,6 +129,19 @@ export function noteDayScore(gameId: string, score: number, day: number): void {
   store.update((save) => {
     save.online = next;
   });
+}
+
+/**
+ * 판의 점수와 따로 세는 이번 주 점수(hasOwnWeekScore인 게임)를 그 주의 랭킹에 올릴 기록으로 적어 둔다.
+ * at은 그 주에 든 아무 때(ms)이다. 새로 적었으면 true. 서버에는 다음 syncScores()에서 올라간다.
+ */
+export function noteWeekScore(gameId: string, score: number, at: number): boolean {
+  const next = withWeekScore(store.data.online, gameId, score, rankWeekOf(at));
+  if (next === store.data.online) return false;
+  store.update((save) => {
+    save.online = next;
+  });
+  return true;
 }
 
 /**

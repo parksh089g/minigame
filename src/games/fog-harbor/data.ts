@@ -239,6 +239,8 @@ export const NIGHT = {
   minutes: [0, 6, 12, 20],
   /** 놓친 물결마다 앓아눕는 주민의 비율 */
   sick: 0.08,
+  /** 자정 전에 나선 밤은 자정이 지나고도 이만큼(초)은 이어서 지킬 수 있다 */
+  grace: 30 * MINUTE,
   /** 오래 비웠으면 가장 가까운 이만큼의 밤만 치른다 */
   most: 2,
 } as const;
@@ -290,3 +292,37 @@ export type QuestId = keyof typeof QUESTS;
 export const QUEST_IDS = Object.keys(QUESTS) as QuestId[];
 export const QUESTS_A_DAY = 3;
 export const QUEST_SHELLS = 4;
+
+// ───────── 남는 것을 쓰는 곳 ─────────
+
+/** 별조개 교환소: 하루에 몇 번, 한 번에 몇 개를 주는지. 처음 값은 일터를 다 채우고 minutes분 만드는 양이고, 그날 바꿀 때마다 두 배가 된다. */
+export const TRADE = {
+  from: 6,
+  aDay: 4,
+  shells: 2,
+  minutes: 60,
+  /** 일터를 일부러 낮게 두어도 값은 등대보다 이만큼 낮은 레벨 아래로 싸지지 않는다. */
+  behind: 3,
+} as const;
+
+/** 별을 다 단 영웅의 조각은 each개마다 무쇠나 별조개로 바꿀 수 있다. */
+export const SPARE = { each: 5, iron: 3, shells: 1 } as const;
+
+export const DECORS = ['flowers', 'lamps', 'seat', 'fountain', 'whale', 'boat'] as const;
+export type DecorId = (typeof DECORS)[number];
+
+/** 마을 꾸미기. 값은 그 등대 레벨의 건물 하나쯤이고, 놓을 때마다 주민의 기분이 DECOR_MOOD만큼 오른다. */
+export const DECOR: Readonly<Record<DecorId, { name: string; about: string; unlock: number; cost: Cost }>> = {
+  flowers: { name: '꽃밭', about: '바닷바람에도 잘 피는 꽃이에요', unlock: 5, cost: { wood: 12, fish: 14 } },
+  lamps: { name: '가로등', about: '밤길이 무섭지 않아요', unlock: 7, cost: { stone: 12, oil: 4 } },
+  seat: { name: '쉼터 벤치', about: '나무 그늘에서 쉬어 가요', unlock: 9, cost: { wood: 24, fish: 8 } },
+  fountain: { name: '분수대', about: '물소리가 시원해요', unlock: 12, cost: { stone: 16, fish: 12 } },
+  whale: { name: '고래 조각상', about: '바닷가 바위에서 배들을 반겨요', unlock: 15, cost: { stone: 20, wood: 12 } },
+  boat: { name: '소원 등불배', about: '소원을 적은 등불이 바다에 떠 있어요', unlock: 18, cost: { wood: 22, oil: 7 } },
+};
+export const DECOR_MOOD = 2;
+
+// ───────── 이번 주 활약 ─────────
+
+/** 주간 랭킹에 오르는 점수. 월요일(한국 시각)에 새로 시작한다. */
+export const DEEDS = { tile: 10, wave: 20, hunt: 5, quest: 5 } as const;

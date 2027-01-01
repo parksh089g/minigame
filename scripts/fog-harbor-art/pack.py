@@ -8,7 +8,7 @@ import os
 import numpy as np
 from PIL import Image
 
-from names import BEASTS, BOSSES, HEROES, ICONS, TOWN
+from names import BEASTS, BOSSES, DECOR, HEROES, ICONS, TOWN
 
 OUT = os.environ.get('OUT', '/tmp/fog-art')
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -25,6 +25,7 @@ JOBS = [
     ('figure', [f'{k}-{i}' for k in ('folk', 'sick') for i in range(6)], 20, 26, 6, 4),
     ('figure', ['plot'], 64, 44, 4, 5),
     ('figure', ['scaffold'], 84, 64, 4, 0),
+    ('figure', [f'decor-{d}' for d in DECOR], 34, 40, 6, 5),
     ('figure', ['drift'], 34, 32, 5, 0),
     ('figure', [f'hex-{h}' for h in ('home', 'cleared', 'open', 'dim', 'far')], 44, 44, 4, 0),
     ('figure', [f'icon-{i}' for i in ICONS], 16, 16, 8, 0),

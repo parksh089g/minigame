@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { rankDayOf, rankDayStart } from '../../online/protocol';
 import { play, REGULAR } from './bot';
-import { BUILDING, BUILDINGS, NIGHT, RESEARCH, RESEARCH_NEEDS, RESEARCH_TOP, RESEARCHES, RESOURCES, SICK, TOP_LEVEL } from './data';
-import { finishWave, guardOf, holdNow, nightPhase, nightReward, settleNights, untilNight, wallPower, WAVES, waveNeed, waveSetup } from './night';
+import { DECORS, BUILDING, BUILDINGS, NIGHT, RESEARCH, RESEARCH_NEEDS, RESEARCH_TOP, RESEARCHES, RESOURCES, SICK, TOP_LEVEL } from './data';
+import { beginNight, finishAgain, finishWave, guardOf, holdNow, missedNight, nightPhase, nightReward, settleNights, untilNight, wallPower, WAVES, waveNeed, waveSetup } from './night';
 import { finishFight, startFight } from './battle';
 import { benchFor, canStudy, rushStudy, startStudy, studyBlock, studyCost, studySeconds } from './research';
 import { harborGoal } from './goal';
@@ -205,7 +205,7 @@ describe('작업대의 연구', () => {
     expect(normalizeVillage(saved)?.research).toEqual(village.research);
     const broken = normalizeVillage({ ...saved, research: { levels: { craft: 99, wick: 'x' }, work: { id: 'nope' } }, night: { done: 1e9, held: 9, fighting: { day: 'x' } } });
     expect(broken?.research).toEqual({ levels: { craft: RESEARCH_TOP, wick: 0, frame: 0, drill: 0, mortar: 0 }, work: null });
-    expect(broken?.night).toEqual({ done: rankDayOf(MONDAY), held: 3, fighting: null });
+    expect(broken?.night).toEqual({ done: rankDayOf(MONDAY), held: 3, again: null, fighting: null });
     delete saved.research;
     delete saved.night;
     const old = normalizeVillage(saved);
@@ -230,7 +230,66 @@ describe('할 일 줄', () => {
     startStudy(village, 'craft');
     village.voyage.cleared = TILES.map((tile) => tile.id);
     expect(harborGoal(village, at(1, 12)).target).toBe('night');
+    expect(harborGoal(village, at(0, 12)).target).toBe('decor');
+    village.decor = [...DECORS];
     expect(harborGoal(village, at(0, 12))).toEqual(goalOf(village));
+  });
+});
+
+describe('자정을 넘긴 밤과 놓친 밤', () => {
+  it('자정 전에 나섰으면 자정이 지나도 끝까지 지킬 수 있고, 너무 늦으면 남은 물결은 저절로 치른다', () => {
+    const village = grown(10);
+    strong(village);
+    expect(beginNight(village, at(1, 23.98))).toBe(true);
+    expect(settleNights(village, at(2, 0.05))).toEqual([]);
+    expect(nightPhase(village, at(2, 0.05))).toBe('open');
+    expect(untilNight(village, at(2, 0.05))).toBe(0);
+    expect(finishWave(village, true, at(2, 0.05))).toBeNull();
+    expect(finishWave(village, true, at(2, 0.1))).toBeNull();
+    expect(finishWave(village, true, at(2, 0.15))).toMatchObject({ held: WAVES, byHand: true, day: rankDayOf(at(1, 12)) });
+    expect(settleNights(village, at(2, 9))).toEqual([]);
+    const slow = grown(10);
+    beginNight(slow, at(1, 23.98));
+    expect(nightPhase(slow, at(2, 0.6))).not.toBe('open');
+    expect(settleNights(slow, at(2, 0.6))).toHaveLength(1);
+    // 나서지 않은 밤은 자정에 끝난다.
+    expect(beginNight(grown(10), at(2, 0.05))).toBe(false);
+  });
+
+  it('놓친 밤은 다음 날 한 번 다시 막아서, 더 막은 만큼 받고 그만큼 낫는다', () => {
+    const village = grown(10);
+    const [lost] = settleNights(village, at(2, 9));
+    expect(lost).toMatchObject({ held: 0, byHand: false });
+    expect(missedNight(village, at(2, 9))?.now).toBe(0);
+    const read = normalizeVillage(JSON.parse(JSON.stringify({ ...village, savedAt: at(2, 9) })));
+    expect(read?.night).toEqual(village.night);
+    village.works = [{ id: 'light', left: 9e9, total: 9e9 }];
+    const { shells, sick } = village;
+    expect(sick).toBeGreaterThan(0);
+    expect(finishAgain(village, true, at(2, 10))).toBeNull();
+    expect(finishAgain(village, true, at(2, 10))).toBeNull();
+    const report = finishAgain(village, true, at(2, 10));
+    expect(report).toMatchObject({ held: WAVES, again: true, sick: -sick });
+    expect(village.sick).toBe(0);
+    expect(village.shells).toBe(shells + NIGHT.shells[WAVES] - NIGHT.shells[0]);
+    expect(finishAgain(village, true, at(2, 11))).toBeNull();
+  });
+
+  it('다음 날이 지났거나, 직접 나섰거나, 다 막은 밤은 다시 막지 않는다', () => {
+    const late = grown(10);
+    settleNights(late, at(2, 9));
+    expect(missedNight(late, at(3, 9))).toBeNull();
+    const old = grown(10);
+    settleNights(old, at(3, 9));
+    expect(missedNight(old, at(3, 9))).toBeNull();
+    const tried = grown(10);
+    finishWave(tried, false, at(1, 22));
+    settleNights(tried, at(2, 9));
+    expect(missedNight(tried, at(2, 9))).toBeNull();
+    const safe = grown(10);
+    strong(safe);
+    expect(settleNights(safe, at(2, 9))).toMatchObject([{ held: WAVES }]);
+    expect(missedNight(safe, at(2, 9))).toBeNull();
   });
 });
 

@@ -18,6 +18,7 @@ import {
   formatCode,
   isDeviceId,
   hasDailyBoard,
+  hasOwnWeekScore,
   hasWeeklyBoard,
   isRankDay,
   isRankedGame,
@@ -210,12 +211,13 @@ describe('랭킹 주', () => {
     expect(rankWeekStart(start + RANK_WEEK_MS)).toBe(start + RANK_WEEK_MS);
   });
 
-  it('점수가 계속 쌓이는 게임(이어지는 성장 게임)에만 주간 랭킹이 없다', () => {
+  it('점수가 계속 쌓이는 게임(이어지는 성장 게임)은 이번 주 점수를 따로 셀 때만 주간 랭킹이 있다', () => {
     for (const game of GAMES.filter((entry) => isRankedGame(entry.id))) {
-      expect(hasWeeklyBoard(game.id), game.id).toBe(game.ongoing !== true);
+      expect(hasWeeklyBoard(game.id), game.id).toBe(game.ongoing !== true || hasOwnWeekScore(game.id));
     }
     expect(hasWeeklyBoard('stack-tower')).toBe(true);
     expect(hasWeeklyBoard('sprout-company')).toBe(false);
+    expect(hasWeeklyBoard('fog-harbor')).toBe(true);
     expect(hasWeeklyBoard('nope')).toBe(false);
     expect(hasWeeklyBoard(undefined)).toBe(false);
   });

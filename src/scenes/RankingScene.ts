@@ -23,6 +23,7 @@ import { failureText, type ApiFailure } from '../online/api';
 import { knownRank, loadBoard, loadStandings, syncScores } from '../online/online';
 import { isJoined, isWaitingToSend, isWaitingToSendWeek } from '../online/profile';
 import {
+  hasOwnWeekScore,
   hasWeeklyBoard,
   isRankedGame,
   RANK_SCAN,
@@ -453,7 +454,7 @@ export class RankingScene extends Phaser.Scene implements BackAware {
         this,
         GAME_WIDTH / 2,
         this.listTop + (WEEK_NOTE_HEIGHT - 2) / 2,
-        `이번 주 기록만 겨뤄요 · ${weekResetLabel(Date.now())}에 새로 시작`,
+        `${hasOwnWeekScore(this.shown.id) ? '이번 주에 걷은 안개와 막은 짐승' : '이번 주 기록만 겨뤄요'} · ${weekResetLabel(Date.now())}에 새로 시작`,
         { size: FONT_SIZE.small, color: THEME_CSS.sub, originX: 0.5, originY: 0.5 },
       );
       note.setScale(Math.min(1, (CONTENT_WIDTH - 16) / note.width));
@@ -616,7 +617,7 @@ export class RankingScene extends Phaser.Scene implements BackAware {
       const waiting = this.view.kind === 'ready' ? this.waitingNote() : null;
       // 순위는 올라가 있는 기록의 것이다. 새 기록을 올리지 못했으면 순위 대신 그 사정을 알린다.
       // 이어지는 성장 게임은 점수가 아니라 평판이다.
-      const score = me ? (this.shown.ongoing ? `평판 ${me.score}` : `${me.score}점`) : '';
+      const score = me ? (this.shown.ongoing && this.span !== 'week' ? `평판 ${me.score}` : `${me.score}점`) : '';
       const rank = me && waiting === null ? `${rankLabel(me.rank)} · ${score}` : null;
       const none = this.weekless
         ? '이번 주 랭킹이 없는 게임이에요'

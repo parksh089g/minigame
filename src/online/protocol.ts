@@ -126,11 +126,19 @@ export interface RankBoard {
 }
 
 /**
- * 주간 랭킹이 없는 게임. 점수가 판마다 새로 나지 않고 계속 쌓이는 게임(새싹 컴퍼니와 안개섬 등대마을의 평판)은
+ * 주간 랭킹이 없는 게임. 점수가 판마다 새로 나지 않고 계속 쌓이는 게임(새싹 컴퍼니의 평판)은
  * 이번 주에 낸 기록을 따로 가릴 수 없어서, 주간 랭킹에 올리면 오래 한 사람이 늘 위에 선다.
- * games/registry.ts에서 ongoing인 게임과 같아야 한다(protocol.test.ts가 확인한다).
+ * games/registry.ts에서 ongoing인 게임은 여기나 OWN_WEEK_SCORE에 있어야 한다(protocol.test.ts가 확인한다).
  */
-const NO_WEEKLY_BOARD: readonly string[] = ['sprout-company', 'fog-harbor'] satisfies readonly RankedGame[];
+const NO_WEEKLY_BOARD: readonly string[] = ['sprout-company'] satisfies readonly RankedGame[];
+
+/**
+ * 계속 쌓이는 점수와 따로, 월요일마다 새로 세는 점수로 주간 랭킹을 겨루는 게임(안개섬 등대마을의 이번 주 활약).
+ * 판을 기록할 때의 점수(core/save.ts)는 이번 주 기록에 넣지 않고, 게임이 online.ts의 noteWeekScore로 적는다.
+ */
+const OWN_WEEK_SCORE: readonly string[] = ['fog-harbor'] satisfies readonly RankedGame[];
+
+export const hasOwnWeekScore = (game: string): boolean => OWN_WEEK_SCORE.includes(game);
 
 /** 이 게임에 주간 랭킹이 있는지. 랭킹이 없는 게임이면 false다. */
 export function hasWeeklyBoard(game: unknown): game is RankedGame {

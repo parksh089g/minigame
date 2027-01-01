@@ -12,7 +12,7 @@ import { BattleView } from './battle-view';
 import { BUILDING, RESOURCES, RESOURCE_NAME, type Cost } from './data';
 import { BEAST, bossOf, FIGHT, GEAR, GEAR_TOP, GEARS, HERO, HEROES, HUNT, RELIC, RELIC_TOP, RELICS, ROLE, SEAS, TILES, TOOL_NAME, TOP_STAR, type GearId, type HeroId, type RelicId, type Reward, type SeaId, type TileDef } from './hero-data';
 import { canStar, farthestSea, huntsLeft, levelCap, levelCost, raiseStar, starCost, toggleParty, townSkill } from './heroes';
-import { finishWave, heldSoFar, holdNow, nightPhase, WAVES, waveSetup, type NightReport } from './night';
+import { beginNight, finishAgain, finishWave, heldSoFar, holdNow, missedNight, WAVES, waveSetup, type NightReport } from './night';
 import { panelButton } from './panels';
 import { formatAmount, lacking, type Village } from './rules';
 import { beastSize, beastTexture, HERO_SIZE, heroTexture, hexTexture, seaTexture, type HexLook, type MistLook } from './voyage-art';
@@ -44,6 +44,9 @@ export interface VoyageHost {
 const W = GAME_WIDTH;
 const HUNT_TARGET = 'hunt';
 const NIGHT_TARGET = 'night';
+/** 놓친 어젯밤을 다시 막는 싸움 */
+const AGAIN_TARGET = 'again';
+const isNight = (target: string): boolean => target === NIGHT_TARGET || target === AGAIN_TARGET;
 /** 영웅 화면 한 쪽에 놓는 영웅 */
 const PAGE = 5;
 const TOP = 40;
@@ -574,30 +577,38 @@ export class VoyageView {
     this.cover();
     this.kind = 'battle';
     this.battleTarget = target;
-    const night = target === NIGHT_TARGET;
+    const night = isNight(target);
     const look: MistLook = night ? 'night' : (tileOf(target)?.sea ?? farthestSea(this.host.village().voyage));
-    const title = night ? `물결 ${heldSoFar(this.host.village(), Date.now()) + 1}/${WAVES}` : undefined;
+    const title = night ? `물결 ${this.heldIn(target) + 1}/${WAVES}` : undefined;
     this.battle = new BattleView(this.scene, fight, { calm: this.host.calm, look, title, ended: (won) => this.showResult(won), leave: () => this.leaveBattle() }, this.depth, this.speed);
     this.host.battling(true);
   }
 
   private leaveBattle(): void {
     if (this.battle) this.speed = this.battle.speed;
-    if (this.battleTarget === NIGHT_TARGET) this.close();
+    if (isNight(this.battleTarget)) this.close();
     else this.open('map');
   }
 
   // ───────── 짙은 안개 밤 ─────────
 
-  /** 다음 물결을 직접 막으러 나선다. 자정이 지났으면 아무 일도 없다. */
-  defend(): void {
+  /** 그 밤에 지금까지 막은 물결 */
+  private heldIn(target: string): number {
+    const village = this.host.village();
+    return target === AGAIN_TARGET ? (missedNight(village, Date.now())?.now ?? 0) : heldSoFar(village, Date.now());
+  }
+
+  /** 다음 물결을 직접 막으러 나선다. again이면 놓친 어젯밤이다. 막을 밤이 이미 지났으면 아무 일도 없다. */
+  defend(again = false): void {
     const village = this.host.village();
     const now = Date.now();
-    if (nightPhase(village, now) !== 'open') {
+    if (again ? !missedNight(village, now) : !beginNight(village, now)) {
       this.close();
       return;
     }
-    this.fightOn(startFight(waveSetup(village, heldSoFar(village, now))), NIGHT_TARGET);
+    const target = again ? AGAIN_TARGET : NIGHT_TARGET;
+    this.host.changed();
+    this.fightOn(startFight(waveSetup(village, this.heldIn(target))), target);
   }
 
   private endNight(report: NightReport | null): void {
@@ -605,11 +616,12 @@ export class VoyageView {
     if (report) this.host.dawn(report);
   }
 
-  private showWave(won: boolean): void {
+  private showWave(won: boolean, target: string): void {
     const village = this.host.village();
-    const report = finishWave(village, won, Date.now());
+    const again = target === AGAIN_TARGET;
+    const report = again ? finishAgain(village, won, Date.now()) : finishWave(village, won, Date.now());
     this.host.changed();
-    const held = heldSoFar(village, Date.now());
+    const held = this.heldIn(target);
     if (report || held === 0) {
       this.endNight(report);
       return;
@@ -617,8 +629,8 @@ export class VoyageView {
     sfx.fanfare();
     const { view, y } = this.popup(`${held === 1 ? '첫' : '두'} 번째 물결을 막았어요!`, 64, null);
     this.text(view, W / 2, y + 4, '더 센 물결이 다가와요. 영웅은 기운을 되찾았어요', { align: 0.5, color: THEME_CSS.ink, room: 192 });
-    panelButton(this.scene, view, LEFT + 14, y + 24, 92, 34, '맡겨 두기', 'neutral', () => this.endNight(holdNow(village, Date.now())));
-    panelButton(this.scene, view, RIGHT - 106, y + 24, 92, 34, '다음 물결', 'pink', () => this.defend());
+    panelButton(this.scene, view, LEFT + 14, y + 24, 92, 34, again ? '여기까지' : '맡겨 두기', 'neutral', () => this.endNight(again ? finishAgain(village, false, Date.now()) : holdNow(village, Date.now())));
+    panelButton(this.scene, view, RIGHT - 106, y + 24, 92, 34, '다음 물결', 'pink', () => this.defend(again));
   }
 
   private showResult(won: boolean): void {
@@ -627,8 +639,8 @@ export class VoyageView {
     if (!battle) return;
     const { broken } = battle.fight;
     this.speed = battle.speed;
-    if (target === NIGHT_TARGET) {
-      this.showWave(won);
+    if (isNight(target)) {
+      this.showWave(won, target);
       return;
     }
     if (won) {

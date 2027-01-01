@@ -6,7 +6,7 @@ import { RESOURCES, type Cost, type Resource } from './data';
 import type { FightSetup } from './battle';
 import { GEAR_COST, GEAR_IRON, GEAR_TOP, GEAR_WORTH, GEARS, HUNT, RELIC, RELIC_SHELLS, RELICS, SEAS, TILES, TOP_STAR, type GearId, type HeroId, type RelicId, type Reward, type SeaId, type TileDef } from './hero-data';
 import { findRelic, heroPower, huntsLeft, join, levelCap, levelCost, partyPower, relicBonus, seaDone, seaOpen, tileSea, type Voyage } from './heroes';
-import { costAt, countQuest, crewRate, goalOf, lacking, makerOf, slotsOf, studied, type Goal, type Village } from './rules';
+import { addDeed, costAt, countQuest, crewRate, goalOf, lacking, makerOf, slotsOf, studied, type Goal, type Village } from './rules';
 
 export type FightTile = Extract<TileDef, { kind: 'battle' | 'boss' }>;
 
@@ -97,6 +97,7 @@ export function clearTile(village: Village, tile: TileDef, choice = 0): Reward |
   // 바다를 다 밝힌 유물은 칸의 보상에 얹는다. 유물 칸에서 그렇게 되는 바다는 표에 없다(voyage.test.ts).
   const reward = last ? { ...found, relic: last } : found;
   if (last) findRelic(voyage, last);
+  addDeed(village, 'tile');
   if (isFight(tile)) countQuest(village, 'hunt', 1);
   return reward;
 }
@@ -122,6 +123,7 @@ export function winHunt(village: Village, now: number): Reward | null {
   const day = rankDayOf(now);
   voyage.hunts = day > voyage.hunts.day ? { day, won: 1 } : { day: voyage.hunts.day, won: voyage.hunts.won + 1 };
   take(village, reward);
+  addDeed(village, 'hunt');
   countQuest(village, 'hunt', 1);
   return reward;
 }

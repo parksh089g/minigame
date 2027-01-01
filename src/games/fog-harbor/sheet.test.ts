@@ -1,7 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import table from './art/sheet.json';
-import { BUILDINGS } from './data';
+import { BUILDINGS, DECORS } from './data';
 import { BEASTS, HEROES, RELICS } from './hero-data';
 
 const file = (name: string): string => new URL(`./art/${name}.webp`, import.meta.url).pathname;
@@ -16,6 +16,7 @@ describe('구워 둔 그림 모음', () => {
       ...[0, 1, 2, 3, 4, 5].flatMap((kind) => [`folk-${kind}`, `sick-${kind}`]),
       ...['home', 'cleared', 'open', 'dim', 'far'].map((look) => `hex-${look}`),
       ...['plot', 'scaffold', 'drift', 'icon-hand', 'icon-iron', 'icon-shield', 'icon-lantern', 'icon-coat', 'icon-charm'],
+      ...DECORS.map((id) => `decor-${id}`),
       ...RELICS.map((id) => `icon-${id}`),
     ];
     expect(wanted.filter((name) => !names.has(name))).toEqual([]);
