@@ -28,7 +28,7 @@ import {
   type Kind,
 } from './data';
 import { drawBar, drawCandy, drawKindIcon, drawStar } from './icons';
-import { BOSS_SONG, FROST_SONG, SKY_SONG } from './music';
+import { BOSS_SONG, REGION_SONGS } from './music';
 import {
   candyOf,
   coinsOf,
@@ -174,7 +174,7 @@ export class DragonFlockScene extends MiniGameScene {
         const open = openStage(dragonStore.data);
         this.stage = Math.max(1, Math.min(open, data.stage ?? open));
         this.region = regionOf(this.stage);
-        music.play(regionOf(this.stage) === 1 ? FROST_SONG : SKY_SONG, { resume: true });
+        music.play(REGION_SONGS[regionOf(this.stage)], { resume: true });
         if (data.village === 'nests') this.openVillage();
         else if (data.village) this.openIsle();
         else if (data.daily && endlessOpen(dragonStore.data)) this.openDaily();

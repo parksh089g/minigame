@@ -95,7 +95,7 @@ export const PERK_STEP = { pierce: 1, spread: 0.3, angle: 0.2, quick: 0.84 } as 
 
 // ───────── 적 ─────────
 
-export type FoeKind = 'cloud' | 'stone' | 'egg' | 'gift' | 'ice' | 'twister';
+export type FoeKind = 'cloud' | 'stone' | 'egg' | 'gift' | 'ice' | 'twister' | 'wisp';
 
 export const FOE: Readonly<Record<FoeKind, { hp: number; radius: number; bite: number }>> = {
   /** 먹구름: 떼로 몰려와 닿으면 한 마리를 데려간다. */
@@ -110,18 +110,27 @@ export const FOE: Readonly<Record<FoeKind, { hp: number; radius: number; bite: n
   ice: { hp: 17, radius: 0.8, bite: 2 },
   /** 서리 회오리: 좌우로 크게 오가며 다가와서 곧게 쏘는 숨결은 자주 빗나간다. */
   twister: { hp: 9, radius: 0.7, bite: 2 },
+  /** 도깨비불: 멀리서는 흔들흔들 떠 있다가, 가까워지면 비행대 쪽으로 휙 달려든다. 달려들기 전에 맞혀야 한다. */
+  wisp: { hp: 7, radius: 0.6, bite: 2 },
 };
 
 /** 잘 듣는 갈래가 한 배 넘게 다치게 하는 적 */
 export const WEAK: Readonly<Partial<Record<FoeKind, { kind: Kind; times: number }>>> = {
   ice: { kind: 'rock', times: 2.2 },
   twister: { kind: 'fire', times: 2.6 },
+  wisp: { kind: 'bolt', times: 2.5 },
 };
 
 /** 얼음벽 한 줄의 덩이 수와 사이. 끝에서 끝까지 틈이 없다. */
 export const ICE_WALL = { count: 5, gap: 1.65 } as const;
 /** 회오리가 다가오는 빠르기, 좌우로 오가는 폭과 빠르기 */
 export const TWISTER_MOVE = { forward: 1.6, sway: 1.9, rate: 1.7 } as const;
+
+/** 도깨비불이 떠 있을 때 흔들리는 폭과 빠르기, 달려드는 거리와 빠르기, 달려들며 비행대 쪽으로 꺾는 빠르기 */
+export const WISP_MOVE = { sway: 0.9, rate: 2.3, reach: 15, dash: 6, turn: 2.4 } as const;
+
+/** 용암 분수: 길의 세 자리(LAVA_LANES) 가운데 두 곳에서 벼락처럼 표시가 뜬 뒤 솟는다. 남은 한 곳으로 빠져나간다. */
+export const LAVA_LANES = [-2.9, 0, 2.9] as const;
 
 /** 떼가 이만큼 늘 때마다 부딪힐 때 다치는 용도 한 배씩 는다. 큰 떼도 피하는 보람이 있게 한다. */
 export const BITE_PER = 20;
@@ -138,7 +147,7 @@ export const STRIKE = { warn: 1.1, radius: 1.25, bite: 2 } as const;
 // ───────── 단계 ─────────
 
 /** 한 구간에 오는 것. 관문을 고를 때 미리 보여 준다. */
-export type WaveKind = 'clouds' | 'stones' | 'storm' | 'ice' | 'twisters';
+export type WaveKind = 'clouds' | 'stones' | 'storm' | 'ice' | 'twisters' | 'wisps' | 'lava';
 
 export const WAVE_LABEL: Readonly<Record<WaveKind, string>> = {
   clouds: '먹구름 떼',
@@ -146,6 +155,8 @@ export const WAVE_LABEL: Readonly<Record<WaveKind, string>> = {
   storm: '벼락 구름',
   ice: '얼음벽',
   twisters: '서리 회오리',
+  wisps: '도깨비불',
+  lava: '용암 분수',
 };
 
 /** 그 무리에 잘 듣는 갈래 */
@@ -155,6 +166,8 @@ export const WAVE_COUNTER: Readonly<Record<WaveKind, Kind>> = {
   storm: 'rock',
   ice: 'rock',
   twisters: 'fire',
+  wisps: 'bolt',
+  lava: 'rock',
 };
 
 export interface StageDef {
@@ -184,6 +197,15 @@ export const STAGES: readonly StageDef[] = [
   { waves: ['storm', 'ice', 'twisters', 'stones', 'storm', 'ice'], power: 1.75, boss: { hp: 5200, king: false }, stars: [100, 145] },
   { waves: ['twisters', 'clouds', 'ice', 'storm', 'twisters', 'stones'], power: 1.95, boss: { hp: 5800, king: false }, stars: [130, 215] },
   { waves: ['ice', 'storm', 'twisters', 'clouds', 'ice', 'twisters'], power: 1.95, boss: { hp: 6200, king: true }, stars: [110, 170] },
+  // 노을 화산
+  { waves: ['clouds', 'wisps', 'stones', 'lava', 'clouds'], power: 1.75, boss: { hp: 4600, king: false }, stars: [70, 110] },
+  { waves: ['wisps', 'storm', 'clouds', 'lava', 'wisps'], power: 1.8, boss: { hp: 4800, king: false }, stars: [80, 130] },
+  { waves: ['lava', 'clouds', 'wisps', 'ice', 'stones'], power: 1.85, boss: { hp: 5000, king: false }, stars: [85, 140] },
+  { waves: ['wisps', 'twisters', 'lava', 'clouds', 'wisps'], power: 1.8, boss: { hp: 5000, king: false }, stars: [95, 150] },
+  { waves: ['stones', 'wisps', 'lava', 'storm', 'clouds', 'wisps'], power: 1.9, boss: { hp: 5800, king: false }, stars: [130, 200] },
+  { waves: ['lava', 'wisps', 'ice', 'clouds', 'lava', 'stones'], power: 1.8, boss: { hp: 5600, king: false }, stars: [120, 190] },
+  { waves: ['wisps', 'clouds', 'lava', 'twisters', 'wisps', 'storm'], power: 1.95, boss: { hp: 6200, king: false }, stars: [80, 120] },
+  { waves: ['lava', 'wisps', 'stones', 'ice', 'wisps', 'lava'], power: 1.9, boss: { hp: 5600, king: true }, stars: [45, 80] },
 ];
 
 /** 지역 하나의 단계 수. 준비 화면과 하늘섬은 지역마다 한 쪽이다. */
@@ -198,6 +220,7 @@ export interface Region {
 export const REGIONS: readonly Region[] = [
   { name: '먹구름 하늘', boss: '큰 먹구름', king: '먹구름 대왕' },
   { name: '서리 하늘', boss: '큰 눈구름', king: '서리 고래' },
+  { name: '노을 화산', boss: '큰 잿빛구름', king: '용암 거북' },
 ];
 /** 그 단계의 지역(0부터) */
 export const regionOf = (stage: number): number => Math.min(REGIONS.length - 1, Math.floor((stage - 1) / REGION_SIZE));
@@ -219,6 +242,7 @@ export const ENDLESS_LEG = 4;
 export const ENDLESS_WAVES: readonly (readonly WaveKind[])[] = [
   ['clouds', 'stones', 'storm', 'clouds'],
   ['ice', 'clouds', 'twisters', 'storm'],
+  ['lava', 'wisps', 'clouds', 'wisps'],
 ];
 /** 끝없는 비행에서 index번째 구간(0부터)이 지나는 지역 */
 export const endlessRegion = (index: number): number => Math.floor(Math.max(0, index) / ENDLESS_LEG) % ENDLESS_WAVES.length;
@@ -253,9 +277,10 @@ export const NESTS = ['rock', 'fire', 'bolt', 'hatch', 'candy'] as const;
 export type Nest = (typeof NESTS)[number];
 export type NestLevels = Readonly<Record<Nest, number>>;
 
-/** 건물의 끝. 첫 지역을 다 깨면 두 레벨이 더 열린다. */
+/** 건물의 끝. 첫 지역을 다 깨면 두 레벨이, 둘째 지역까지 다 깨면 세 레벨이 더 열린다(10레벨까지). */
 export const NEST_MAX = 5;
 export const NEST_MORE = 2;
+export const NEST_MORE_FROST = 3;
 /** 건물을 level로 올리는 값 */
 export const nestCost = (level: number): number => 40 * level;
 
@@ -264,7 +289,7 @@ export const NO_NESTS: NestLevels = { rock: 0, fire: 0, bolt: 0, hatch: 0, candy
 /** 레벨마다의 효과: 방패 하나, 불꽃과 번개의 힘 8%, 출발하는 용 한 마리, 받는 별사탕 10% */
 export const NEST_STEP = { shield: 1, power: 0.08, dragons: 1, candy: 0.1 } as const;
 /** 알 품는 곳이 더해 주는 용의 차례 */
-export const HATCH_ORDER: readonly Kind[] = ['bolt', 'fire', 'rock', 'bolt', 'fire', 'rock', 'bolt'];
+export const HATCH_ORDER: readonly Kind[] = ['bolt', 'fire', 'rock', 'bolt', 'fire', 'rock', 'bolt', 'fire', 'rock', 'bolt'];
 
 // ───────── 하늘섬 ─────────
 
@@ -291,10 +316,22 @@ export const RESIDENTS: readonly Resident[] = [
   { name: '강아지 보들', words: '눈이다, 눈!' },
   { name: '판다 동글', words: '차 한잔해요' },
   { name: '고래 하늬', words: '이젠 친구예요' },
+  { name: '도마뱀 따끈', words: '돌이 따뜻해요' },
+  { name: '거북 느릿', words: '천천히 가요' },
+  { name: '홍학 분홍', words: '노을이 예뻐요' },
+  { name: '낙타 사뿐', words: '모래가 폭신해요' },
+  { name: '미어캣 쫑긋', words: '저기 봐요!' },
+  { name: '공작 반짝', words: '깃털 보세요' },
+  { name: '코끼리 뿌우', words: '물 뿌려 줄게요' },
+  { name: '아기 용 불씨', words: '나도 날래요!' },
 ];
 
 /** index번째 섬의 집을 고치는 값 */
-export const homeCost = (index: number): number => (index < REGION_SIZE ? 20 * (index + 1) : 160 + 10 * (index - REGION_SIZE + 1));
+export const homeCost = (index: number): number => {
+  const region = Math.floor(index / REGION_SIZE);
+  const k = index % REGION_SIZE;
+  return region === 0 ? 20 * (k + 1) : 160 + 90 * (region - 1) + 10 * (k + 1);
+};
 /** 돌아온 주민 한 명이 판마다 더해 주는 별사탕 */
 export const RESIDENT_CANDY = 3;
 
@@ -312,4 +349,6 @@ export const BOSS = {
   /** 서리 고래가 얼음벽을 뱉는 간격과, 그럴 수 있는 가장 가까운 거리 */
   wallEvery: 5.5,
   wallFrom: 12,
+  /** 용암 거북이 용암 분수 한 줄을 솟게 하는 간격 */
+  lavaEvery: 4.4,
 } as const;

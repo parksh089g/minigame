@@ -20,6 +20,7 @@ import {
   GATE_NUMBERS,
   HATCH_ORDER,
   ICE_WALL,
+  LAVA_LANES,
   KINDS,
   MAX_KIND,
   NEST_STEP,
@@ -45,6 +46,7 @@ import {
   WAVE_COUNTER,
   WEAK,
   WEAPON,
+  WISP_MOVE,
   type Flock,
   type FoeKind,
   type Kind,
@@ -471,6 +473,21 @@ function placeWave(state: RunState, wave: WaveKind, index: number, z: number): v
       iceWall(state, z + 2 + row * 17, tough);
       swarm(z + 8 + row * 17, Math.round((3 + crowd * 0.9) * (0.6 + 0.4 * power)), tough);
     }
+  } else if (wave === 'wisps') {
+    // 도깨비불은 가운데로 몰리지 않고 길 전체에 흩어져 온다. 달려들기 전에 멀리서 잡아야 한다.
+    for (let group = 0; group < 4; group += 1) {
+      const count = Math.round((3 + crowd * 0.75) * (0.6 + 0.4 * power));
+      for (let i = 0; i < count; i += 1) wisp(state, across() * 0.85, z + group * 12 + random() * 8, tough);
+    }
+  } else if (wave === 'lava') {
+    // 용암 분수가 줄마다 빠져나갈 자리를 바꿔 가며 솟고, 사이로 먹구름과 돌섬이 조금 온다.
+    let gap = Math.floor(random() * LAVA_LANES.length);
+    for (let row = 0; row < 6; row += 1) {
+      lavaRow(state, z + 3 + row * 8, gap);
+      gap = (gap + 1 + Math.floor(random() * (LAVA_LANES.length - 1))) % LAVA_LANES.length;
+    }
+    for (let group = 0; group < 2; group += 1) swarm(z + 6 + group * 22, Math.round((4 + crowd * 1.1) * (0.6 + 0.4 * power)), tough);
+    addFoe(state, 'stone', random() < 0.5 ? -2.9 : 2.9, z + 30, tough * 0.8);
   } else if (wave === 'twisters') {
     for (let group = 0; group < 4; group += 1) {
       const count = Math.round((3 + crowd * 0.7) * (0.6 + 0.4 * power));
@@ -516,6 +533,22 @@ function iceWall(state: RunState, z: number, scale: number): void {
 
 function twister(state: RunState, x: number, z: number, scale: number, awake = false): void {
   addFoe(state, 'twister', x, z, scale, awake).home = x;
+}
+
+function wisp(state: RunState, x: number, z: number, scale: number, awake = false): void {
+  addFoe(state, 'wisp', x, z, scale, awake).home = x;
+}
+
+/**
+ * 용암 분수 한 줄: 세 자리 가운데 gap을 뺀 두 곳에서 솟는다. wait이 없으면 길에 놓인 벼락처럼
+ * 비행대가 닿을 때에 맞춰 표시가 뜨고, 있으면(대장이 부른 것) 그 시간 뒤에 솟는다.
+ */
+function lavaRow(state: RunState, z: number, gap: number, wait = Infinity): void {
+  LAVA_LANES.forEach((x, lane) => {
+    if (lane === gap) return;
+    state.strikes.push({ id: state.nextId++, x, z, wait });
+    if (wait !== Infinity) state.events.push({ type: 'warn', x, z });
+  });
 }
 
 /** 알에서 태어나는 용의 수 */
@@ -750,6 +783,19 @@ function moveFoes(state: RunState, dt: number): void {
       foe.z -= TWISTER_MOVE.forward * dt;
       foe.x = (foe.home ?? 0) + Math.sin(state.t * TWISTER_MOVE.rate + foe.id * 2.1) * TWISTER_MOVE.sway;
     }
+    if (foe.kind === 'wisp' && (foe.awake || foe.z < state.z + SIGHT)) {
+      const ahead = foe.z - state.z;
+      if (ahead < WISP_MOVE.reach && ahead > 0) {
+        // 달려든다: 빠르게 다가오며 비행대가 있는 쪽으로 꺾는다. 비켜 날면 지나쳐 간다.
+        foe.z -= WISP_MOVE.dash * dt;
+        const gap = state.x - foe.x;
+        foe.x += Math.sign(gap) * Math.min(Math.abs(gap), WISP_MOVE.turn * dt);
+        foe.home = foe.x;
+      } else if (ahead > 0) {
+        foe.z -= CLOUD_MOVE.forward * 0.5 * dt;
+        foe.x = (foe.home ?? 0) + Math.sin(state.t * WISP_MOVE.rate + foe.id * 1.7) * WISP_MOVE.sway;
+      }
+    }
     const bite = FOE[foe.kind].bite;
     if (bite === 0) continue;
     // 돌섬은 보이는 것보다 조금 너그럽게 부딪힌다.
@@ -834,11 +880,14 @@ function stepBoss(state: RunState, boss: Boss, dt: number): void {
   boss.cloudIn -= dt;
   if (boss.cloudIn <= 0) {
     boss.cloudIn = BOSS.cloudEvery;
-    const frost = regionOf(state.stage) === 1;
-    const count = boss.king && !frost ? 6 : 4;
+    const region = regionOf(state.stage);
+    const frost = region === 1;
+    const ember = region === 2;
+    const count = boss.king && region === 0 ? 6 : 4;
     const scale = bossScale(state);
-    // 서리 하늘의 대장은 회오리도 함께 부른다.
+    // 서리 하늘의 대장은 회오리를, 노을 화산의 대장은 도깨비불을 함께 부른다.
     for (let i = 0; frost && i < 2; i += 1) twister(state, (state.random() * 2 - 1) * 1.6, boss.z - 2 + state.random() * 3, scale, true);
+    for (let i = 0; ember && i < 2; i += 1) wisp(state, (state.random() * 2 - 1) * 2.4, boss.z - 2 + state.random() * 3, scale * 0.8, true);
     for (let i = 0; i < count; i += 1) {
       addFoe(state, 'cloud', (state.random() * 2 - 1) * EDGE, boss.z - 2 + state.random() * 3, scale, true);
     }
@@ -850,6 +899,20 @@ function stepBoss(state: RunState, boss: Boss, dt: number): void {
     if (boss.wallIn <= 0 && boss.z - state.z > BOSS.wallFrom) {
       boss.wallIn = BOSS.wallEvery;
       iceWall(state, boss.z - 2.6, bossScale(state) * 0.55);
+      state.events.push({ type: 'wall', x: boss.x, z: boss.z });
+    }
+  }
+  // 용암 거북은 등의 화산에서 용암을 뿜어, 길에 용암 분수 한 줄을 솟게 한다. 남은 한 자리로 빠져나간다.
+  if (boss.king && regionOf(state.stage) === 2) {
+    boss.wallIn -= dt;
+    if (boss.wallIn <= 0) {
+      boss.wallIn = BOSS.lavaEvery;
+      // 빠져나갈 자리는 지금 있는 곳에서 가장 먼 곳이라, 늘 옆으로 비켜 날아야 한다.
+      let gap = 0;
+      LAVA_LANES.forEach((x, lane) => {
+        if (Math.abs(x - state.x) > Math.abs(LAVA_LANES[gap] - state.x)) gap = lane;
+      });
+      lavaRow(state, state.z + FLY_SPEED * STRIKE.warn, gap, STRIKE.warn);
       state.events.push({ type: 'wall', x: boss.x, z: boss.z });
     }
   }

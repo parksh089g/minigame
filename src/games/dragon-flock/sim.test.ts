@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { playEndless, playStage } from './bot';
-import { BOSS, DAILY_NEST_LEVEL, ENDLESS_LEG, ENDLESS_WAVES, endlessRegion, homeCost, KINDS, MAX_KIND, NEST_MAX, NEST_MORE, nestCost, NESTS, NO_NESTS, RAINBOW, RESIDENT_CANDY, RESIDENTS, REGION_SIZE, REGIONS, regionOf, STAGES, WAVE_COUNTER } from './data';
+import { BOSS, DAILY_NEST_LEVEL, LAVA_LANES, NEST_MORE_FROST, WEAK, ENDLESS_LEG, ENDLESS_WAVES, endlessRegion, homeCost, KINDS, MAX_KIND, NEST_MAX, NEST_MORE, nestCost, NESTS, NO_NESTS, RAINBOW, RESIDENT_CANDY, RESIDENTS, REGION_SIZE, REGIONS, regionOf, STAGES, WAVE_COUNTER } from './data';
 import { applyGate, canGrow, candyOf, coinsOf, createDaily, createEndless, createRun, endlessWave, feedGate, flightScore, flockSize, progressOf, rainbowReady, scoreOf, segmentsOf, starsOf, step, type Gate, type RunState } from './sim';
 import {
   buyNest,
@@ -162,7 +162,7 @@ describe('서리 하늘', () => {
   it('지역마다 단계가 여덟이고, 마지막 단계에만 큰 대장이 온다', () => {
     expect(STAGES).toHaveLength(REGIONS.length * REGION_SIZE);
     expect(STAGES.map(({ boss }) => boss.king)).toEqual(STAGES.map((_, i) => (i + 1) % REGION_SIZE === 0));
-    expect([1, 8, 9, 16].map(regionOf)).toEqual([0, 0, 1, 1]);
+    expect([1, 8, 9, 16, 17, 24].map(regionOf)).toEqual([0, 0, 1, 1, 2, 2]);
   });
 
   it('얼음벽은 길을 다 막아서, 어디로 가도 부딪히거나 깨야 지나간다', () => {
@@ -247,6 +247,81 @@ describe('서리 하늘', () => {
     };
     expect(walls(0)).toBeGreaterThan(0);
     expect(walls(BOSS.approach)).toBe(0);
+  });
+});
+
+describe('노을 화산', () => {
+  /** 17단계의 길을 비우고 한 갈래의 용만 남긴다. */
+  const alone = (kind: 'rock' | 'fire' | 'bolt', count: number): RunState => {
+    const run = createRun(17);
+    run.flock = { rock: 0, fire: 0, bolt: 0, [kind]: count };
+    run.gates = [];
+    run.shield = 0;
+    run.foes = [];
+    run.strikes = [];
+    return run;
+  };
+
+  it('도깨비불은 가까워지면 비행대 쪽으로 달려들고, 번개 용에 약하다', () => {
+    const run = alone('fire', 1);
+    run.x = 3;
+    run.foes.push({ id: 999, kind: 'wisp', x: -1, z: run.z + 12, hp: 1e6, max: 1e6, radius: 0.6, awake: true, home: -1 });
+    const start = { x: -1, z: run.z + 12 };
+    for (let i = 0; i < 30; i += 1) step(run, { target: 3 }, 1 / 60);
+    const wisp = run.foes.find((foe) => foe.id === 999);
+    expect(wisp?.x).toBeGreaterThan(start.x + 0.5);
+    // 0.5초 동안 그냥 떠 있을 때보다 훨씬 빨리 다가온다.
+    expect(start.z - (wisp?.z ?? start.z)).toBeGreaterThan(2);
+    expect(WEAK.wisp).toEqual({ kind: 'bolt', times: expect.any(Number) });
+    expect(WAVE_COUNTER.wisps).toBe('bolt');
+  });
+
+  it('용암 분수는 한 줄에 세 자리 가운데 두 곳만 솟아서, 남은 자리로 빠져나갈 수 있다', () => {
+    const run = createRun(19);
+    const rows = new Map<number, number[]>();
+    for (const strike of run.strikes) rows.set(strike.z, [...(rows.get(strike.z) ?? []), strike.x]);
+    const lava = [...rows.values()].filter((xs) => xs.length === 2);
+    expect(lava.length).toBeGreaterThanOrEqual(6);
+    for (const xs of lava) expect(LAVA_LANES.filter((x) => !xs.includes(x))).toHaveLength(1);
+  });
+
+  it('마지막 대장 용암 거북은 용암 분수를 솟게 하고, 지금 자리에서 먼 곳을 비워 둔다', () => {
+    const run = createRun(24);
+    run.foes = [];
+    run.gates = [];
+    run.strikes = [];
+    while (run.phase === 'fly') {
+      run.foes = [];
+      run.strikes = [];
+      run.flock = { rock: 80, fire: 80, bolt: 80 };
+      step(run, { target: -3 }, 1 / 60);
+    }
+    let rows = 0;
+    for (let i = 0; i < 600 && run.phase === 'boss'; i += 1) {
+      if (run.boss) run.boss.hp = run.boss.max;
+      run.flock = { rock: 80, fire: 80, bolt: 80 };
+      step(run, { target: -3 }, 1 / 60);
+      const warned = run.events.filter((event) => event.type === 'warn');
+      if (run.events.some((event) => event.type === 'wall')) {
+        rows += 1;
+        // 왼쪽 끝에 있으니 오른쪽 끝이 비어 있다.
+        expect(warned.map((event) => event.x).sort((a, b) => a - b)).toEqual([LAVA_LANES[0], LAVA_LANES[1]]);
+      }
+    }
+    expect(rows).toBeGreaterThan(0);
+  });
+
+  it('둘째 지역까지 다 깨면 둥지를 10레벨까지 올릴 수 있고, 섬의 집값은 지역마다 오른다', () => {
+    const seven = { rock: 7, fire: 7, bolt: 7, hatch: 7, candy: 7 };
+    const meta = { ...createMeta(), candy: 99_999, nests: seven, stars: STAGES.map((_, i) => (i < REGION_SIZE * 2 - 1 ? 3 : 0)) };
+    expect(canBuy(meta, 'fire')).toBe(false);
+    const after = withStars(meta, REGION_SIZE * 2, 1);
+    expect(nestMax(after)).toBe(NEST_MAX + NEST_MORE + NEST_MORE_FROST);
+    expect(nestMax(after)).toBe(10);
+    expect(canBuy(after, 'fire')).toBe(true);
+    const ten = createRun(1, { rock: 10, fire: 10, bolt: 10, hatch: 10, candy: 10 });
+    expect(flockSize(ten.flock)).toBe(flockSize(createRun(1).flock) + 10);
+    expect(homeCost(REGION_SIZE * 2)).toBeGreaterThan(homeCost(REGION_SIZE * 2 - 1));
   });
 });
 

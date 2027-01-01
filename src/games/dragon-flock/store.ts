@@ -5,7 +5,7 @@
  */
 import { createStore, get, set, type UseStore } from 'idb-keyval';
 import { registerSavePart } from '../../core/bundle';
-import { DRAGON_GAME_ID, ENDLESS_OPEN, NEST_MAX, NEST_MORE, NESTS, NO_NESTS, homeCost, nestCost, REGION_SIZE, STAGES, type Nest } from './data';
+import { DRAGON_GAME_ID, ENDLESS_OPEN, NEST_MAX, NEST_MORE, NEST_MORE_FROST, NESTS, NO_NESTS, homeCost, nestCost, REGION_SIZE, STAGES, type Nest } from './data';
 
 export interface DragonMeta {
   /** 단계마다 받은 가장 많은 별(0이면 아직 깨지 못함). 첫 칸이 1단계다. */
@@ -117,9 +117,10 @@ export function endlessOpen(meta: DragonMeta): boolean {
   return meta.stars[ENDLESS_OPEN - 1] > 0;
 }
 
-/** 건물을 올릴 수 있는 끝. 첫 지역을 다 깨면 더 높아진다. */
+/** 건물을 올릴 수 있는 끝. 첫 지역을 다 깨면 더 높아지고, 둘째 지역까지 다 깨면 10레벨까지 오른다. */
 export function nestMax(meta: DragonMeta): number {
-  return NEST_MAX + (clearedCount(meta) >= REGION_SIZE ? NEST_MORE : 0);
+  const cleared = clearedCount(meta);
+  return NEST_MAX + (cleared >= REGION_SIZE ? NEST_MORE : 0) + (cleared >= REGION_SIZE * 2 ? NEST_MORE_FROST : 0);
 }
 
 export function canBuy(meta: DragonMeta, nest: Nest): boolean {
