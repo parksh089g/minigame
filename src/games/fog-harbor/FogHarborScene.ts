@@ -17,7 +17,6 @@ import { announceLastWeek } from '../../scenes/weekly-settle';
 import { thisWeek } from '../registry';
 import {
   beamTexture,
-  BUILDING_FOOT,
   BUILDING_SIZE,
   buildingTexture,
   crateTexture,
@@ -30,12 +29,19 @@ import {
   lampHeight,
   LIGHT_SIZE,
   lightTexture,
+  FOLK_SIZE,
+  islandPage,
+  PLOT_SIZE,
   plotTexture,
+  SCAFFOLD_SIZE,
   scaffoldTexture,
+  standing,
   worldTexture,
   type WorldLayout,
 } from './art';
 import { harborGoal } from './goal';
+import { passGuide, skipGuide, syncGuide, type GuideSpot } from './guide';
+import { GuideView } from './guide-view';
 import {
   BUILD_COINS,
   BUILDING,
@@ -80,6 +86,7 @@ import {
   type Village,
   type VillageEvent,
 } from './rules';
+import { loadArt } from './sheet';
 import { villageStore } from './store';
 import { nextTile } from './voyage';
 import { VoyageView, type VoyageStart } from './voyage-view';
@@ -115,12 +122,22 @@ const ROW_MIDDLE = 14;
 const TOP = { row1: 8, row2: 39, chip: 20 } as const;
 const BOTTOM = { buttons: 32, goal: 26, gap: 6 } as const;
 
-const DEPTH = { ground: 1, town: 5, dusk: 10, glow: 11, fog: 12, sign: 14, hud: 30, fx: 40, panel: 60, voyage: 70, banner: 80 } as const;
+/** 아래쪽 단추. 거두기(null)만 조금 넓다. */
+const BUTTONS: readonly { label: string; kind: 'people' | 'lamp' | 'quests' | 'dock' | null }[] = [
+  { label: '주민', kind: 'people' },
+  { label: '등불', kind: 'lamp' },
+  { label: '의뢰', kind: 'quests' },
+  { label: '탐험', kind: 'dock' },
+  { label: '거두기', kind: null },
+];
+const WIDE = { other: 40, collect: 48 } as const;
+
+const DEPTH = { ground: 1, town: 5, dusk: 10, glow: 11, fog: 12, sign: 14, hud: 30, fx: 40, guide: 50, panel: 60, guidePanel: 65, voyage: 70, banner: 80 } as const;
 
 /** 섬을 걸어 다니는 주민은 많아도 이만큼만 그린다. */
 const MOST_FOLK = 9;
 /** 주민 그림에서 발이 닿는 높이(그림 높이에 대한 비율) */
-const FOLK_FOOT = 0.95;
+const FOLK_FOOT = standing(FOLK_SIZE);
 /** 저장하는 간격(초). 짓거나 거둘 때는 바로 저장한다. */
 const SAVE_EVERY = 10;
 /** 한 프레임에 주민과 상자가 움직이는 가장 긴 시간(초). 화면이 잠깐 멈췄다 이어져도 멀리 건너뛰지 않는다. */
@@ -195,6 +212,7 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
 
   private panels!: HarborPanels;
   private voyage!: VoyageView;
+  private guide!: GuideView;
   private away: Away | null = null;
   /** 아직 알리지 않은 밤의 결과 */
   private dawns: NightReport[] = [];
@@ -276,6 +294,10 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
           this.panels.close();
           this.voyage.open(kind);
         },
+        greeted: (skip) => {
+          if (skip) skipGuide(this.state);
+          this.changed([]);
+        },
       },
       DEPTH.panel,
     );
@@ -291,7 +313,32 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
       DEPTH.voyage,
     );
     setHome(null);
-    this.buildWorld();
+    this.layWorld();
+    this.guide = new GuideView(
+      this,
+      this.panels,
+      {
+        village: () => this.state,
+        spotOf: (spot) => this.guideSpot(spot),
+        pass: (line) => {
+          const gift = passGuide(this.state, line.id);
+          if (gift > 0) {
+            sfx.gold();
+            this.tell(`별조개 ${gift}개를 받았어요`);
+          }
+          this.changed([]);
+        },
+        skip: () => {
+          skipGuide(this.state);
+          this.changed([]);
+          this.tell('등대를 누르면 길잡이 책을 다시 볼 수 있어요');
+        },
+        busy: () => this.voyage.kind !== null || this.waiting,
+        calm: this.calm,
+      },
+      { top: TOP.row2 + TOP.chip + 6, bottom: this.scale.height - MARGIN - BOTTOM.buttons - BOTTOM.gap - BOTTOM.goal - 4 },
+      { town: DEPTH.guide, panel: DEPTH.guidePanel },
+    );
     new PixelButton(this, { x: MARGIN, y: TOP.row1, width: 26, height: 26, icon: 'icon-back', hitPadding: 6, onTap: () => this.onBackRequest() }).setDepth(DEPTH.hud);
 
     // 안내 문구는 화면 아래쪽의 버튼을 덮으므로 여기서는 띄우지 않는다.
@@ -317,12 +364,52 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     fadeIn(this);
 
     // 다른 곳에서 그사이 저장한 것이 있으면 그것을 읽어 와서 연다. 읽지 못해도 가진 것으로 연다.
-    const token = (this.opened += 1);
-    void villageStore.refresh().catch(() => undefined).then(() => {
-      if (token !== this.opened || !this.sys.isActive()) return;
+    this.opened += 1;
+    this.bringWorld();
+  }
+
+  /** 그림과 저장된 마을을 받아 와서 연다. 그림을 못 받으면 알리고, 누르면 다시 받는다. */
+  private bringWorld(): void {
+    const token = this.opened;
+    const here = (): boolean => token === this.opened && this.sys.isActive();
+    const note = this.loadingNote('등대에 불을 켜는 중이에요', '');
+    // 이미 받아 둔 그림이면 글이 깜빡이지 않게 잠깐 뒤에 보인다.
+    note.setVisible(false);
+    this.time.delayedCall(250, () => note.setVisible(note.active));
+    const art = loadArt(islandPage(this.layout.ry)).then(
+      () => true,
+      () => false,
+    );
+    void Promise.all([art, villageStore.refresh().catch(() => undefined)]).then(([ready]) => {
+      if (!here()) return;
+      note.destroy(true);
+      if (!ready) {
+        const retry = this.loadingNote('그림을 받지 못했어요', '인터넷을 확인하고 눌러 주세요');
+        retry.add(
+          addTapZone(this, 20, this.scale.height / 2 - 50, W - 40, 100, () => undefined, () => {
+            sfx.click();
+            retry.destroy(true);
+            this.bringWorld();
+          }),
+        );
+        return;
+      }
+      this.add.image(0, 0, worldTexture(this, this.layout)).setOrigin(0, 0).setDepth(DEPTH.ground);
       villageStore.claim();
       this.open();
     });
+  }
+
+  private loadingNote(title: string, help: string): Container {
+    const middle = this.scale.height / 2;
+    const center = { originX: 0.5, originY: 0.5 };
+    return this.add
+      .container(0, 0, [
+        this.add.rectangle(0, 0, W, this.scale.height, 0x2f4f7c).setOrigin(0, 0),
+        addText(this, W / 2, middle - 8, title, { color: THEME_CSS.white, ...center }),
+        addText(this, W / 2, middle + 14, help, { size: FONT_SIZE.small, color: THEME_CSS.white, ...center }),
+      ])
+      .setDepth(DEPTH.ground);
   }
 
   onBackRequest(): void {
@@ -360,6 +447,8 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     this.moveCrates(dt);
     this.moveAir();
     this.voyage.update(lived);
+    this.guide.sync();
+    this.guide.move(this.clock);
     this.slowTick -= dt;
     if (this.slowTick <= 0) {
       this.slowTick = 0.3;
@@ -491,7 +580,8 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
 
   // ───────── 섬 ─────────
 
-  private buildWorld(): void {
+  /** 섬과 터의 자리를 화면 크기에 맞춰 잡는다. */
+  private layWorld(): void {
     const { height } = this.scale;
     const goalTop = height - MARGIN - BOTTOM.buttons - BOTTOM.gap - BOTTOM.goal;
     this.seaTop = goalTop - 40;
@@ -507,7 +597,6 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
       return { x: cx + side * 72, y: cy + ROW_MIDDLE + (row - 1) * gap };
     });
     this.layout = { width: W, height, cx, cy, rx: 113, ry, light: { x: cx, y: cy + Math.min(42, gap * 0.5) }, plots };
-    this.add.image(0, 0, worldTexture(this, this.layout)).setOrigin(0, 0).setDepth(DEPTH.ground);
   }
 
   private footDepth(y: number): number {
@@ -530,7 +619,6 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
   }
 
   private buildPlot(id: BuildingId, x: number, y: number): PlotView {
-    const size = id === 'light' ? LIGHT_SIZE : BUILDING_SIZE;
     const body = this.add.image(x, y, plotTexture(this)).setDepth(this.footDepth(y));
     const width = id === 'light' ? 46 : 64;
     const tall = id === 'light' ? 96 : 50;
@@ -554,7 +642,7 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     const view: PlotView = { id, x, y, body, sign, signBack, signText, up, scaffold: null, fog, bubble: null, bubbleFace: null, shown: '' };
     const makes = BUILDING[id].makes;
     if (makes) this.buildBubble(view, makes);
-    body.setOrigin(0.5, (size.height - BUILDING_FOOT) / size.height);
+    body.setOrigin(0.5, standing(PLOT_SIZE));
     return view;
   }
 
@@ -606,18 +694,17 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     const shown = `${level}|${locked}|${work !== undefined}|${ready}|${label}|${id === 'light' && lit}`;
     if (shown !== view.shown) {
       view.shown = shown;
-      const size = id === 'light' ? LIGHT_SIZE : BUILDING_SIZE;
       if (level === 0) {
-        view.body.setTexture(plotTexture(this)).setOrigin(0.5, 0.5);
+        view.body.setTexture(plotTexture(this)).setOrigin(0.5, standing(PLOT_SIZE));
       } else {
         const texture = id === 'light' ? lightTexture(this, level, lit) : buildingTexture(this, id, level);
-        view.body.setTexture(texture).setOrigin(0.5, (size.height - BUILDING_FOOT) / size.height);
+        view.body.setTexture(texture).setOrigin(0.5, standing(id === 'light' ? LIGHT_SIZE : BUILDING_SIZE));
       }
       for (const puff of view.fog) puff.setVisible(locked);
       // 방벽은 섬 가장자리의 안개 앞에 선다.
       if (id === 'wall') view.body.setDepth(level > 0 ? DEPTH.fog + 0.5 : this.footDepth(view.y));
       if (work && !view.scaffold) {
-        view.scaffold = this.add.image(view.x, view.y + 4, scaffoldTexture(this)).setOrigin(0.5, 1).setDepth(this.footDepth(view.y) + 0.0005);
+        view.scaffold = this.add.image(view.x, view.y, scaffoldTexture(this)).setOrigin(0.5, standing(SCAFFOLD_SIZE)).setDepth(this.footDepth(view.y) + 0.0005);
       } else if (!work && view.scaffold) {
         view.scaffold.destroy();
         view.scaffold = null;
@@ -902,16 +989,9 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     }).setDepth(DEPTH.hud);
 
     const bar = this.add.container(0, 0).setDepth(DEPTH.hud);
-    const buttons: readonly { label: string; kind: 'people' | 'lamp' | 'quests' | 'dock' | null }[] = [
-      { label: '주민', kind: 'people' },
-      { label: '등불', kind: 'lamp' },
-      { label: '의뢰', kind: 'quests' },
-      { label: '탐험', kind: 'dock' },
-      { label: '거두기', kind: null },
-    ];
     let x = MARGIN;
-    for (const { label, kind } of buttons) {
-      const wide = kind ? 40 : 48;
+    for (const { label, kind } of BUTTONS) {
+      const wide = kind ? WIDE.other : WIDE.collect;
       panelButton(this, bar, x, buttonsTop, wide, BOTTOM.buttons, label, kind ? 'neutral' : 'green', () => {
         // 선착장을 짓기 전에는 무엇을 갖춰야 하는지 보여 준다.
         if (kind === 'dock' && this.state.levels.dock > 0) this.voyage.open('map');
@@ -967,6 +1047,19 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     this.syncHud();
     this.panels.sync();
     this.voyage.sync();
+    if (syncGuide(this.state)) this.save();
+  }
+
+  /** 길잡이가 짚는 건물이나 아래쪽 단추의 자리 */
+  private guideSpot(spot: GuideSpot): { x: number; y: number; r: number } {
+    if (spot.kind === 'plot') {
+      const view = this.viewOf(spot.id);
+      const tall = spot.id === 'light';
+      return { x: view?.x ?? W / 2, y: (view?.y ?? 0) - (tall ? 32 : 8), r: tall ? 48 : 34 };
+    }
+    const index = BUTTONS.findIndex(({ kind }) => (kind ?? 'collect') === spot.name);
+    const wide = spot.name === 'collect' ? WIDE.collect : WIDE.other;
+    return { x: MARGIN + index * (WIDE.other + 4) + wide / 2, y: this.scale.height - MARGIN - BOTTOM.buttons / 2, r: 24 };
   }
 
   // ───────── 거두기와 알림 ─────────
@@ -974,6 +1067,7 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
   private collect(resource: Resource, x: number, y: number): void {
     const amount = harvest(this.state, resource);
     if (amount < 1) return;
+    passGuide(this.state, 'collect');
     sfx.pop();
     vibrate(8);
     this.float(x, y, `+${formatAmount(amount)}`, THEME_CSS.good, 800);
@@ -1046,7 +1140,7 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
       sfx.gold();
       this.tell(`${RESEARCH[event.id].name} ${event.level}단계 연구를 마쳤어요`);
     } else if (event.kind === 'arrived') this.tell('새 주민이 배를 타고 왔어요');
-    else if (event.kind === 'sick') this.tell(`${LAMP[this.state.lamp].name} 빛으로는 안개를 다 못 막아요. 한 명이 앓아누웠어요`);
+    else if (event.kind === 'sick') this.tell(isDark(this.state) ? '기름이 떨어졌어요. 불 꺼진 섬에서 한 명이 앓아누웠어요' : `${LAMP[this.state.lamp].name} 빛으로는 안개를 다 못 막아요. 한 명이 앓아누웠어요`);
     else if (event.kind === 'healed') this.tell('앓던 주민이 다 나았어요');
     else {
       sfx.deny();

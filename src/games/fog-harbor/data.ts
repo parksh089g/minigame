@@ -97,6 +97,14 @@ export const LIGHT_NEEDS: ReadonlyArray<Readonly<Partial<Record<BuildingId, numb
   { hut: 14, fisher: 14, bench: 13 },
 ];
 
+// ───────── 초반 길잡이 ─────────
+
+/** 길잡이의 걸음. 세이브에 남으므로 이름을 바꾸지 않는다(guide.ts). */
+export const GUIDE_STEPS = ['lumber', 'fisher', 'collect', 'light', 'oil', 'people', 'gift', 'dock', 'sail'] as const;
+export type GuideId = (typeof GUIDE_STEPS)[number] | 'done';
+/** 첫 길잡이를 마치면 주는 별조개 */
+export const GUIDE_GIFT = 3;
+
 // ───────── 주민 ─────────
 
 export const PEOPLE = {
