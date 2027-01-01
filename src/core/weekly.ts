@@ -19,7 +19,7 @@ export const GENRE_LABEL: Record<Genre, string> = {
 export type Tiers = readonly (readonly [goal: number, reward: number])[];
 
 /**
- * 큰 게임 미션의 모양. 한 판이 길거나 판이 끝나지 않고 이어지는 게임(등불지기, 새싹 컴퍼니)은
+ * 큰 게임 미션의 모양. 한 판이 길거나 판이 끝나지 않고 이어지는 게임(등불지기, 텃밭 지키기, 구름 탑 모험, 아기 용 비행대, 새싹 컴퍼니, 안개섬 등대마을)은
  * "이번 주의 게임"에 나오지 않는 대신, 몇 주에 한 번 이 모양으로 따로 나온다.
  */
 export interface BigMission {
@@ -59,7 +59,7 @@ export type MissionKind =
   | 'coins'
   /** 오늘의 도전 몇 번 */
   | 'daily'
-  /** 큰 게임(등불지기, 새싹 컴퍼니) 가운데 하나를 몇 판. 새싹 컴퍼니는 출시 한 번이 한 판이다. */
+  /** 큰 게임 가운데 하나를 몇 판. 새싹 컴퍼니는 출시 한 번이, 안개섬 등대마을은 공사 하나가 한 판이다. */
   | 'big';
 
 export interface WeeklyMission {
