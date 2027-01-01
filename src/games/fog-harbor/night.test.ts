@@ -150,8 +150,8 @@ describe('작업대의 연구', () => {
   });
 
   it('닫아 둔 동안에도 끝까지 가고, 별조개로 당길 수 있다', () => {
-    const village = grown(15);
-    village.research.levels.craft = 9;
+    const village = grown(TOP_LEVEL);
+    village.research.levels.craft = RESEARCH_TOP - 1;
     startStudy(village, 'craft');
     const work = village.research.work;
     if (!work) throw new Error('연구가 없다');

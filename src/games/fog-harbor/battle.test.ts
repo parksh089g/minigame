@@ -18,6 +18,12 @@ const NEW: readonly (readonly HeroId[])[] = [
   ['maru', 'dodam', 'danbi', 'mir', 'yeoul'],
   ['bau', 'dodam', 'sora', 'danbi', 'mir'],
 ];
+/** 네 번째 바다에서 만난 영웅을 넣은 편성 */
+const LATE: readonly (readonly HeroId[])[] = [
+  ['hangyeol', 'maru', 'gaon', 'saeron', 'haram'],
+  ['hangyeol', 'bau', 'gaon', 'danbi', 'mir'],
+  ['dodam', 'bau', 'saeron', 'yeoul', 'sora'],
+];
 const fights = TILES.filter(isFight);
 
 describe('전투', () => {
@@ -37,7 +43,7 @@ describe('전투', () => {
     const other: HeroId[] = ['maru', 'dodam', 'nari', 'yeoul', 'chorong'];
     if (ids.length === 5) expect(finishFight(startFight(at(other, tile.beasts, 1.05)))).toBe(true);
     // 새 바다에서는 새로 만난 영웅으로 바꿔도 된다.
-    if (tile.sea > 1) for (const party of NEW) expect(finishFight(startFight(at(party, tile.beasts, 1.1))), party.join()).toBe(true);
+    if (tile.sea > 1) for (const party of tile.sea > 3 ? [...NEW, ...LATE] : NEW) expect(finishFight(startFight(at(party, tile.beasts, 1.1))), party.join()).toBe(true);
   });
 
   it('떠도는 짐승도 적힌 힘이면 자동으로 이긴다', () => {

@@ -7,9 +7,9 @@ import { rankDayOf, rankDayStart } from '../../online/protocol';
 import { finishFight, startFight, type FightSetup } from './battle';
 import { GUARD, NIGHT, RESOURCES, SICK, type Cost } from './data';
 import { NIGHT_PACKS, type Reward, type SeaId } from './hero-data';
-import { heroPower, townBonus } from './heroes';
+import { heroPower, relicBonus, townBonus } from './heroes';
 import { countQuest, crewRate, isDark, isThickDay, makerOf, slotsOf, studied, type Village } from './rules';
-import { huntHero, partyOf, take, teamPower } from './voyage';
+import { canForge, huntHero, partyOf, take, teamPower } from './voyage';
 
 export const WAVES = NIGHT.waves.length;
 
@@ -48,7 +48,7 @@ export interface Guard {
 }
 
 export const wallPower = (village: Village, level = village.levels.wall): number =>
-  level < 1 ? 0 : Math.round(GUARD.wall * GUARD.growth ** (level - 1) * (1 + studied(village, 'mortar') + townBonus(village.voyage, 'wall')));
+  level < 1 ? 0 : Math.round(GUARD.wall * GUARD.growth ** (level - 1) * (1 + studied(village, 'mortar') + townBonus(village.voyage, 'wall') + relicBonus(village.voyage, 'key')));
 
 export function guardOf(village: Village): Guard {
   const { voyage } = village;
@@ -62,12 +62,13 @@ export function guardOf(village: Village): Guard {
 
 /** 그 물결의 세기. 지키는 힘이 이만큼이면 저절로도 막는다. */
 export const waveNeed = (village: Village, wave: number): number => {
-  const raw = NIGHT.need * NIGHT.growth ** (village.levels.light - NIGHT.from) * NIGHT.waves[wave];
+  const { light } = village.levels;
+  const raw = NIGHT.need * NIGHT.growth ** (Math.min(light, NIGHT.late.from) - NIGHT.from) * NIGHT.late.growth ** Math.max(0, light - NIGHT.late.from) * NIGHT.waves[wave];
   return Math.round(raw / 50) * 50;
 };
 
 /** 등대가 자란 만큼 먼 바다의 무리가 온다. */
-export const packOf = ({ levels }: Village): SeaId => (levels.light >= 12 ? 3 : levels.light >= 9 ? 2 : 1);
+export const packOf = ({ levels }: Village): SeaId => (levels.light >= 16 ? 4 : levels.light >= 12 ? 3 : levels.light >= 9 ? 2 : 1);
 
 /** 그 물결과의 전투. 방벽과 등불이 거드는 만큼 짐승이 약해져서, 지키는 힘과 물결의 세기의 비가 그대로 전투가 된다. */
 export function waveSetup(village: Village, wave: number): FightSetup {
@@ -97,7 +98,9 @@ export function nightReward(village: Village, held: number, now: number): Reward
     }
   }
   const reward: Reward = { goods, shells: NIGHT.shells[held] };
-  return held > 0 ? { ...reward, shards: { hero: huntHero(village.voyage, now), count: NIGHT.shards[held] } } : reward;
+  if (held === 0) return reward;
+  const shards = { hero: huntHero(village.voyage, now), count: NIGHT.shards[held] };
+  return canForge(village.voyage) ? { ...reward, shards, iron: NIGHT.iron[held] } : { ...reward, shards };
 }
 
 function closeNight(village: Village, day: number, held: number, byHand: boolean): NightReport {

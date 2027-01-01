@@ -18,7 +18,6 @@ import {
   LAMPS,
   NIGHT,
   OIL,
-  QUEST_SHELLS,
   QUESTS,
   RESEARCH,
   RESEARCHES,
@@ -56,6 +55,7 @@ import {
   oilSeconds,
   openFestival,
   questReady,
+  questShells,
   rateAt,
   rush,
   rushCost,
@@ -587,7 +587,7 @@ export class HarborPanels {
       this.text(view, INNER_LEFT, y + 28, `${Math.floor(quest.done)}/${def.goal}${unit}`);
       if (quest.claimed) this.text(view, INNER_RIGHT - 28, y + row / 2, '받았어요', { center: true, color: THEME_CSS.good });
       else {
-        panelButton(scene, view, INNER_RIGHT - 58, y + 6, 58, 28, `${QUEST_SHELLS}개`, questReady(quest) ? 'pink' : 'neutral', () => {
+        panelButton(scene, view, INNER_RIGHT - 58, y + 6, 58, 28, `${questShells(village)}개`, questReady(quest) ? 'pink' : 'neutral', () => {
           this.act(() => {
             if (claimQuest(village, index) > 0) sfx.coin();
           });
@@ -715,7 +715,7 @@ export class HarborPanels {
     if (!report) return;
     const { held, sick, reward, byHand } = report;
     const goods = RESOURCES.filter((resource) => (reward.goods?.[resource] ?? 0) > 0);
-    const extra = [reward.shells ? `별조개 ${reward.shells}개` : '', reward.shards ? `${HERO[reward.shards.hero].name} 조각 ${reward.shards.count}개` : ''].filter(Boolean).join(', ');
+    const extra = [reward.shells ? `별조개 ${reward.shells}개` : '', reward.shards ? `${HERO[reward.shards.hero].name} 조각 ${reward.shards.count}개` : '', reward.iron ? `무쇠 ${reward.iron}개` : ''].filter(Boolean).join(', ');
     const notes = [sick > 0 ? `안개가 스며들어 ${sick}명이 앓아누웠어요` : held === WAVES ? '아무도 앓지 않았어요' : '', byHand && held > 0 ? '영웅들과 함께 직접 지켰어요' : '', held < WAVES ? '영웅과 방벽을 키우면 더 막을 수 있어요' : ''].filter(Boolean);
     const title = held === WAVES ? '섬을 지켜 냈어요!' : held > 0 ? '안개 밤이 지나갔어요' : '안개에 밀렸어요';
     let y = this.frame(view, title, 56 + (goods.length > 0 ? 42 : 0) + 20 + notes.length * 16 + 44, false);

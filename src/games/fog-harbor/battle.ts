@@ -6,7 +6,7 @@
  * 힘을 모으는 동안에는 저절로 쓰는 기술이 기다려서, 차 있는 기술을 누를 틈이 남는다.
  */
 import { BEAST, FIGHT, HERO, type BeastId, type BigMove, type HeroId, type SkillEffect } from './hero-data';
-import { statsOf, type HeroState } from './heroes';
+import { statsOf, type Strength } from './heroes';
 
 export const TICK = 0.1;
 
@@ -28,6 +28,14 @@ export interface Fighter {
   cheer: number;
   cheerRate: number;
   stun: number;
+  /** 맞은 만큼 되돌려주는 남은 시간과 그 비율 */
+  thorn: number;
+  thornRate: number;
+  /** 묶여서 더 아프게 맞는 남은 시간과 그 배수 */
+  snared: number;
+  snareRate: number;
+  /** 기술의 세기에 곱하는 값(부적) */
+  craft: number;
   skill: { cool: number; left: number; waited: number; effect: SkillEffect } | null;
   /** 큰 공격: 다음까지 남은 시간과, 힘을 모으는 중이면 남은 시간 */
   big: { move: BigMove; left: number; wind: number } | null;
@@ -55,17 +63,17 @@ export interface Fight {
 }
 
 export interface FightSetup {
-  party: readonly { id: HeroId; level: number; star: number }[];
-  /** 영웅의 체력과 공격에 곱하는 값(훈련 연구) */
+  party: readonly ({ id: HeroId } & Strength)[];
+  /** 영웅의 체력과 공격에 곱하는 값(훈련 연구와 유물) */
   boost?: number;
   beasts: readonly BeastId[];
   /** 자동으로 두었을 때 이 힘이면 이긴다 */
   need: number;
 }
 
-const base = { shield: 0, taunt: 0, cheer: 0, cheerRate: 1, stun: 0 } as const;
+const base = { shield: 0, taunt: 0, cheer: 0, cheerRate: 1, stun: 0, thorn: 0, thornRate: 0, snared: 0, snareRate: 1, craft: 1 } as const;
 
-function ally(id: HeroId, state: Pick<HeroState, 'level' | 'star'>, index: number, boost: number): Fighter {
+function ally(id: HeroId, state: Strength, index: number, boost: number): Fighter {
   const stats = statsOf(id, state);
   const { every } = stats;
   const hp = stats.hp * boost;
@@ -81,6 +89,7 @@ function ally(id: HeroId, state: Pick<HeroState, 'level' | 'star'>, index: numbe
     attack,
     every,
     next: 0.8 + index * 0.17,
+    craft: stats.skill,
     sneaky: false,
     skill: { cool: skill.cool, left: skill.first, waited: 0, effect: skill.effect },
     big: null,
@@ -127,7 +136,7 @@ function foe(id: BeastId, scale: number, index: number): Fighter {
 export function startFight({ party, beasts, need, boost = 1 }: FightSetup): Fight {
   const scale = (need * TOUGH) / packWeight(beasts);
   return {
-    allies: party.map(({ id, level, star }, index) => ally(id, { level, star }, index, boost)),
+    allies: party.map(({ id, ...state }, index) => ally(id, state, index, boost)),
     foes: beasts.map((id, index) => foe(id, scale, index)),
     time: 0,
     over: null,
@@ -145,8 +154,9 @@ function pickTarget(fight: Fight, fighter: Fighter): Fighter | undefined {
   return others.find((other) => other.taunt > 0) ?? others.find((other) => other.row === first) ?? others[0];
 }
 
-function hurt(from: Fighter, to: Fighter, amount: number, heavy: boolean, events: FightEvent[]): void {
+function hurt(from: Fighter, to: Fighter, raw: number, heavy: boolean, events: FightEvent[]): void {
   if (to.hp <= 0) return;
+  const amount = raw * (to.snared > 0 ? to.snareRate : 1);
   const blocked = Math.min(to.shield, amount);
   to.shield -= blocked;
   to.hp = Math.max(0, to.hp - (amount - blocked));
@@ -156,6 +166,7 @@ function hurt(from: Fighter, to: Fighter, amount: number, heavy: boolean, events
     if (to.big) to.big.wind = 0;
     events.push({ kind: 'down', who: to });
   }
+  if (to.thorn > 0 && from.side !== to.side && from.thorn <= 0) hurt(to, from, amount * to.thornRate, false, events);
 }
 
 function heal(to: Fighter, amount: number, events: FightEvent[]): void {
@@ -170,7 +181,7 @@ const strength = (fighter: Fighter): number => fighter.attack * (fighter.cheer >
 function cast(fight: Fight, from: Fighter, byHand: boolean, events: FightEvent[]): void {
   const { skill } = from;
   if (!skill) return;
-  const power = strength(from) * (byHand ? FIGHT.byHand : 1);
+  const power = strength(from) * from.craft * (byHand ? FIGHT.byHand : 1);
   const { effect } = skill;
   events.push({ kind: 'skill', from, byHand });
   skill.left = skill.cool;
@@ -218,6 +229,24 @@ function cast(fight: Fight, from: Fighter, byHand: boolean, events: FightEvent[]
       events.push({ kind: 'rise', who: fallen });
     } else {
       for (const friend of friends) heal(friend, power * effect.amount, events);
+    }
+  } else if (effect.kind === 'mirror') {
+    from.shield = Math.max(from.shield, power * effect.amount);
+    from.taunt = effect.seconds;
+    from.thorn = effect.seconds;
+    from.thornRate = effect.back * from.craft * (byHand ? FIGHT.byHand : 1);
+    events.push({ kind: 'shield', to: from });
+  } else if (effect.kind === 'snare') {
+    const target = pickTarget(fight, from);
+    if (target) {
+      hurt(from, target, power * effect.amount, true, events);
+      target.snared = effect.seconds;
+      target.snareRate = effect.rate;
+    }
+  } else if (effect.kind === 'rewind') {
+    for (const friend of friends) {
+      if (friend !== from && friend.skill) friend.skill.left = Math.max(0, friend.skill.left - effect.seconds);
+      heal(friend, power * effect.amount, events);
     }
   } else {
     for (const friend of friends) {
@@ -267,6 +296,8 @@ function act(fight: Fight, fighter: Fighter, events: FightEvent[]): void {
   if (fighter.hp <= 0) return;
   fighter.taunt = Math.max(0, fighter.taunt - TICK);
   fighter.cheer = Math.max(0, fighter.cheer - TICK);
+  fighter.thorn = Math.max(0, fighter.thorn - TICK);
+  fighter.snared = Math.max(0, fighter.snared - TICK);
   if (fighter.stun > 0) {
     fighter.stun -= TICK;
     return;

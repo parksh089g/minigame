@@ -14,11 +14,11 @@ import kit  # noqa: F401  (bpy를 먼저 읽는다)
 from names import BEASTS, BOSSES, HEROES, ICONS, TOWN
 
 ALL = {
-    'town': [f'{b}:{t}' for b in [*TOWN, 'light', 'lightoff'] for t in range(1, 6)],
+    'town': [f'{b}:{t}' for b in [*TOWN, 'light', 'lightoff'] for t in range(1, 7)],
     'people': [*HEROES, *(f'{k}:{i}' for k in ('folk', 'sick') for i in range(6))],
     'beasts': [*BEASTS, *BOSSES],
     'world': ['plot', 'scaffold', 'drift', 'island:152', 'island:123'],
-    'scenery': [*ICONS, *(f'hex-{h}' for h in ('home', 'cleared', 'open', 'dim', 'far')), *(f'ocean:{i}' for i in (1, 2, 3)), *(f'field:{i}' for i in (1, 2, 3, 4))],
+    'scenery': [*ICONS, *(f'hex-{h}' for h in ('home', 'cleared', 'open', 'dim', 'far')), *(f'ocean:{i}' for i in (1, 2, 3, 4)), *(f'field:{i}' for i in (1, 2, 3, 4, 9))],
 }
 
 OUT = os.environ.get('OUT', '/tmp/fog-art')

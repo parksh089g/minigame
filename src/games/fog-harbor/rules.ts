@@ -17,6 +17,7 @@ import {
   JOBS,
   LAMP,
   LAMPS,
+  LAST,
   LATE,
   LIGHT_NEEDS,
   LIGHT_SECONDS,
@@ -52,7 +53,7 @@ import {
   type Weather,
 } from './data';
 import { TILE_BOOST } from './hero-data';
-import { createVoyage, joinFirst, normalizeVoyage, townBonus, type Voyage } from './heroes';
+import { createVoyage, joinFirst, normalizeVoyage, relicBonus, townBonus, type Voyage } from './heroes';
 
 export interface Work {
   id: BuildingId;
@@ -189,7 +190,7 @@ export const isHungry = (village: Village): boolean => village.stock.fish + vill
 export function boostOf(village: Village): number {
   const lamp = isDark(village) ? OIL.darkRate : LAMP[village.lamp].rate;
   const mood = MOOD.work.least + ((MOOD.work.most - MOOD.work.least) * village.mood) / 100;
-  return lamp * mood * (1 + TILE_BOOST * village.voyage.cleared.length + studied(village, 'craft')) * (village.festival.left > 0 ? FESTIVAL.rate : 1) * healthyShare(village);
+  return lamp * mood * (1 + TILE_BOOST * village.voyage.cleared.length + studied(village, 'craft') + relicBonus(village.voyage, 'map')) * (village.festival.left > 0 ? FESTIVAL.rate : 1) * healthyShare(village);
 }
 
 export const makerOf = (resource: Resource): JobId => JOBS.find((id) => BUILDING[id].makes === resource) ?? 'lumber';
@@ -213,7 +214,7 @@ export function usedPerMinute(village: Village, resource: Resource, lamp: Lamp =
   const light = village.levels.light;
   if (resource === 'fish') return village.people * PEOPLE.eats * growth(light);
   if (resource === 'oil' && burnsOil(village)) {
-    return OIL.share * housing(light) * rateAt('oil', light) * LAMP[lamp].burn * (1 - townBonus(village.voyage, 'lamp')) * (1 - studied(village, 'wick'));
+    return OIL.share * housing(light) * rateAt('oil', light) * LAMP[lamp].burn * (1 - townBonus(village.voyage, 'lamp')) * (1 - studied(village, 'wick') - relicBonus(village.voyage, 'lens'));
   }
   return 0;
 }
@@ -283,7 +284,7 @@ function live(village: Village, seconds: number, weather: Weather, events: Villa
   }
 
   const hours = seconds / 3600;
-  const risk = isDark(village) ? SICK.dark : WEATHER[weather].sick[village.lamp];
+  const risk = (isDark(village) ? SICK.dark : WEATHER[weather].sick[village.lamp]) * (1 - relicBonus(village.voyage, 'bell'));
   if (burnsOil(village) && risk > 0 && village.sick < Math.floor(village.people * SICK.most)) {
     village.fever += (risk * hours * village.people) / 8;
     if (village.fever >= 1) {
@@ -376,7 +377,7 @@ export function costAt(bases: Cost, level: number): Cost {
   for (const resource of RESOURCES) {
     const base = bases[resource];
     if (base === undefined || level < (COST_FROM[resource] ?? 1)) continue;
-    const value = base * COST_GROWTH ** (Math.min(level, LATE.from) - 1) * LATE.growth ** Math.max(0, level - LATE.from);
+    const value = base * COST_GROWTH ** (Math.min(level, LATE.from) - 1) * LATE.growth ** (Math.min(Math.max(level, LATE.from), LAST.from) - LATE.from) * LAST.growth ** Math.max(0, level - LAST.from);
     const unit = value >= 10_000 ? 500 : value >= 1_000 ? 50 : value >= 100 ? 5 : 1;
     cost[resource] = Math.round(value / unit) * unit;
   }
@@ -388,8 +389,8 @@ export function secondsFor(id: BuildingId, level: number): number {
   return level === 1 ? FOUND_SECONDS : Math.round(LIGHT_SECONDS[level - 1] * OTHER_SECONDS);
 }
 
-/** 지금 짓기 시작하면 걸리는 시간. 비계 연구만큼 줄어든다. */
-export const buildSeconds = (village: Village, id: BuildingId, level: number): number => Math.round(secondsFor(id, level) * (1 - studied(village, 'frame')));
+/** 지금 짓기 시작하면 걸리는 시간. 비계 연구와 시계 유물만큼 줄어든다. */
+export const buildSeconds = (village: Village, id: BuildingId, level: number): number => Math.round(secondsFor(id, level) * (1 - studied(village, 'frame') - relicBonus(village.voyage, 'clock')));
 
 /** 모자란 자원. 다 있으면 빈 것 */
 export function lacking(village: Village, cost: Cost): Cost {
@@ -521,7 +522,7 @@ export function nextBuild(village: Village): BuildingId | null {
 export interface Goal {
   text: string;
   /** 누르면 여는 창 */
-  target: BuildingId | 'people' | 'map' | 'night' | 'research' | null;
+  target: BuildingId | 'people' | 'map' | 'heroes' | 'night' | 'research' | null;
   /** 지금 할 수 있는 일은 없고 모이거나 끝나기를 기다려야 하면 true */
   waiting?: boolean;
 }
@@ -599,12 +600,16 @@ export function countQuest(village: Village, id: QuestId, amount: number): void 
 
 export const questReady = (quest: Quest): boolean => !quest.claimed && quest.done >= QUESTS[quest.id].goal;
 
+/** 의뢰 하나에 받는 별조개 */
+export const questShells = (village: Village): number => QUEST_SHELLS + relicBonus(village.voyage, 'pouch');
+
 export function claimQuest(village: Village, index: number): number {
   const quest = village.quests.list[index];
   if (!quest || !questReady(quest)) return 0;
+  const shells = questShells(village);
   quest.claimed = true;
-  village.shells += QUEST_SHELLS;
-  return QUEST_SHELLS;
+  village.shells += shells;
+  return shells;
 }
 
 /** 다음 날이 시작될 때까지 남은 시간(초) */

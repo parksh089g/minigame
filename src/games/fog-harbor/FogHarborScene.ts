@@ -984,7 +984,7 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
       const { target } = harborGoal(this.state, Date.now());
       if (!target) return;
       sfx.click();
-      if (target === 'map') this.voyage.open('map');
+      if (target === 'map' || target === 'heroes') this.voyage.open(target);
       else this.panels.open(target);
     }).setDepth(DEPTH.hud);
 
