@@ -371,7 +371,7 @@ export const GAMES: readonly MiniGameInfo[] = [
     title: '오목',
     icon: 'icon-omok',
     sceneKey: OMOK_SCENE,
-    // 컴퓨터를 이기면 실력에 따라 100~300점에 빨리 이긴 만큼 더한다. 지면 0점, 비기면 절반이다.
+    // 컴퓨터를 이기면 실력에 따라 100~450점에 빨리 이긴 만큼 더한다. 지면 0점, 비기면 절반이다.
     coinsFor: (score) => Math.floor(score / 50),
     // 승패로 끝나는 게임이라 목표 점수를 정하기 어려워 오늘의 도전에는 넣지 않는다.
     dailyTargets: [],

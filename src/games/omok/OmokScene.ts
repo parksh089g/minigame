@@ -466,8 +466,8 @@ export class OmokScene extends MiniGameScene {
     if (this.phase === 'play' && state.rule === 'renju' && this.mine === BLACK && this.humanCanAct()) {
       for (const point of this.forbiddenPoints(state)) {
         const { x, y } = this.spot(point);
-        g.lineStyle(1.5, PX.red, 0.9);
-        g.lineBetween(x - 3, y - 3, x + 3, y + 3).lineBetween(x - 3, y + 3, x + 3, y - 3);
+        g.lineStyle(2, PX.red, 0.95);
+        g.lineBetween(x - 3.5, y - 3.5, x + 3.5, y + 3.5).lineBetween(x - 3.5, y + 3.5, x + 3.5, y - 3.5);
       }
     }
     if (this.cursor !== null && state.board[this.cursor] === 0 && this.humanCanAct()) {
