@@ -59,7 +59,7 @@ export default defineConfig({
       },
       workbox: {
         // 오프라인 실행에 필요한 파일을 설치할 때 모두 받아 둔다.
-        globPatterns: ['**/*.{js,css,html,png,woff2,webmanifest,txt}'],
+        globPatterns: ['**/*.{js,css,html,png,webp,woff2,webmanifest,txt}'],
         // 기본 한도(2MB) 때문에 엔진 파일이 빠지면 오프라인에서 실행되지 않는다.
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         cleanupOutdatedCaches: true,

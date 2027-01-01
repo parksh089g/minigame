@@ -7,6 +7,7 @@ import './app-globals';
 import { expect, type Page } from '@playwright/test';
 import { SCENE } from '../src/config';
 import { BUILDINGS, FOG_SCENE, JOBS } from '../src/games/fog-harbor/data';
+import { HANDBOOK } from '../src/games/fog-harbor/guide';
 import type { PanelKind } from '../src/games/fog-harbor/panels';
 import { createVillage, housing, setWorkers, type Village } from '../src/games/fog-harbor/rules';
 import { rankDayOf } from '../src/online/protocol';
@@ -17,15 +18,19 @@ import { hiddenTexts, it, openApp, startScene, tapAt, tapText, textPoint, waitFo
 const WAIT = { timeout: 20_000 } as const;
 
 interface HarborView {
+  built: boolean;
   state: Village;
   panels: { kind: PanelKind | null; open(kind: PanelKind): void; close(): void };
 }
 
-const look = (page: Page): Promise<{ levels: Village['levels']; wood: number; pile: number; workers: number; panel: PanelKind | null }> =>
-  page.evaluate((key) => {
+/** 그림과 저장된 마을을 다 받아 섬이 열렸을 때의 모습 */
+const look = async (page: Page): Promise<{ levels: Village['levels']; wood: number; pile: number; workers: number; panel: PanelKind | null }> => {
+  await page.waitForFunction((key) => (window.__pocketArcade?.scene.getScene(key) as unknown as HarborView).built, FOG_SCENE, WAIT);
+  return page.evaluate((key) => {
     const { state, panels } = window.__pocketArcade?.scene.getScene(key) as unknown as HarborView;
     return { levels: state.levels, wood: state.stock.wood, pile: state.piles.wood, workers: state.workers.lumber, panel: panels.kind };
   }, FOG_SCENE);
+};
 
 const openPanel = (page: Page, kind: PanelKind | null): Promise<void> =>
   page.evaluate(
@@ -61,7 +66,7 @@ const seedVillage = (page: Page, village: Village): Promise<void> =>
 it('안개섬 등대마을: 첫인사를 닫고 벌목장을 지으면 주민이 일하고, 거둔 마을이 다시 열어도 남아 있다', async ({ page }) => {
   await openApp(page);
   await startScene(page, FOG_SCENE);
-  await tapText(page, FOG_SCENE, '등대 지키기');
+  await tapText(page, FOG_SCENE, '혼자 할래요');
   await expect.poll(async () => (await look(page)).panel, WAIT).toBeNull();
   await tapText(page, FOG_SCENE, '벌목장을 지어요');
   await expect.poll(async () => (await look(page)).panel, WAIT).toBe('lumber');
@@ -93,9 +98,66 @@ it('안개섬 등대마을: 첫인사를 닫고 벌목장을 지으면 주민이
   expect((await look(page)).panel, '첫인사는 한 번만 뜬다').toBeNull();
 });
 
+/** 길잡이가 지금 짚는 곳을 누른다. */
+const tapGuided = async (page: Page): Promise<void> => {
+  const spot = await page.evaluate((key) => {
+    const { guide } = window.__pocketArcade?.scene.getScene(key) as unknown as { guide: { ring: { x: number; y: number } | null } };
+    return guide.ring && { x: guide.ring.x, y: guide.ring.y };
+  }, FOG_SCENE);
+  if (!spot) throw new Error('길잡이가 짚는 곳이 없다');
+  await tapAt(page, spot.x, spot.y);
+};
+
+const guideOf = (page: Page): Promise<Village['guide']> => page.evaluate((key) => (window.__pocketArcade?.scene.getScene(key) as unknown as HarborView).state.guide, FOG_SCENE);
+
+it('안개섬 등대마을: 하람이 짚는 곳만 눌러도 건물 둘을 짓고 거두며, 건너뛰면 사라지고 길잡이 책으로 다시 본다', async ({ page }) => {
+  await openApp(page);
+  await startScene(page, FOG_SCENE);
+  await expect.poll(() => textPoint(page, FOG_SCENE, '하람과 시작하기'), WAIT).not.toBeNull();
+  expect(await hiddenTexts(page, FOG_SCENE, { from: '안개섬에 온 걸 환영해요' }), '첫인사').toEqual([]);
+  await tapText(page, FOG_SCENE, '하람과 시작하기');
+  for (const [id, next] of [['lumber', 'fisher'], ['fisher', 'collect']] as const) {
+    await expect.poll(async () => (await look(page)).panel, WAIT).toBeNull();
+    await expect.poll(() => textPoint(page, FOG_SCENE, '건너뛰기'), WAIT).not.toBeNull();
+    expect(await hiddenTexts(page, FOG_SCENE, { from: '하람' }), `${id}의 말풍선`).toEqual([]);
+    await tapGuided(page);
+    await expect.poll(async () => (await look(page)).panel, WAIT).toBe(id);
+    await tapGuided(page);
+    await expect.poll(() => guideOf(page), WAIT).toBe(next);
+    await openPanel(page, null);
+  }
+  await expect.poll(() => textPoint(page, FOG_SCENE, '건너뛰기'), { timeout: 40_000 }).not.toBeNull();
+  await tapGuided(page);
+  await expect.poll(() => guideOf(page), WAIT).toBe('light');
+  await expect.poll(() => textPoint(page, FOG_SCENE, '건너뛰기'), WAIT).not.toBeNull();
+  await tapText(page, FOG_SCENE, '건너뛰기');
+  await expect.poll(() => guideOf(page), WAIT).toBe('done');
+  await expect.poll(() => textPoint(page, FOG_SCENE, '건너뛰기'), WAIT).toBeNull();
+
+  await openPanel(page, 'light');
+  await tapText(page, FOG_SCENE, '하람의 길잡이 책');
+  for (const { title } of HANDBOOK) {
+    await expect.poll(() => textPoint(page, FOG_SCENE, title), WAIT).not.toBeNull();
+    expect(await hiddenTexts(page, FOG_SCENE, { from: title }), title).toEqual([]);
+    await tapText(page, FOG_SCENE, '다음');
+  }
+});
+
+it('안개섬 등대마을: 그림을 받지 못하면 알리고, 눌러서 다시 받는다', async ({ page }) => {
+  await openApp(page);
+  // 끊긴 연결은 콘솔에 오류로 남아 점검에 걸리므로, 망가진 그림을 받은 것으로 흉내 낸다.
+  await page.route('**/*.webp', (route) => route.fulfill({ status: 200, contentType: 'image/webp', headers: { 'cache-control': 'no-store' }, body: '' }));
+  await startScene(page, FOG_SCENE);
+  await expect.poll(() => textPoint(page, FOG_SCENE, '그림을 받지 못했어요'), WAIT).not.toBeNull();
+  await page.unroute('**/*.webp');
+  await tapText(page, FOG_SCENE, '그림을 받지 못했어요');
+  await expect.poll(() => textPoint(page, FOG_SCENE, '하람과 시작하기'), WAIT).not.toBeNull();
+});
+
 it('안개섬 등대마을: 자란 마을의 섬과 창마다 글자가 가려지지 않는다', async ({ page }) => {
   await openApp(page);
   const village = createVillage(Date.now() - 2 * 3_600_000);
+  village.guide = 'done';
   for (const id of BUILDINGS) village.levels[id] = 9;
   village.levels.fisher = 6;
   village.people = housing(9);
@@ -169,6 +231,7 @@ const seeVoyage = (page: Page): Promise<{ kind: string | null; cleared: number; 
 
 function sailingVillage(light: number, cleared: readonly string[]): Village {
   const village = createVillage(Date.now());
+  village.guide = 'done';
   for (const id of BUILDINGS) village.levels[id] = light;
   village.people = housing(light);
   village.stock = { wood: 500, fish: 900, stone: 900, oil: 50_000 };
@@ -274,6 +337,7 @@ const setClock = async (page: Page, when: number): Promise<void> => {
 /** 짙은 안개 밤을 맞는 마을. now는 저장한 때다. */
 function guardedVillage(now: number): Village {
   const village = createVillage(now - 10 * 24 * 3_600_000);
+  village.guide = 'done';
   for (const id of BUILDINGS) village.levels[id] = 9;
   village.savedAt = now;
   village.people = housing(9);

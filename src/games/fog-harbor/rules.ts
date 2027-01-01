@@ -13,6 +13,7 @@ import {
   CRATE,
   FESTIVAL,
   FOUND_SECONDS,
+  GUIDE_STEPS,
   JOBS,
   LAMP,
   LAMPS,
@@ -42,6 +43,7 @@ import {
   WORK_SLOTS,
   type BuildingId,
   type Cost,
+  type GuideId,
   type JobId,
   type Lamp,
   type QuestId,
@@ -100,6 +102,8 @@ export interface Village {
   research: { levels: Record<ResearchId, number>; work: Study | null };
   /** 짙은 안개 밤: 마지막으로 치른 날(0이면 아직 시작 전)과 막은 물결, 그리고 직접 지키는 중이면 그 밤에 막은 물결 */
   night: { done: number; held: number; fighting: { day: number; held: number } | null };
+  /** 초반 길잡이가 어디까지 왔는지(guide.ts) */
+  guide: GuideId;
 }
 
 export type VillageEvent =
@@ -136,6 +140,7 @@ export function createVillage(now: number): Village {
     voyage: createVoyage(),
     research: { levels: record(RESEARCHES, () => 0), work: null },
     night: { done: 0, held: 0, fighting: null },
+    guide: GUIDE_STEPS[0],
   };
   rollQuests(village, now);
   return village;
@@ -651,6 +656,8 @@ export function normalizeVillage(raw: unknown): Village | null {
     fever: num(raw.fever, 0, 1, 0),
     care: num(raw.care, 0, 1, 0),
     shells: whole(raw.shells, 0, 1e6, 0),
+    // 길잡이가 생기기 전의 마을은 이미 알 만큼 아는 마을이다.
+    guide: GUIDE_STEPS.find((id) => id === raw.guide) ?? 'done',
     festival: { day: whole(part(raw.festival).day, 0, base.founded, 0), left: num(part(raw.festival).left, 0, FESTIVAL.seconds, 0) },
   };
   village.voyage = normalizeVoyage(raw.voyage, village.levels.dock, base.founded);

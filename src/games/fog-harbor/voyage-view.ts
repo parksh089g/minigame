@@ -15,7 +15,7 @@ import { canStar, farthestSea, huntsLeft, levelCap, levelCost, raiseStar, starCo
 import { finishWave, heldSoFar, holdNow, nightPhase, WAVES, waveSetup, type NightReport } from './night';
 import { panelButton } from './panels';
 import { formatAmount, lacking, type Village } from './rules';
-import { beastSize, beastTexture, heroTexture, hexTexture, mistTexture, type HexLook, type MistLook } from './voyage-art';
+import { beastSize, beastTexture, HERO_SIZE, heroTexture, hexTexture, seaTexture, type HexLook, type MistLook } from './voyage-art';
 import { clearTile, huntHero, huntOf, isFight, nextTile, setupFor, strengthOf, teamPower, tileOf, tileState, train, trainBlock, winHunt } from './voyage';
 
 type Container = Phaser.GameObjects.Container;
@@ -203,7 +203,7 @@ export class VoyageView {
     const view = scene.add.container(0, 0).setDepth(this.depth);
     this.view = view;
     this.signature = this.signatureOf();
-    view.add(scene.add.image(0, 0, mistTexture(scene, W, scene.scale.height, this.sea)).setOrigin(0, 0).setInteractive());
+    view.add(scene.add.image(0, 0, seaTexture(scene, W, scene.scale.height, this.sea)).setOrigin(0, 0).setInteractive());
     this.backButton(view);
     if (this.kind === 'heroes') this.drawHeroes(view);
     else this.drawMap(view);
@@ -211,8 +211,8 @@ export class VoyageView {
 
   // ───────── 공통 ─────────
 
-  private text(view: Container, x: number, y: number, content: string, options: { color?: string; size?: number; align?: 0 | 0.5 | 1; room?: number } = {}): Text {
-    const text = addText(this.scene, x, y, content, { size: options.size ?? FONT_SIZE.small, color: options.color ?? THEME_CSS.sub, originX: options.align ?? 0, originY: 0.5 });
+  private text(view: Container, x: number, y: number, content: string, options: { color?: string; size?: number; align?: 0 | 0.5 | 1; room?: number; stroke?: string } = {}): Text {
+    const text = addText(this.scene, x, y, content, { size: options.size ?? FONT_SIZE.small, color: options.color ?? THEME_CSS.sub, originX: options.align ?? 0, originY: 0.5, stroke: options.stroke });
     if (options.room && text.width > options.room) text.setScale(options.room / text.width);
     view.add(text);
     return text;
@@ -312,15 +312,18 @@ export class VoyageView {
     const chosen = this.picked ? tileOf(this.picked) : nextTile(village);
     const picked = (chosen?.sea === sea && chosen) || tiles.find((tile) => tileState(village, tile) === 'open') || tiles[0];
 
+    // 칸 그림은 모두 밑에 깔아, 옆 칸이 글이나 짐승을 덮지 않게 한다.
+    const ground = scene.add.container(0, 0);
+    view.add(ground);
     for (const tile of tiles) {
       const { x, y } = spot(tile);
       const state = tileState(village, tile);
       const look: HexLook = tile.kind === 'home' ? 'home' : state;
       const image = scene.add.image(x, y, hexTexture(scene, look, Math.round(radius * 2) / 2));
-      view.add(image);
+      ground.add(image);
       if (tile.kind === 'home') {
         const light = scene.add.image(x, y + 2, lightTexture(scene, 1, true));
-        light.setScale((radius * 1.7) / light.height);
+        light.setScale((radius * 1.9) / light.height);
         view.add(light);
       } else this.drawTile(view, tile, state, x, y, radius);
       if (tile.id === picked.id) {
@@ -356,17 +359,17 @@ export class VoyageView {
       this.text(view, x, y + 6, String(tile.light), { color: THEME_CSS.white, align: 0.5, size: FONT_SIZE.normal });
       return;
     }
-    const faded = state === 'cleared' ? 0.45 : 1;
+    const faded = state === 'cleared' ? 0.4 : 1;
     if (isFight(tile)) {
       const lead = tile.beasts[0];
       const size = beastSize(lead);
       const image = scene.add.image(x, y - (state === 'open' ? 4 : 0), beastTexture(scene, lead));
-      view.add(image.setScale((radius * (tile.kind === 'boss' ? 1.35 : 1)) / size.width).setAlpha(faded));
-      if (state === 'open') this.text(view, x, y + radius * 0.52, formatAmount(tile.need), { room: radius * 1.5, color: tile.need <= teamPower(this.host.village()) ? THEME_CSS.inkDeep : THEME_CSS.bad, align: 0.5 });
+      view.add(image.setScale((radius * (tile.kind === 'boss' ? 1.6 : 1.45)) / size.width).setAlpha(faded));
+      if (state === 'open') this.text(view, x, y + radius * 0.52, formatAmount(tile.need), { room: radius * 1.5, color: tile.need <= teamPower(this.host.village()) ? THEME_CSS.white : '#ffb9c2', stroke: THEME_CSS.inkDeep, align: 0.5 });
       return;
     }
     if (tile.kind === 'friend' && state === 'cleared') {
-      view.add(scene.add.image(x, y, heroTexture(scene, tile.hero)).setScale((radius * 1.2) / 50));
+      view.add(scene.add.image(x, y, heroTexture(scene, tile.hero)).setScale((radius * 1.3) / HERO_SIZE.height));
       return;
     }
     const icon: FogIcon = tile.kind === 'friend' ? 'friend' : tile.kind === 'story' ? 'story' : 'chest';
