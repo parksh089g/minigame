@@ -5,7 +5,8 @@
  * 1. 덱에서 한 장을 뽑거나, 버린 카드 맨 위의 한 장을 가져온다. 버린 카드는 그 차례에 바로 내려놓을 수 있을 때만
  *    가져올 수 있고, 가져왔으면 버리기 전에 꼭 내려놓아야 한다.
  * 2. 같은 숫자 3~4장이나 같은 무늬로 이어지는 숫자 3장 이상을 등록한다. 7은 혼자서도 등록할 수 있다.
- *    탁자에 놓인 묶음(누구 것이든)에 한 장씩 붙일 수도 있다.
+ *    탁자에 놓인 묶음(누구 것이든)에 카드를 붙일 수도 있다. 한 장씩도, 여러 장을 한꺼번에도 붙인다.
+ *    혼자 놓인 7에도 같은 무늬 6·8을 붙여 이어 가거나, 다른 7 두 장을 붙여 같은 숫자 묶음으로 만든다.
  * 3. 한 장을 버린다.
  * 손에 카드가 하나도 안 남으면 이긴다(땡). 그때까지 하나도 등록하지 않았다가 한 차례에 모두 내려놓았으면 훌라다.
  * 덱이 다 떨어지면 남은 카드의 숫자 합이 적은 쪽이 이긴다.
@@ -91,10 +92,16 @@ export function newRound(random: () => number, first: Side): HulaState {
 
 export const topDiscard = (state: HulaState): number | null => state.discard[state.discard.length - 1] ?? null;
 
-/** 이 카드를 손패와 함께, 또는 탁자에 바로 내려놓을 수 있는지 */
+/**
+ * 버린 카드를 가져와 이 묶음에 붙이는 것으로 쓸 수 있는지. 붙인 뒤 3장 이상이 되어야 한다: 혼자 놓인 7에
+ * 6이나 8을 붙이는 것만으로는 버린 카드를 가져올 수 없다(덱에서 뽑았거나 손에 있던 카드는 붙일 수 있다).
+ */
+export const pickupAttaches = (meld: readonly number[], card: number): boolean => meld.length >= 2 && canAttach(meld, card);
+
+/** 이 카드를 손패와 함께, 또는 탁자에 바로 내려놓을 수 있는지(버린 카드를 가져올 수 있는지) */
 export function usableNow(hand: readonly number[], melds: readonly Meld[], card: number): boolean {
   if (rankOf(card) === SEVEN) return true;
-  if (melds.some((meld) => canAttach(meld.cards, card))) return true;
+  if (melds.some((meld) => pickupAttaches(meld.cards, card))) return true;
   return meldsUsing(hand, card).length > 0;
 }
 
@@ -191,35 +198,43 @@ export function meld(state: HulaState, cards: readonly number[]): boolean {
   return true;
 }
 
-export function canLayOff(state: HulaState, card: number, meldIndex: number): boolean {
+const asCards = (cards: number | readonly number[]): number[] => (typeof cards === 'number' ? [cards] : [...cards]);
+
+/** 고른 카드(한 장이나 여러 장)를 탁자의 묶음 하나에 붙일 수 있는지 */
+export function canLayOff(state: HulaState, cards: number | readonly number[], meldIndex: number): boolean {
+  const added = asCards(cards);
   const target = state.melds[meldIndex];
-  if (state.phase !== 'play' || target === undefined || !inHand(state, [card]) || !canAttach(target.cards, card)) return false;
-  const melds = state.melds.map((m, i) => (i === meldIndex ? sortMeld([...m.cards, card]) : m.cards));
-  return keepsTakenUsable(state, [card], melds);
+  if (state.phase !== 'play' || target === undefined || added.length === 0 || !inHand(state, added) || !canAttach(target.cards, added)) {
+    return false;
+  }
+  const melds = state.melds.map((m, i) => (i === meldIndex ? sortMeld([...m.cards, ...added]) : m.cards));
+  return keepsTakenUsable(state, added, melds);
 }
 
-/** 탁자의 묶음 하나에 카드 한 장을 붙인다. 해냈으면 true */
-export function layOff(state: HulaState, card: number, meldIndex: number): boolean {
-  if (!canLayOff(state, card, meldIndex)) return false;
+/** 탁자의 묶음 하나에 카드(한 장이나 여러 장)를 붙인다. 해냈으면 true */
+export function layOff(state: HulaState, cards: number | readonly number[], meldIndex: number): boolean {
+  if (!canLayOff(state, cards, meldIndex)) return false;
+  const added = asCards(cards);
   const target = state.melds[meldIndex];
-  target.cards = sortMeld([...target.cards, card]);
+  target.cards = sortMeld([...target.cards, ...added]);
   target.kind = meldKindOf(target.cards)!;
-  removeFromHand(state, [card]);
+  removeFromHand(state, added);
   afterPlace(state);
   return true;
 }
 
 /**
- * 이 카드가 붙을 수 있는 탁자의 묶음 번호들. 지금 차례의 손에 있는 카드면, 붙인 뒤에 가져온 카드를 낼 길이
+ * 이 카드(들)가 함께 붙을 수 있는 탁자의 묶음 번호들. 지금 차례의 손에 있는 카드면, 붙인 뒤에 가져온 카드를 낼 길이
  * 사라지는 묶음은 뺀다.
  */
-export function attachTargets(state: HulaState, card: number): number[] {
-  const mine = state.hands[state.turn].includes(card);
+export function attachTargets(state: HulaState, cards: number | readonly number[]): number[] {
+  const added = asCards(cards);
+  const mine = added.length > 0 && inHand(state, added);
   return state.melds.flatMap((meld, i) => {
-    if (!canAttach(meld.cards, card)) return [];
+    if (!canAttach(meld.cards, added)) return [];
     if (!mine) return [i];
-    const melds = state.melds.map((m, j) => (j === i ? sortMeld([...m.cards, card]) : m.cards));
-    return keepsTakenUsable(state, [card], melds) ? [i] : [];
+    const melds = state.melds.map((m, j) => (j === i ? sortMeld([...m.cards, ...added]) : m.cards));
+    return keepsTakenUsable(state, added, melds) ? [i] : [];
   });
 }
 

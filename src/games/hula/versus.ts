@@ -30,7 +30,7 @@ export type HulaMove =
   | { type: 'draw' }
   | { type: 'take' }
   | { type: 'meld'; cards: number[] }
-  | { type: 'layoff'; card: number; meld: number }
+  | { type: 'layoff'; cards: number[]; meld: number }
   | { type: 'discard'; card: number };
 
 /** 지난 차례에 한 일 하나. 버린 카드 더미에서 가져온 카드는 모두가 봤으므로 적어 둔다. */
@@ -68,10 +68,13 @@ export function readHulaMove(raw: unknown): HulaMove | null {
       return { type: raw.type };
     case 'meld':
       return isCards(raw.cards, 13) && raw.cards.length > 0 ? { type: 'meld', cards: [...raw.cards] } : null;
-    case 'layoff':
-      return isCard(raw.card) && typeof raw.meld === 'number' && Number.isInteger(raw.meld) && raw.meld >= 0 && raw.meld < DECK_SIZE
-        ? { type: 'layoff', card: raw.card, meld: raw.meld }
+    case 'layoff': {
+      // 예전 화면은 한 장만 card로 보낸다.
+      const cards = isCard(raw.card) ? [raw.card] : isCards(raw.cards, 4) && raw.cards.length > 0 ? [...raw.cards] : null;
+      return cards && typeof raw.meld === 'number' && Number.isInteger(raw.meld) && raw.meld >= 0 && raw.meld < DECK_SIZE
+        ? { type: 'layoff', cards, meld: raw.meld }
         : null;
+    }
     case 'discard':
       return isCard(raw.card) ? { type: 'discard', card: raw.card } : null;
     default:
@@ -147,7 +150,7 @@ function apply(round: HulaState, move: HulaMove): HulaStep | null {
     case 'meld':
       return meld(round, move.cards) ? { type: 'meld', cards: [...move.cards] } : null;
     case 'layoff':
-      return layOff(round, move.card, move.meld) ? { ...move } : null;
+      return layOff(round, move.cards, move.meld) ? { type: 'layoff', cards: [...move.cards], meld: move.meld } : null;
     case 'discard':
       return discard(round, move.card) ? { ...move } : null;
   }

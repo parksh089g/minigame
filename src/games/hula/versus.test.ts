@@ -78,6 +78,10 @@ describe('친구와 하는 훌라', () => {
     expect(readHulaMove({ type: 'meld', cards: [] })).toBeNull();
     expect(readHulaMove({ type: 'meld', cards: [1, 2, 'x'] })).toBeNull();
     expect(readHulaMove({ type: 'layoff', card: 3, meld: -1 })).toBeNull();
+    // 예전 화면은 한 장을 card로, 새 화면은 여러 장을 cards로 보낸다.
+    expect(readHulaMove({ type: 'layoff', card: 3, meld: 0 })).toEqual({ type: 'layoff', cards: [3], meld: 0 });
+    expect(readHulaMove({ type: 'layoff', cards: [3, 4], meld: 1 })).toEqual({ type: 'layoff', cards: [3, 4], meld: 1 });
+    expect(readHulaMove({ type: 'layoff', cards: [], meld: 1 })).toBeNull();
     expect(readHulaMove({ type: 'cheat' })).toBeNull();
     expect(readHulaMove(null)).toBeNull();
   });

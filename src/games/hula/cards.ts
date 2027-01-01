@@ -43,9 +43,13 @@ function isSet(cards: readonly number[]): boolean {
   return cards.every((card) => rankOf(card) === rank);
 }
 
-/** 같은 무늬로 이어지는 숫자 3장 이상. A는 가장 낮은 카드로만 쓴다(A-2-3은 되고 Q-K-A는 안 된다). */
+/**
+ * 같은 무늬로 이어지는 숫자 3장 이상. A는 가장 낮은 카드로만 쓴다(A-2-3은 되고 Q-K-A는 안 된다).
+ * 7은 혼자서도 묶음이라, 7에 같은 무늬로 바로 옆 숫자를 붙인 2장(6-7, 7-8)도 이어지는 숫자로 친다.
+ */
 function isRun(cards: readonly number[]): boolean {
-  if (cards.length < 3) return false;
+  if (cards.length < 2) return false;
+  if (cards.length === 2 && !cards.some((card) => rankOf(card) === SEVEN)) return false;
   const suit = suitOf(cards[0]);
   if (!cards.every((card) => suitOf(card) === suit)) return false;
   const ranks = cards.map(rankOf).sort((a, b) => a - b);
@@ -66,11 +70,14 @@ export function sortMeld(cards: readonly number[]): number[] {
 }
 
 /**
- * 탁자의 묶음에 카드 한 장을 붙일 수 있는지. 붙인 뒤에도 같은 숫자나 이어지는 숫자 묶음이어야 한다.
- * 혼자 놓인 7에는 붙일 수 없다(7 두 장은 묶음이 아니다).
+ * 탁자의 묶음에 카드를(한 장이든 여러 장이든) 붙일 수 있는지. 붙인 뒤에도 같은 숫자나 이어지는 숫자 묶음이어야 한다.
+ * 혼자 놓인 7에는 같은 무늬의 6이나 8을 붙여 이어 갈 수 있고, 다른 7 두 장을 함께 붙여 같은 숫자 묶음으로 만들 수
+ * 있다(7 두 장만으로는 묶음이 아니다).
  */
-export function canAttach(meld: readonly number[], card: number): boolean {
-  const kind = meldKindOf([...meld, card]);
+export function canAttach(meld: readonly number[], cards: number | readonly number[]): boolean {
+  const added = typeof cards === 'number' ? [cards] : cards;
+  if (added.length === 0 || added.some((card) => meld.includes(card))) return false;
+  const kind = meldKindOf([...meld, ...added]);
   return kind === 'set' || kind === 'run';
 }
 
@@ -81,7 +88,7 @@ export const bySuit = (a: number, b: number): number => suitOf(a) - suitOf(b) ||
 
 /**
  * 손패 안에서 만들 수 있는 모든 묶음 후보. 같은 숫자는 3장·4장 고르기를 모두, 이어지는 숫자는 3장 이상의
- * 모든 구간을 넣는다. 7은 한 장짜리 묶음으로도 넣는다.
+ * 모든 구간을 넣는다. 7은 한 장짜리 묶음으로도, 같은 무늬 6이나 8과 함께 2장 묶음으로도 넣는다.
  */
 export function meldCandidates(hand: readonly number[]): number[][] {
   const out: number[][] = [];
@@ -108,7 +115,12 @@ export function meldCandidates(hand: readonly number[]): number[][] {
       }
     }
   }
-  for (const card of hand) if (rankOf(card) === SEVEN) out.push([card]);
+  for (const card of hand) {
+    if (rankOf(card) !== SEVEN) continue;
+    out.push([card]);
+    // 7에 바로 옆 숫자를 붙인 2장
+    for (const near of [card - 1, card + 1]) if (have.has(near)) out.push(near < card ? [near, card] : [card, near]);
+  }
   return out;
 }
 
