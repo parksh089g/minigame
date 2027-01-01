@@ -11,7 +11,8 @@ import { addText } from '../../core/ui';
 import { canCast, finishFight, pressSkill, stepFight, TICK, windingFoe, type Fight, type FightEvent, type Fighter } from './battle';
 import { BEAST, FIGHT, HERO, type BeastId, type HeroId } from './hero-data';
 import { panelButton } from './panels';
-import { beastSize, beastTexture, HERO_SIZE, heroTexture, isBoss, mistTexture, shieldTexture, warnTexture, type MistLook } from './voyage-art';
+import { standing } from './art';
+import { beastSize, beastTexture, fieldTexture, HERO_SIZE, heroTexture, isBoss, shieldTexture, warnTexture, type MistLook } from './voyage-art';
 
 type Container = Phaser.GameObjects.Container;
 type Image = Phaser.GameObjects.Image;
@@ -96,7 +97,7 @@ export class BattleView {
   private build(): void {
     const { scene, view } = this;
     const { height } = scene.scale;
-    view.add(scene.add.image(0, 0, mistTexture(scene, W, height, this.host.look)).setOrigin(0, 0).setInteractive());
+    view.add(scene.add.image(0, 0, fieldTexture(scene, W, height, this.host.look)).setOrigin(0, 0).setInteractive());
     panelButton(scene, view, 8, 8, 52, 26, '물러나기', 'neutral', () => this.host.leave());
     this.timer = this.label(98, 21, '', FONT_SIZE.small, THEME_CSS.white);
     this.speedSlot = scene.add.container(0, 0);
@@ -149,7 +150,7 @@ export class BattleView {
     const ally = fighter.side === 'ally';
     const texture = ally ? heroTexture(scene, fighter.who as HeroId) : beastTexture(scene, fighter.who as BeastId);
     const size = ally ? HERO_SIZE : beastSize(fighter.who as BeastId);
-    const body = scene.add.image(x, foot, texture).setOrigin(0.5, 0.95);
+    const body = scene.add.image(x, foot, texture).setOrigin(0.5, standing(size));
     const bubble = scene.add.image(x, foot - size.height * 0.45, shieldTexture(scene)).setDisplaySize(size.width + 4, size.height + 4).setVisible(false);
     const width = barOf(fighter);
     const y = foot + 5;
@@ -164,7 +165,7 @@ export class BattleView {
     const { scene, view } = this;
     const id = fighter.who as HeroId;
     const back = scene.add.graphics().setPosition(x + BUTTON.width / 2, y + BUTTON.height / 2);
-    const face = scene.add.image(x + BUTTON.width / 2, y + 19, heroTexture(scene, id)).setDisplaySize(29, 33);
+    const face = scene.add.image(x + BUTTON.width / 2, y + 19, heroTexture(scene, id)).setDisplaySize(32, 36);
     const shade = scene.add.rectangle(x + 2, y + 2, BUTTON.width - 4, 0, THEME.inkDeep, 0.5).setOrigin(0, 0);
     const name = addText(scene, x + BUTTON.width / 2, y + 42, HERO[id].skill.name, { size: FONT_SIZE.small, color: THEME_CSS.inkDeep, originX: 0.5, originY: 0.5 });
     name.setScale(Math.min(1, (BUTTON.width - 5) / name.width));

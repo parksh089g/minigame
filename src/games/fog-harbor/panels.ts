@@ -8,7 +8,7 @@ import { vibrate } from '../../core/haptics';
 import { sfx } from '../../core/sfx';
 import { addTapZone, addText, drawPanel } from '../../core/ui';
 import { rankDayOf } from '../../online/protocol';
-import { buildingTexture, iconTexture, lightTexture, type FogIcon } from './art';
+import { buildingTexture, iconTexture, LIGHT_SIZE, lightTexture, standing, type FogIcon } from './art';
 import {
   AWAY_SECONDS,
   BUILDING,
@@ -69,11 +69,12 @@ import {
   type VillageEvent,
 } from './rules';
 import { levelCap } from './heroes';
-import { beastTexture } from './voyage-art';
+import { HANDBOOK } from './guide';
+import { beastTexture, HERO_SIZE, heroTexture } from './voyage-art';
 
 type Container = Phaser.GameObjects.Container;
 
-export type PanelKind = BuildingId | 'people' | 'lamp' | 'quests' | 'away' | 'intro' | 'research' | 'night' | 'dawn';
+export type PanelKind = BuildingId | 'people' | 'lamp' | 'quests' | 'away' | 'intro' | 'research' | 'night' | 'dawn' | 'help';
 
 export interface PanelHost {
   village(): Village;
@@ -90,6 +91,8 @@ export interface PanelHost {
   changed(events?: readonly VillageEvent[]): void;
   /** 탐험 화면을 연다 */
   explore(kind: 'map' | 'heroes'): void;
+  /** 첫인사를 마쳤다. 길잡이를 마다했으면 skip이 true */
+  greeted(skip: boolean): void;
 }
 
 const STYLES = {
@@ -160,6 +163,11 @@ export function panelButton(
 export class HarborPanels {
   kind: PanelKind | null = null;
   private view: Container | null = null;
+  /** 창이 차지한 세로 자리 */
+  box: { top: number; bottom: number } | null = null;
+  /** 길잡이가 짚는 단추의 자리 */
+  marks: Partial<Record<'build' | 'auto', { x: number; y: number; width: number; height: number }>> = {};
+  private page = 0;
   private signature = '';
   /** 창을 다시 그리지 않고 글과 막대만 맞추는 일(남은 시간 같은 것) */
   private live: (() => void)[] = [];
@@ -173,6 +181,7 @@ export class HarborPanels {
   open(kind: PanelKind): void {
     this.close();
     this.kind = kind;
+    this.marks = {};
     const view = this.scene.add.container(0, 0).setDepth(this.depth);
     this.view = view;
     const { height } = this.scene.scale;
@@ -184,6 +193,7 @@ export class HarborPanels {
     else if (kind === 'quests') this.buildQuests(view);
     else if (kind === 'away') this.buildAway(view);
     else if (kind === 'intro') this.buildIntro(view);
+    else if (kind === 'help') this.buildHelp(view);
     else if (kind === 'research') this.buildResearch(view);
     else if (kind === 'night') this.buildNight(view);
     else if (kind === 'dawn') this.buildDawn(view);
@@ -197,6 +207,7 @@ export class HarborPanels {
     this.view?.destroy(true);
     this.view = null;
     this.kind = null;
+    this.box = null;
     this.live = [];
   }
 
@@ -223,7 +234,7 @@ export class HarborPanels {
     if (kind === 'people') return `${crew}|${village.levels.hut}|${village.levels.light}`;
     if (kind === 'lamp') return `${village.lamp}|${burnsOil(village)}|${village.festival.left > 0}|${canFestival(village, Date.now())}|${rankDayOf(Date.now())}`;
     if (kind === 'quests') return `${village.quests.day}|${village.shells}|${village.quests.list.map((quest) => `${Math.floor(quest.done)}${quest.claimed}`).join(',')}`;
-    if (kind === 'away' || kind === 'intro' || kind === 'dawn') return kind;
+    if (kind === 'away' || kind === 'intro' || kind === 'dawn' || kind === 'help') return kind;
     if (kind === 'research') {
       const { levels, work } = village.research;
       return `${village.levels.bench}|${RESEARCHES.map((id) => `${levels[id]}${studyBlock(village, id)}`).join(',')}|${work?.id}|${work ? `${rushCost(work)}${village.shells >= rushCost(work)}` : ''}`;
@@ -243,6 +254,7 @@ export class HarborPanels {
     const { scene } = this;
     const height = contentHeight + 52;
     const top = Math.max(6, Math.round((scene.scale.height - height) / 2));
+    this.box = { top, bottom: top + height };
     const back = scene.add.graphics();
     drawPanel(back, LEFT, top, WIDTH, height - 3, { depth: 3, radius: 16 });
     // 창 안쪽을 눌렀을 때 뒤의 막이 눌려 닫히지 않게 한다.
@@ -297,7 +309,7 @@ export class HarborPanels {
     const lines = this.effectLines(id, level);
     const needs = id === 'light' && block !== 'top' && !work ? missingFor(village) : [];
     const showStaff = job !== undefined && level > 0;
-    const sails = (id === 'dock' || id === 'bench' || id === 'wall') && level > 0;
+    const sails = (id === 'dock' || id === 'bench' || id === 'wall' || id === 'light') && level > 0;
     const bodyHeight = 58 + lines.length * 15 + (showStaff ? 34 : 0) + (sails ? 42 : 0) + (needs.length > 0 ? 8 + needs.length * 15 : 0);
     const tail = block === 'top' || block === 'locked' ? 26 : 72;
     let y = this.frame(view, level > 0 ? `${def.name} ${level}레벨` : def.name, bodyHeight + tail);
@@ -327,13 +339,19 @@ export class HarborPanels {
       if (id === 'bench') {
         panelButton(scene, view, INNER_LEFT, y, all, 32, '연구하기', 'yellow', () => this.open('research'), true, 'flask');
         if (canStudy(village)) this.icon(view, INNER_RIGHT - 3, y + 3, 'up', 12);
+      } else if (id === 'light') {
+        panelButton(scene, view, INNER_LEFT, y, all, 32, '하람의 길잡이 책', 'yellow', () => {
+          this.page = 0;
+          this.open('help');
+        }, true, 'story');
       } else if (id === 'wall') panelButton(scene, view, INNER_LEFT, y, all, 32, '짙은 안개 밤 살피기', 'yellow', () => this.open('night'), true, 'moon');
       else {
         this.sailButtons(view, y, half);
       }
       y += 42;
     }
-    if (needs.length > 0) {      y += 4;
+    if (needs.length > 0) {
+      y += 4;
       for (const need of needs) {
         this.text(view, INNER_LEFT, y, `먼저 ${BUILDING[need.id].name} ${need.level}레벨이 필요해요`, { color: THEME_CSS.bad });
         this.text(view, INNER_RIGHT, y, `지금 ${village.levels[need.id]}레벨`, { right: true });
@@ -352,6 +370,7 @@ export class HarborPanels {
       return;
     }
     this.costRow(view, y + 13, id, next);
+    if (!block) this.marks.build = { x: INNER_LEFT, y: y + 30, width: INNER_RIGHT - INNER_LEFT, height: 34 };
     panelButton(scene, view, INNER_LEFT, y + 30, INNER_RIGHT - INNER_LEFT, 34, this.buildLabel(block, id, next), block ? 'neutral' : 'pink', () => {
       this.act(() => {
         if (build(village, id)) sfx.stack();
@@ -490,6 +509,7 @@ export class HarborPanels {
       y += row;
     }
     this.rule(view, y);
+    this.marks.auto = { x: INNER_LEFT, y: y + 8, width: INNER_RIGHT - INNER_LEFT, height: 32 };
     panelButton(scene, view, INNER_LEFT, y + 8, INNER_RIGHT - INNER_LEFT, 32, '알아서 맡기기', 'pink', () => {
       this.act(() => autoAssign(village, weatherOf(village, rankDayOf(Date.now()))));
     }, jobs.length > 0);
@@ -753,16 +773,57 @@ export class HarborPanels {
   }
 
   private buildIntro(view: Container): void {
-    let y = this.frame(view, '안개섬에 온 걸 환영해요', 188, false);
-    const image = this.scene.add.image(MIDDLE, y + 34, lightTexture(this.scene, 1, true));
-    image.setScale(74 / image.height);
-    view.add(image);
-    y += 80;
-    const lines = ['보랏빛 안개 속에 등대 하나가 켜졌어요', '빛이 닿는 곳에 건물을 짓고', '주민에게 일을 맡겨 마을을 키워요', '화면을 닫아도 마을은 계속 돌아가요'];
+    let y = this.frame(view, '안개섬에 온 걸 환영해요', 226, false);
+    const { scene } = this;
+    const light = scene.add.image(MIDDLE + 30, y + 95, lightTexture(scene, 1, true)).setOrigin(0.5, standing(LIGHT_SIZE));
+    light.setScale(0.8);
+    const face = scene.add.image(MIDDLE - 34, y + 95, heroTexture(scene, 'haram')).setOrigin(0.5, standing(HERO_SIZE));
+    face.setScale(1.45);
+    view.add([light, face]);
+    y += 112;
+    const lines = ['저는 등대지기 하람이에요', '보랏빛 안개 속에 등대 하나가 켜졌어요', '건물을 짓고 주민을 모아 섬을 밝혀요', '화면을 닫아도 마을은 계속 돌아가요'];
     for (const line of lines) {
-      this.text(view, MIDDLE, y, line, { center: true, color: THEME_CSS.ink });
+      this.text(view, MIDDLE, y, line, { center: true, color: THEME_CSS.ink, room: 192 });
       y += 16;
     }
-    panelButton(this.scene, view, MIDDLE - 55, y + 2, 110, 32, '등대 지키기', 'pink', () => this.close());
+    const start = (skip: boolean) => (): void => {
+      this.close();
+      this.host.greeted(skip);
+    };
+    panelButton(scene, view, INNER_LEFT, y + 6, 74, 34, '혼자 할래요', 'neutral', start(true));
+    panelButton(scene, view, INNER_LEFT + 80, y + 6, INNER_RIGHT - INNER_LEFT - 80, 34, '하람과 시작하기', 'pink', start(false));
+  }
+
+  // ───────── 길잡이 책 ─────────
+
+  private buildHelp(view: Container): void {
+    const { scene } = this;
+    const { title, lines } = HANDBOOK[this.page];
+    const most = Math.max(...HANDBOOK.map((page) => page.lines.length));
+    let y = this.frame(view, title, 74 + most * 18 + 44);
+    const village = this.host.village();
+    const art = [
+      lightTexture(scene, village.levels.light, true),
+      buildingTexture(scene, 'hut', Math.max(1, village.levels.hut)),
+      buildingTexture(scene, 'oil', Math.max(1, village.levels.oil)),
+      buildingTexture(scene, 'dock', Math.max(1, village.levels.dock)),
+      buildingTexture(scene, 'wall', Math.max(1, village.levels.wall)),
+    ][this.page];
+    const face = scene.add.image(MIDDLE - 36, y + 64, heroTexture(scene, 'haram')).setOrigin(0.5, standing(HERO_SIZE));
+    const image = scene.add.image(MIDDLE + 30, y + 32, art);
+    view.add([image.setScale(Math.min(90 / image.width, 72 / image.height)), face.setScale(1.15)]);
+    y += 84;
+    for (const line of lines) {
+      this.text(view, MIDDLE, y, line, { center: true, color: THEME_CSS.ink, room: 192 });
+      y += 18;
+    }
+    y += (most - lines.length) * 18;
+    const turn = (step: number) => (): void => {
+      this.page = (this.page + step + HANDBOOK.length) % HANDBOOK.length;
+      this.open('help');
+    };
+    panelButton(scene, view, INNER_LEFT, y, 60, 30, '이전', 'neutral', turn(-1));
+    this.text(view, MIDDLE, y + 14, `${this.page + 1}/${HANDBOOK.length}`, { center: true });
+    panelButton(scene, view, INNER_RIGHT - 60, y, 60, 30, '다음', 'yellow', turn(1));
   }
 }
