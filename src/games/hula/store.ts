@@ -20,6 +20,8 @@ export interface HulaRecord {
   friends: LevelRecord;
   /** 친구와 할 때 마지막으로 쓴 이름. 없으면 null */
   friendName: string | null;
+  /** 컴퓨터와 할 때 목표 점수까지 여러 판을 이어 하는 내기로 할지 */
+  series: boolean;
 }
 
 const KEY = 'pocket-arcade:hula';
@@ -30,6 +32,7 @@ export function createRecord(): HulaRecord {
     records: { easy: { wins: 0, losses: 0 }, normal: { wins: 0, losses: 0 }, hard: { wins: 0, losses: 0 } },
     friends: { wins: 0, losses: 0 },
     friendName: null,
+    series: false,
   };
 }
 
@@ -45,6 +48,7 @@ export function normalizeRecord(raw: unknown): HulaRecord {
     records?: Record<string, { wins?: unknown; losses?: unknown } | undefined>;
     friends?: { wins?: unknown; losses?: unknown };
     friendName?: unknown;
+    series?: unknown;
   };
   if (LEVELS.includes(value.level as Level)) base.level = value.level as Level;
   for (const level of LEVELS) {
@@ -53,6 +57,7 @@ export function normalizeRecord(raw: unknown): HulaRecord {
   }
   if (value.friends) base.friends = { wins: count(value.friends.wins), losses: count(value.friends.losses) };
   if (typeof value.friendName === 'string') base.friendName = cleanName(value.friendName);
+  base.series = value.series === true;
   return base;
 }
 
