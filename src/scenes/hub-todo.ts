@@ -26,7 +26,8 @@ import { canBuyAny as canBuyTowerUpgrade, type TowerMeta } from '../games/cloud-
 import { towerStore } from '../games/cloud-tower/store';
 import { claimableCount as towerClaimable } from '../games/cloud-tower/achievements';
 import { DRAGON_GAME_ID } from '../games/dragon-flock/data';
-import { dragonStore, villageReady, type DragonMeta } from '../games/dragon-flock/store';
+import { dailyOn, dragonStore, endlessOpen, villageReady, type DragonMeta } from '../games/dragon-flock/store';
+import { dayIndexOf as dragonDayOf } from '../games/dragon-flock/daily';
 import { AWAY_SECONDS, FOG_GAME_ID } from '../games/fog-harbor/data';
 import { nightPhase } from '../games/fog-harbor/night';
 import { burnsOil, oilSeconds, type Village } from '../games/fog-harbor/rules';
@@ -116,9 +117,15 @@ export function harborTodo(village: Village | null, now: number): Todo | null {
   return seconds >= AWAY_SECONDS ? { text: '수확 가득' } : null;
 }
 
-/** 아기 용 비행대의 할 일. 별사탕으로 올릴 둥지나 고칠 집이 있으면 알리고, 누르면 용 마을을 바로 연다. */
-export function dragonTodo(meta: DragonMeta): Todo | null {
-  return villageReady(meta) ? { text: '강화 가능', start: { village: true } } : null;
+/**
+ * 아기 용 비행대의 할 일. 별사탕으로 올릴 둥지나 고칠 집이 있으면 알리고, 누르면 용 마을을 바로 연다.
+ * 없으면 오늘의 비행을 한 번이라도 해 본 사람에게만 오늘은 아직 안 날았다고 알리고, 누르면 오늘의 비행 쪽을 연다.
+ * today는 오늘(dragon-flock/daily.ts의 dayIndexOf)이다.
+ */
+export function dragonTodo(meta: DragonMeta, today: number = dragonDayOf(new Date())): Todo | null {
+  if (villageReady(meta)) return { text: '강화 가능', start: { village: true } };
+  if (endlessOpen(meta) && meta.daily.day > 0 && dailyOn(meta, today).plays === 0) return { text: '오늘의 비행 아직', start: { daily: true } };
+  return null;
 }
 
 /** 행운 슬롯을 오늘의 판으로 연다(CandySlotScene의 SlotStart). 두고 간 판이 있으면 그 판을 이어 할지 먼저 묻는다. */

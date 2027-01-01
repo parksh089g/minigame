@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { playEndless, playStage } from './bot';
-import { BOSS, homeCost, KINDS, MAX_KIND, NEST_MAX, NEST_MORE, nestCost, NESTS, NO_NESTS, RAINBOW, RESIDENT_CANDY, RESIDENTS, REGION_SIZE, REGIONS, regionOf, STAGES, WAVE_COUNTER } from './data';
-import { applyGate, canGrow, candyOf, createRun, feedGate, flockSize, progressOf, rainbowReady, scoreOf, segmentsOf, starsOf, step, type Gate, type RunState } from './sim';
+import { BOSS, DAILY_NEST_LEVEL, ENDLESS_LEG, ENDLESS_WAVES, endlessRegion, homeCost, KINDS, MAX_KIND, NEST_MAX, NEST_MORE, nestCost, NESTS, NO_NESTS, RAINBOW, RESIDENT_CANDY, RESIDENTS, REGION_SIZE, REGIONS, regionOf, STAGES, WAVE_COUNTER } from './data';
+import { applyGate, canGrow, candyOf, coinsOf, createDaily, createEndless, createRun, endlessWave, feedGate, flightScore, flockSize, progressOf, rainbowReady, scoreOf, segmentsOf, starsOf, step, type Gate, type RunState } from './sim';
 import {
   buyNest,
   canBuy,
+  dailyOn,
   canFix,
   createMeta,
   endlessOpen,
@@ -14,8 +15,10 @@ import {
   openStage,
   residentsOf,
   villageReady,
+  withDaily,
   withStars,
 } from './store';
+import { botTarget } from './bot';
 
 const stages = STAGES.map((_, i) => i + 1);
 
@@ -262,6 +265,95 @@ describe('끝없는 비행', () => {
     const full = { rock: NEST_MAX, fire: NEST_MAX, bolt: NEST_MAX, hatch: NEST_MAX, candy: NEST_MAX };
     const total = (nests: typeof full): number => [1, 2, 3].reduce((sum, seed) => sum + segmentsOf(playEndless('casual', seed, 900, nests)), 0);
     expect(total(full)).toBeGreaterThan(total({ ...NO_NESTS }));
+  });
+});
+
+describe('끝없는 비행의 지역', () => {
+  it('몇 구간마다 다음 지역의 하늘로 넘어가고, 그 지역의 무리가 나온다', () => {
+    const waves = Array.from({ length: ENDLESS_LEG * ENDLESS_WAVES.length }, (_, i) => endlessWave(ENDLESS_WAVES, i));
+    expect(waves.slice(0, ENDLESS_LEG).every((wave) => ENDLESS_WAVES[0].includes(wave))).toBe(true);
+    // 서리 하늘에서는 얼음벽과 회오리가 나온다.
+    const frost = waves.slice(ENDLESS_LEG, ENDLESS_LEG * 2);
+    expect(frost).toContain('ice');
+    expect(frost).toContain('twisters');
+    expect([endlessRegion(0), endlessRegion(ENDLESS_LEG), endlessRegion(ENDLESS_LEG * ENDLESS_WAVES.length)]).toEqual([0, 1, 0]);
+    // 실제로 날아도 그 무리가 놓인다.
+    const run = createEndless(7);
+    expect(run.gates.map((row) => row.next)).toEqual(waves.slice(0, run.gates.length));
+  });
+
+  it('잘 날면 서리 하늘에 닿아 얼음벽을 만난다', () => {
+    const run = playEndless('keen', 2);
+    expect(segmentsOf(run)).toBeGreaterThan(ENDLESS_LEG + 1);
+    expect(run.gates.some((row) => row.next === 'ice')).toBe(true);
+  });
+
+  it('지역을 한 바퀴 돌면 무리의 차례가 밀린다', () => {
+    const lap = ENDLESS_LEG * ENDLESS_WAVES.length;
+    expect(endlessWave(ENDLESS_WAVES, lap)).toBe(ENDLESS_WAVES[0][1]);
+    expect(endlessWave(ENDLESS_WAVES, 0)).toBe(ENDLESS_WAVES[0][0]);
+  });
+});
+
+describe('오늘의 비행', () => {
+  it('같은 날에는 누구나 같은 길과 같은 강화로 날고, 날이 바뀌면 길이 바뀐다', () => {
+    const a = createDaily(20_820, 5);
+    const b = createDaily(20_820, 0);
+    const where = (run: RunState): string => JSON.stringify(run.foes.map((foe) => [foe.kind, foe.x, foe.z]));
+    expect(where(a)).toBe(where(b));
+    expect(a.flock).toEqual(b.flock);
+    expect(a.nests.rock).toBe(DAILY_NEST_LEVEL);
+    expect(a.daily).toBe(20_820);
+    expect(where(createDaily(20_821))).not.toBe(where(a));
+  });
+
+  it('같은 손놀림이면 같은 거리에서 끝나고, 점수는 날아온 거리다', () => {
+    const fly = (): RunState => {
+      const run = createDaily(20_820);
+      for (let i = 0; i < 900 * 60 && run.phase === 'fly'; i += 1) step(run, { target: i % 6 === 0 ? botTarget(run, 'keen') : run.x }, 1 / 60);
+      return run;
+    };
+    const first = fly();
+    expect(first.phase).toBe('lost');
+    expect(flightScore(first)).toBe(flightScore(fly()));
+    expect(flightScore(first)).toBe(Math.floor(first.z));
+    // 구간 수보다 훨씬 잘게 갈려서 랭킹에서 순위가 나뉜다.
+    expect(flightScore(first)).toBeGreaterThan(segmentsOf(first) * 50);
+  });
+
+  it('기록은 그날의 가장 먼 거리와 판 수이고, 날이 바뀌면 새로 센다', () => {
+    let meta = withDaily(createMeta(), 100, 420);
+    meta = withDaily(meta, 100, 300);
+    expect(dailyOn(meta, 100)).toEqual({ day: 100, best: 420, plays: 2 });
+    expect(dailyOn(meta, 101)).toEqual({ day: 101, best: 0, plays: 0 });
+    expect(withDaily(meta, 101, 50).daily).toEqual({ day: 101, best: 50, plays: 1 });
+    expect(normalizeMeta(JSON.parse(JSON.stringify(meta))).daily).toEqual(meta.daily);
+    expect(normalizeMeta({ daily: { day: -1, best: 9 } }).daily).toEqual(createMeta().daily);
+  });
+});
+
+describe('코인', () => {
+  it('처음 깬 단계는 단계마다 5코인, 다시 깨면 5~10코인이다', () => {
+    const won = (stage: number): RunState => ({ ...createRun(stage), phase: 'won' });
+    expect(coinsOf(won(16), true)).toBe(80);
+    expect(coinsOf(won(1), false)).toBe(5);
+    expect(coinsOf(won(16), false)).toBeLessThanOrEqual(10);
+    for (const stage of stages) {
+      expect(coinsOf(won(stage), false)).toBeGreaterThanOrEqual(5);
+      expect(coinsOf(won(stage), false)).toBeLessThanOrEqual(10);
+    }
+  });
+
+  it('못 깬 판은 뒤 단계여도 몇 코인뿐이다', () => {
+    const lost = playStage(16, 'idle');
+    expect(lost.phase).toBe('lost');
+    expect(coinsOf(lost, false)).toBeLessThanOrEqual(3);
+    expect(coinsOf(createRun(16), false)).toBe(0);
+  });
+
+  it('끝없는 비행은 구간마다 2코인이고 한 판에 20까지다', () => {
+    const run = playEndless('keen', 1);
+    expect(coinsOf(run, false)).toBe(Math.min(20, segmentsOf(run) * 2));
   });
 });
 

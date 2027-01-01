@@ -8,7 +8,11 @@ import {
   BOSS,
   CLOUD_MOVE,
   EDGE,
+  DAILY_NEST_LEVEL,
   ENDLESS,
+  ENDLESS_LEG,
+  ENDLESS_WAVES,
+  endlessRegion,
   FIRE_FAN,
   FIRST_GATE,
   FLY_SPEED,
@@ -30,6 +34,7 @@ import {
   SEGMENT,
   SHIELD,
   SIGHT,
+  STAGE_COINS,
   STAGES,
   START_FLOCK,
   STEER_RATE,
@@ -203,8 +208,12 @@ export type Phase = 'fly' | 'boss' | 'won' | 'lost';
 export interface RunState {
   stage: number;
   def: StageDef;
-  /** 끝없는 비행인지. 대장 없이 구간이 이어진다. */
+  /** 끝없는 비행인지. 대장 없이 구간이 이어진다. 오늘의 비행도 끝없는 비행의 길을 난다. */
   endless: boolean;
+  /** 오늘의 비행이면 그 날(daily.ts의 dayIndexOf), 아니면 null */
+  daily: number | null;
+  /** 끝없는 비행에서 지역마다 되풀이되는 무리의 차례(data.ts의 ENDLESS_WAVES). 오늘의 비행은 그날마다 섞는다. */
+  plan: readonly (readonly WaveKind[])[];
   /** 용 마을에서 올려 둔 강화 */
   nests: NestLevels;
   phase: Phase;
@@ -316,14 +325,54 @@ export function createRun(stage: number, nests: NestLevels = NO_NESTS): RunState
   return state;
 }
 
-/** 끝없는 비행. 길은 seed로 정해지고, 날아가는 만큼 앞의 구간이 이어서 놓인다. */
-export function createEndless(seed: number, nests: NestLevels = NO_NESTS): RunState {
+/**
+ * 끝없는 비행. 길은 seed로 정해지고, 날아가는 만큼 앞의 구간이 이어서 놓인다.
+ * ENDLESS_LEG 구간마다 다음 지역의 하늘로 넘어가고, 그 지역의 무리(ENDLESS_WAVES)가 나온다.
+ */
+export function createEndless(seed: number, nests: NestLevels = NO_NESTS, plan: readonly (readonly WaveKind[])[] = ENDLESS_WAVES): RunState {
   const state = emptyRun(STAGES.length, ENDLESS, seeded(seed), nests);
   state.endless = true;
+  state.plan = plan;
   state.bossAt = Infinity;
   addSegment(state);
   addSegment(state);
   return state;
+}
+
+/** 모두가 같은 강화로 나는 오늘의 비행의 용 마을. 받는 별사탕만은 내 것을 쓴다(점수와 상관없다). */
+export function dailyNests(candy = 0): NestLevels {
+  return { rock: DAILY_NEST_LEVEL, fire: DAILY_NEST_LEVEL, bolt: DAILY_NEST_LEVEL, hatch: DAILY_NEST_LEVEL, candy };
+}
+
+/**
+ * 오늘의 비행: 그날(day)의 씨앗으로 놓인 끝없는 비행의 길을 누구나 같은 강화로 난다.
+ * 지역마다 무리의 차례도 그날마다 섞여서, 날마다 다른 길이 된다. candy는 내 "받는 별사탕" 둥지의 레벨이다.
+ */
+export function createDaily(day: number, candy = 0): RunState {
+  const seed = daySeed(day);
+  const mix = seeded(seed ^ 0x5bd1e995);
+  const plan = ENDLESS_WAVES.map((waves) => {
+    const list = [...waves];
+    for (let i = list.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(mix() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    return list;
+  });
+  const state = createEndless(seed, dailyNests(candy), plan);
+  state.daily = day;
+  return state;
+}
+
+/** 그날의 씨앗. 게임과 날로만 정해져서(FNV-1a) 같은 날에는 누구에게나 같다. */
+export function daySeed(day: number): number {
+  const text = `dragon-flock:daily:${Math.max(0, Math.floor(day))}`;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
 }
 
 function emptyRun(stage: number, def: StageDef, random: () => number, nests: NestLevels): RunState {
@@ -332,6 +381,8 @@ function emptyRun(stage: number, def: StageDef, random: () => number, nests: Nes
     stage,
     def,
     endless: false,
+    daily: null,
+    plan: ENDLESS_WAVES,
     nests,
     phase: 'fly',
     t: 0,
@@ -360,10 +411,17 @@ function emptyRun(stage: number, def: StageDef, random: () => number, nests: Nes
 /** 마지막 구간 뒤에 한 구간을 잇는다: 관문 하나와 그 뒤의 적들 */
 function addSegment(state: RunState): void {
   const index = state.gates.length;
-  const wave = state.def.waves[index % state.def.waves.length];
+  const wave = state.endless ? endlessWave(state.plan, index) : state.def.waves[index % state.def.waves.length];
   const z = FIRST_GATE + index * SEGMENT;
   state.gates.push({ z, ...makeGates(state.random, index, wave, state.def.power > 0.9), next: wave, passed: false, chosen: null });
   placeWave(state, wave, index, z + WAVE_AHEAD);
+}
+
+/** 끝없는 비행의 index번째 구간의 무리. 지역을 한 바퀴 돌 때마다 차례가 하나씩 밀려서 같은 길이 되풀이되지 않는다. */
+export function endlessWave(plan: readonly (readonly WaveKind[])[], index: number): WaveKind {
+  const waves = plan[endlessRegion(index)];
+  const lap = Math.floor(index / (ENDLESS_LEG * plan.length));
+  return waves[(index % ENDLESS_LEG + lap) % waves.length];
 }
 
 /** 지나온 구간 수. 끝없는 비행의 기록이다. */
@@ -833,6 +891,23 @@ export function starsOf(state: RunState): number {
 export function scoreOf(state: RunState): number {
   if (state.phase === 'won') return state.stage * 100;
   return (state.stage - 1) * 100 + Math.floor(progressOf(state) * 99);
+}
+
+/**
+ * 오늘의 비행의 점수: 날아온 거리(m). 구간 수만으로는 같은 점수가 너무 많아서 랭킹이 갈리지 않는다.
+ */
+export function flightScore(state: RunState): number {
+  return Math.max(1, Math.floor(state.z));
+}
+
+/**
+ * 이 판에서 받는 앱의 코인(data.ts의 STAGE_COINS). first는 이 단계를 처음 깼는지다.
+ * 끝없는 비행과 오늘의 비행은 지나온 구간마다 받고 한 판에 받는 끝이 있다.
+ */
+export function coinsOf(state: RunState, first: boolean): number {
+  if (state.endless) return Math.min(STAGE_COINS.flightMax, segmentsOf(state) * STAGE_COINS.flightPer);
+  if (state.phase === 'won') return first ? STAGE_COINS.first(state.stage) : STAGE_COINS.again(state.stage);
+  return Math.floor(progressOf(state) * (STAGE_COINS.lost + 1) * 0.999);
 }
 
 /** 이 판에서 받는 별사탕. first는 이 단계를 처음 깼는지, residents는 하늘섬에 돌아온 주민의 수이고, 못 깬 판도 나아간 만큼 받는다. */

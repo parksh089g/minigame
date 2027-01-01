@@ -35,7 +35,7 @@ import {
   WebGLRenderer,
 } from 'three';
 import { FONT_FAMILY } from '../../config';
-import { EDGE, KIND_NAME, KINDS, PERK_NAME, PERKS, REGION_SIZE, REGIONS, regionOf, STRIKE, type FoeKind, type Kind, type Perk } from './data';
+import { EDGE, ENDLESS_LEG, ENDLESS_WAVES, endlessRegion, KIND_NAME, KINDS, PERK_NAME, PERKS, REGION_SIZE, REGIONS, regionOf, STRIKE, type FoeKind, type Kind, type Perk } from './data';
 import { Isle, ISLE_DISTANCE, type IsleLayout } from './isle3d';
 import {
   bossGeometry,
@@ -394,6 +394,12 @@ export class View3d {
   }
 
   /** 하늘빛을 바꾼다. 지역마다 낮, 노을, 밤이 있고, 옆을 지나는 섬과 날씨도 그 지역의 것이 된다. 끝을 넘으면 처음으로 돌아온다. */
+  /** 끝없는 비행의 segment번째 구간의 하늘: 지나는 지역의 하늘이고, 지역을 한 바퀴 돌 때마다 그 지역의 다음 하늘빛이 된다. */
+  setEndlessSky(segment: number): void {
+    const lap = Math.floor(segment / (ENDLESS_LEG * ENDLESS_WAVES.length));
+    this.setSky(endlessRegion(segment) * SKIES + (lap % SKIES));
+  }
+
   setSky(at: number): void {
     const index = at % MOODS.length;
     if (this.mood === index) return;

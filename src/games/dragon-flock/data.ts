@@ -204,15 +204,47 @@ export const regionOf = (stage: number): number => Math.min(REGIONS.length - 1, 
 
 // ───────── 끝없는 비행 ─────────
 
-/** 이만큼 깨면 끝없는 비행이 열린다. */
+/** 이만큼 깨면 끝없는 비행과 오늘의 비행이 열린다. */
 export const ENDLESS_OPEN = 4;
-/** 끝없는 비행에서 되풀이되는 구간의 차례와 힘. 구간마다 적이 단단해져서 언젠가는 끝난다. */
+/** 끝없는 비행의 힘. 구간마다 적이 단단해져서 언젠가는 끝난다. 구간의 차례는 지나는 하늘마다 ENDLESS_WAVES를 따른다. */
 export const ENDLESS: StageDef = {
   waves: ['clouds', 'stones', 'storm', 'clouds', 'storm', 'stones'],
   power: 1.35,
   boss: { hp: 1, king: false },
   stars: [1, 1],
 };
+/** 한 지역의 하늘을 나는 구간 수. 이만큼 날면 다음 지역의 하늘로 넘어간다. */
+export const ENDLESS_LEG = 4;
+/** 지역마다 끝없는 비행에서 되풀이되는 무리. 그 지역의 단계에 나오는 것이 나온다. */
+export const ENDLESS_WAVES: readonly (readonly WaveKind[])[] = [
+  ['clouds', 'stones', 'storm', 'clouds'],
+  ['ice', 'clouds', 'twisters', 'storm'],
+];
+/** 끝없는 비행에서 index번째 구간(0부터)이 지나는 지역 */
+export const endlessRegion = (index: number): number => Math.floor(Math.max(0, index) / ENDLESS_LEG) % ENDLESS_WAVES.length;
+
+// ───────── 오늘의 비행 ─────────
+
+/**
+ * 오늘의 비행은 누구나 같은 조건으로 난다. 용 마을의 강화 대신 모두 이 레벨로 치고(받는 별사탕은 그대로 내 것을 쓴다),
+ * 길은 그날의 씨앗으로 정해진다.
+ */
+export const DAILY_NEST_LEVEL = 3;
+
+// ───────── 코인 ─────────
+
+/**
+ * 앱의 코인. 처음 깬 단계는 단계마다 5코인, 다시 깨면 5~10코인(뒤 단계일수록 조금 더)이고,
+ * 못 깬 판은 나아간 만큼 많아야 lost코인이다. 다시 깨는 판으로 상점을 채우지 못하게 한다.
+ */
+export const STAGE_COINS = {
+  first: (stage: number): number => stage * 5,
+  again: (stage: number): number => Math.min(10, 5 + Math.floor((stage - 1) / 4)),
+  lost: 3,
+  /** 끝없는 비행과 오늘의 비행: 구간마다 2코인, 한 판에 많아야 이만큼 */
+  flightPer: 2,
+  flightMax: 20,
+} as const;
 
 // ───────── 용 마을 ─────────
 

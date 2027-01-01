@@ -31,7 +31,10 @@ import { drawBar, drawCandy, drawKindIcon, drawStar } from './icons';
 import { BOSS_SONG, FROST_SONG, SKY_SONG } from './music';
 import {
   candyOf,
+  coinsOf,
+  createDaily,
   createEndless,
+  flightScore,
   createRun,
   flockSize,
   maxShield,
@@ -45,7 +48,10 @@ import {
   type SimEvent,
 } from './sim';
 import { buildIsle, firstRegion, isleLayout } from './isle';
-import { canBuy, dragonStore, endlessOpen, openStage, residentsOf, villageReady, withStars } from './store';
+import { canBuy, dailyOn, dragonStore, endlessOpen, openStage, residentsOf, villageReady, withDaily, withStars } from './store';
+import { boardDayOf, DAILY_TEXT, dayIndexOf } from './daily';
+import { buildDailyPage } from './daily-page';
+import { noteDayScore, syncScores } from '../../online/online';
 import { AWAY, QUALITY, QualityWatch } from './quality';
 import type { View3d } from './view3d';
 import { buildVillage } from './village';
@@ -58,9 +64,13 @@ export interface DragonStart {
   go?: boolean;
   /** 하늘섬을 바로 연다(허브 카드의 "강화 가능", 새 섬을 되찾은 뒤). 'nests'면 용 마을의 둥지까지 연다. */
   village?: boolean | 'nests';
+  /** 오늘의 비행 쪽을 바로 연다(오늘의 비행을 마친 뒤의 "다시 하기"). */
+  daily?: boolean;
 }
 
-type Phase = 'loading' | 'broken' | 'lobby' | 'isle' | 'village' | 'run' | 'over';
+type RunMode = 'stage' | 'endless' | 'daily';
+
+type Phase = 'loading' | 'broken' | 'lobby' | 'isle' | 'village' | 'daily' | 'run' | 'over';
 
 const TEXTURE_KEY = 'dragon-flock-view';
 const STEP = 1 / 60;
@@ -106,6 +116,8 @@ export class DragonFlockScene extends MiniGameScene {
   private drawnAt = 0;
   private popSoundAt = 0;
   private sawRainbow = false;
+  /** 방금 끝난 판에서 받는 앱의 코인(sim.ts의 coinsOf). 결과 화면이 점수 대신 이것을 쓴다. */
+  private coins = 0;
 
   private bar!: Phaser.GameObjects.Graphics;
   private title!: Phaser.GameObjects.Text;
@@ -165,6 +177,7 @@ export class DragonFlockScene extends MiniGameScene {
         music.play(regionOf(this.stage) === 1 ? FROST_SONG : SKY_SONG, { resume: true });
         if (data.village === 'nests') this.openVillage();
         else if (data.village) this.openIsle();
+        else if (data.daily && endlessOpen(dragonStore.data)) this.openDaily();
         else {
           this.openLobby();
           if (data.go) this.startRun();
@@ -353,16 +366,30 @@ export class DragonFlockScene extends MiniGameScene {
         stroke: THEME_CSS.white,
       }).setDepth(DEPTH.hud),
     );
-    // 끝없는 비행이 열리면 소개 자리에 그 버튼을 둔다. 짧은 화면에서도 용을 가리지 않게 한다.
+    // 끝없는 비행과 오늘의 비행이 열리면 소개 자리에 두 버튼을 나란히 둔다. 짧은 화면에서도 용을 가리지 않게 한다.
     if (endlessOpen(meta)) {
+      const today = dayIndexOf(new Date());
+      const record = dailyOn(meta, today);
+      const half = (GAME_WIDTH - 28 - 6) / 2;
       keep(
         new PixelButton(this, {
-          x: GAME_WIDTH / 2 - 72,
-          y: 68,
-          width: 144,
-          height: 27,
-          label: meta.endless > 0 ? `끝없는 비행 최고 ${meta.endless}` : '끝없는 비행 열림!',
-          onTap: () => this.startRun(true),
+          x: 14,
+          y: 66,
+          width: half,
+          height: 30,
+          label: meta.endless > 0 ? `끝없는 비행 ${meta.endless}` : '끝없는 비행',
+          onTap: () => this.startRun('endless'),
+        }).setDepth(DEPTH.hud),
+      );
+      keep(
+        new PixelButton(this, {
+          x: 14 + half + 6,
+          y: 66,
+          width: half,
+          height: 30,
+          label: record.plays > 0 ? `오늘 ${record.best}m` : DAILY_TEXT.name,
+          style: record.plays > 0 ? 'neutral' : 'pink',
+          onTap: () => this.openDaily(),
         }).setDepth(DEPTH.hud),
       );
     } else {
@@ -461,8 +488,26 @@ export class DragonFlockScene extends MiniGameScene {
     );
   }
 
+  /** 오늘의 비행 쪽: 그날의 기록과 출발 버튼, 오늘의 랭킹 */
+  private openDaily(): void {
+    this.clearLobby();
+    this.phase = 'daily';
+    this.view?.reset(1);
+    const keep = <T extends { destroy(): void }>(item: T): T => {
+      this.lobby.push(item);
+      return item;
+    };
+    buildDailyPage(this, keep, {
+      depth: DEPTH.hud,
+      today: dayIndexOf(new Date()),
+      onStart: () => this.startRun('daily'),
+      onBack: () => this.openLobby(),
+    });
+  }
+
   override onBackRequest(): void {
     if (this.phase === 'run') this.pauseGame();
+    else if (this.phase === 'daily') this.openLobby();
     else if (this.phase === 'village') this.openIsle();
     else if (this.phase === 'isle') this.openLobby();
     else if (this.phase !== 'over') fadeToScene(this, homeScene());
@@ -480,13 +525,19 @@ export class DragonFlockScene extends MiniGameScene {
 
   // ───────── 판 ─────────
 
-  private startRun(endless = false): void {
-    if (this.phase !== 'lobby' && this.phase !== 'isle') return;
+  private startRun(mode: RunMode = 'stage'): void {
+    if (this.phase !== 'lobby' && this.phase !== 'isle' && this.phase !== 'daily') return;
     this.clearLobby();
     this.phase = 'run';
     this.playing = true;
     const { nests } = dragonStore.data;
-    this.run = endless ? createEndless(Math.floor(Math.random() * 0x7fffffff), nests) : createRun(this.stage, nests);
+    const endless = mode !== 'stage';
+    this.run =
+      mode === 'daily'
+        ? createDaily(dayIndexOf(new Date()), nests.candy)
+        : mode === 'endless'
+          ? createEndless(Math.floor(Math.random() * 0x7fffffff), nests)
+          : createRun(this.stage, nests);
     this.gate = new StartGate();
     this.target = 0;
     this.drag = null;
@@ -643,7 +694,7 @@ export class DragonFlockScene extends MiniGameScene {
       this.showView();
       return;
     }
-    if (this.phase === 'lobby' || this.phase === 'village') {
+    if (this.phase === 'lobby' || this.phase === 'village' || this.phase === 'daily') {
       this.lobbyTime += dt;
       view.renderLobby(this.lobbyTime, this.phase === 'lobby' && regionOf(this.stage) !== this.region ? this.region * REGION_SIZE + 1 : this.stage);
       this.showView();
@@ -667,8 +718,8 @@ export class DragonFlockScene extends MiniGameScene {
       view.react(state, events);
       this.react(state, events);
     }
-    // 끝없는 비행에서는 세 구간마다 하늘빛이 바뀌고, 두 지역의 하늘을 차례로 지난다.
-    if (state.endless) view.setSky(Math.floor(segmentsOf(state) / 3));
+    // 끝없는 비행에서는 몇 구간마다 다음 지역의 하늘로 넘어가고, 그 지역의 무리가 나온다.
+    if (state.endless) view.setEndlessSky(segmentsOf(state));
     view.render(state, dt);
     this.showView();
     this.drawHud(state);
@@ -744,6 +795,7 @@ export class DragonFlockScene extends MiniGameScene {
     const stars = starsOf(state);
     const first = won && dragonStore.data.stars[state.stage - 1] === 0;
     const candy = candyOf(state, first, residentsOf(dragonStore.data));
+    this.coins = coinsOf(state, first);
     // 처음으로 무언가 올릴 수 있게 된 때 한 번은 용 마을로 이끈다.
     const fresh = NESTS.every((nest) => dragonStore.data.nests[nest] === 0);
     dragonStore.update((meta) => {
@@ -783,8 +835,13 @@ export class DragonFlockScene extends MiniGameScene {
 
   /** 끝없는 비행의 끝. 단계의 점수와 뜻이 달라서 최고 기록과 랭킹에는 넣지 않고, 이 게임 안에만 남긴다. */
   private endEndless(state: RunState): void {
+    if (state.daily !== null) {
+      this.endDaily(state, state.daily);
+      return;
+    }
     const far = segmentsOf(state);
     const candy = candyOf(state, false, residentsOf(dragonStore.data));
+    this.coins = coinsOf(state, false);
     const best = Math.max(far, dragonStore.data.endless);
     const record = far > dragonStore.data.endless;
     dragonStore.update((meta) => ({ ...meta, candy: meta.candy + candy, endless: Math.max(meta.endless, far) }));
@@ -797,13 +854,43 @@ export class DragonFlockScene extends MiniGameScene {
     ], 1300);
   }
 
-  protected override offRecordNote(): string | null {
-    return this.run?.endless ? '끝없는 비행' : null;
+  /**
+   * 오늘의 비행의 끝. 그날의 기록에 보태고, 오늘의 랭킹에 거리를 올린다. 단계의 최고 기록과 전체 랭킹에는 넣지 않으므로
+   * (offRecordNote) 판을 마칠 때의 올리기가 없어서 여기서 바로 올린다. 인터넷이 없으면 다음에 올라간다.
+   */
+  private endDaily(state: RunState, day: number): void {
+    const far = flightScore(state);
+    const candy = candyOf(state, false, residentsOf(dragonStore.data));
+    this.coins = coinsOf(state, false);
+    const counted = dayIndexOf(new Date()) === day;
+    const before = dailyOn(dragonStore.data, day);
+    const record = counted && (before.plays === 0 || far > before.best);
+    dragonStore.update((meta) => ({ ...(counted ? withDaily(meta, day, far) : meta), candy: meta.candy + candy }));
+    const board = boardDayOf(day, Date.now());
+    if (board !== null) {
+      noteDayScore(this.gameId, far, board);
+      void syncScores();
+    }
+    this.after = { start: { daily: true }, label: '오늘의 비행으로' };
+    showBanner(this, this.scale.height * 0.36, record ? DAILY_TEXT.newBest : '모두 지쳤어요', record ? THEME_CSS.good : THEME_CSS.bad, 1500, DEPTH.banner, 26);
+    const stats: ResultStat[] = [[DAILY_TEXT.statFar, `${far}m`]];
+    if (counted) stats.push([DAILY_TEXT.statBest, `${Math.max(before.best, far)}m`]);
+    stats.push(['지나온 구간', `${segmentsOf(state)}개`], ['별사탕', `+${candy}`]);
+    this.finishMiniGame(far, stats, 1300);
   }
 
-  /** 끝없는 비행은 점수가 구간 수라서 구간마다 코인 둘이다. */
-  protected override coinsForScore(score: number): number {
-    return this.run?.endless ? score * 2 : super.coinsForScore(score);
+  protected override offRecordNote(): string | null {
+    const run = this.run;
+    if (run?.daily != null) return dayIndexOf(new Date()) === run.daily ? DAILY_TEXT.offToday : DAILY_TEXT.offPast;
+    return run?.endless ? '끝없는 비행' : null;
+  }
+
+  /**
+   * 점수가 아니라 판으로 코인을 센다(sim.ts의 coinsOf): 처음 깬 단계는 많이, 다시 깬 단계는 5~10코인,
+   * 끝없는 비행과 오늘의 비행은 구간마다 둘이고 한 판에 20까지다.
+   */
+  protected override coinsForScore(): number {
+    return this.coins;
   }
 
   protected override retryData(): object | undefined {

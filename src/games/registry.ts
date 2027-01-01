@@ -442,7 +442,7 @@ export const GAMES: readonly MiniGameInfo[] = [
     title: '아기 용 비행대',
     icon: 'icon-dragon',
     sceneKey: DRAGON_SCENE,
-    // 점수는 깬 단계마다 100점이라, 한 단계에 5코인쯤이다.
+    // 점수는 깬 단계마다 100점이다. 실제로 받는 코인은 판마다 씬이 센다(처음 깬 단계는 단계마다 5, 다시 깨면 5~10. sim.ts의 coinsOf).
     coinsFor: (score) => Math.floor(score / 20),
     // 깬 단계가 쌓이는 게임이라 오늘의 도전에는 넣지 않는다.
     dailyTargets: [],
