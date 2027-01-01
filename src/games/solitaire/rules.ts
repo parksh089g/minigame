@@ -39,7 +39,16 @@ export interface Board {
   moves: number;
   /** 더미를 다시 뒤집은 횟수 */
   recycles: number;
+  /** 더미를 누를 때 넘기는 장 수. 없으면 1. 3이면 세 장씩 넘기는 어려운 판이다. */
+  drawCount?: DrawCount;
 }
+
+/** 더미를 한 번에 넘기는 장 수: 한 장씩(보통), 세 장씩(어려움) */
+export type DrawCount = 1 | 3;
+export const drawCountOf = (board: Pick<Board, 'drawCount'>): DrawCount => (board.drawCount === 3 ? 3 : 1);
+
+/** 점수를 깎지 않고 더미를 다시 뒤집을 수 있는 횟수: 한 장씩은 한 번, 세 장씩은 세 번 */
+export const freeRecycles = (board: Pick<Board, 'drawCount'>): number => (drawCountOf(board) === 3 ? 3 : 1);
 
 export type Pile =
   | { kind: 'stock' }
@@ -63,6 +72,8 @@ export const POINTS = {
   recycle: -20,
   /** 이기면 붙는 판 보너스 */
   win: 300,
+  /** 세 장씩 넘기는 판을 이기면 붙는 판 보너스. 더 어려운 만큼 크다. */
+  winThree: 600,
   /** 오늘의 판에서 되돌릴 때마다(마지막 점수에서 뺀다) */
   undo: -5,
 } as const;
@@ -94,7 +105,7 @@ export function shuffledDeck(random: () => number): Card[] {
   return deck;
 }
 
-export function deal(random: () => number): Board {
+export function deal(random: () => number, drawCount: DrawCount = 1): Board {
   const deck = shuffledDeck(random);
   const tableau: Card[][] = [];
   for (let column = 0; column < COLUMNS; column += 1) {
@@ -102,7 +113,9 @@ export function deal(random: () => number): Board {
     cards[cards.length - 1].up = true;
     tableau.push(cards);
   }
-  return { stock: deck, waste: [], foundations: [[], [], [], []], tableau, score: 0, moves: 0, recycles: 0 };
+  const board: Board = { stock: deck, waste: [], foundations: [[], [], [], []], tableau, score: 0, moves: 0, recycles: 0 };
+  if (drawCount === 3) board.drawCount = 3;
+  return board;
 }
 
 export function cloneBoard(board: Board): Board {
@@ -115,6 +128,7 @@ export function cloneBoard(board: Board): Board {
     score: board.score,
     moves: board.moves,
     recycles: board.recycles,
+    ...(board.drawCount === 3 ? { drawCount: 3 as const } : {}),
   };
 }
 
@@ -209,19 +223,25 @@ export function applyMove(board: Board, move: Move): MoveOutcome | null {
   return { board: next, flipped };
 }
 
-/** 더미를 누른다: 한 장을 넘기거나, 더미가 비었으면 버림 칸을 다시 뒤집는다. 둘 다 비었으면 null. */
+/**
+ * 더미를 누른다: 한 장(세 장씩 판은 세 장, 남은 것이 적으면 남은 만큼)을 넘기거나, 더미가 비었으면 버림 칸을 다시 뒤집는다.
+ * 둘 다 비었으면 null. 세 장씩 넘겨도 버림 칸의 맨 위 카드만 쓸 수 있다.
+ */
 export function drawStock(board: Board): Board | null {
   if (board.stock.length === 0 && board.waste.length === 0) return null;
   const next = cloneBoard(board);
   if (next.stock.length > 0) {
-    const card = next.stock.pop() as Card;
-    card.up = true;
-    next.waste.push(card);
+    const count = Math.min(drawCountOf(next), next.stock.length);
+    for (let i = 0; i < count; i += 1) {
+      const card = next.stock.pop() as Card;
+      card.up = true;
+      next.waste.push(card);
+    }
   } else {
     next.stock = next.waste.reverse().map((card) => ({ ...card, up: false }));
     next.waste = [];
     next.recycles += 1;
-    if (next.recycles > 1) next.score += POINTS.recycle;
+    if (next.recycles > freeRecycles(next)) next.score += POINTS.recycle;
   }
   next.moves += 1;
   return next;
@@ -329,7 +349,8 @@ export function undoPenalty(undos: number): number {
  */
 export function finalScore(board: Board, seconds: number, undos = 0): number {
   const base = Math.max(0, board.score);
-  const total = isWon(board) ? base + POINTS.win + timeBonus(seconds) : base;
+  const win = drawCountOf(board) === 3 ? POINTS.winThree : POINTS.win;
+  const total = isWon(board) ? base + win + timeBonus(seconds) : base;
   return Math.max(0, total + undoPenalty(undos));
 }
 

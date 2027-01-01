@@ -126,6 +126,16 @@ export const RULE_BOOK: Readonly<Record<string, readonly RulePage[]>> = {
         '더미를 두 번째부터 다시 넘기면 20점 깎여요',
       ],
     },
+    {
+      title: '세 장씩 넘기기',
+      rows: [{ cards: ['back', '>', '-4C', '-9H', '*JS'], note: '세 장을 넘겨도 맨 위 한 장만 써요' }],
+      lines: [
+        '시작 화면에서 고르는 어려운 판이에요',
+        '더미를 누르면 세 장씩 넘어가요',
+        '다 모으면 판 보너스가 600점이에요',
+        '더미는 네 번째부터 다시 넘기면 20점 깎여요',
+      ],
+    },
   ],
   [PYRAMID_GAME_ID]: [
     {
