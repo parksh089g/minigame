@@ -77,8 +77,31 @@ it('블랙잭: 칩을 다 잃으면 결과 화면이 뜬다', async ({ page }) =
     scene.table.shoe = [...filler, { rank: 13, suit: 'heart' }, { rank: 9, suit: 'spade' }, { rank: 1, suit: 'spade' }, { rank: 10, suit: 'club' }];
   }, SCENE.blackjack);
   await tapText(page, SCENE.blackjack, '딜하기 · 10칩');
+  // 딜러의 보이는 카드가 A라 보험을 먼저 고른다(칩이 없어 들 수는 없다).
+  await expect.poll(async () => (await view(page)).phase, { timeout: 10_000 }).toBe('insurance');
+  await expect.poll(async () => (await view(page)).busy).toBe(false);
+  await tapText(page, SCENE.blackjack, '안 들기');
   await expect.poll(async () => (await view(page)).chips, { timeout: 10_000 }).toBe(0);
   await expect
     .poll(() => page.evaluate((key) => window.__pocketArcade?.scene.isActive(key) ?? false, SCENE.result), { timeout: 10_000 })
     .toBe(true);
+});
+
+it('블랙잭: 딜러가 A를 보이면 보험을 들고, 딜러 블랙잭이면 보험으로 본전을 지킨다', async ({ page }) => {
+  await openApp(page);
+  await startScene(page, SCENE.blackjack, { solo: true });
+  await page.evaluate((key) => {
+    const scene = window.__pocketArcade?.scene.getScene(key) as unknown as { table: { shoe: { rank: number; suit: string }[] } };
+    const filler = Array.from({ length: 60 }, () => ({ rank: 2, suit: 'club' }));
+    // 사람 10, 딜러 A, 사람 9, 딜러 K(뽑는 차례의 거꾸로)
+    scene.table.shoe = [...filler, { rank: 13, suit: 'heart' }, { rank: 9, suit: 'spade' }, { rank: 1, suit: 'spade' }, { rank: 10, suit: 'club' }];
+  }, SCENE.blackjack);
+  await tapText(page, SCENE.blackjack, '딜하기 · 10칩');
+  await expect.poll(async () => (await view(page)).phase, { timeout: 10_000 }).toBe('insurance');
+  await expect.poll(async () => (await view(page)).busy).toBe(false);
+  expect(await hiddenTexts(page, SCENE.blackjack), '보험 고르기').toEqual([]);
+  await tapText(page, SCENE.blackjack, '보험 들기 · 5칩');
+  await expect.poll(async () => (await view(page)).phase, { timeout: 10_000 }).toBe('settled');
+  // 건 칩 10을 잃고 보험 5로 10을 더 받아 처음 그대로다.
+  await expect.poll(async () => (await view(page)).chips).toBe(100);
 });

@@ -9,6 +9,8 @@ import {
   double,
   handTotal,
   hit,
+  canInsure,
+  insure,
   isBlackjack,
   judgeHand,
   payoutFor,
@@ -122,12 +124,12 @@ describe('한 손 하기', () => {
   });
 
   it('딜러가 블랙잭이면 바로 끝나고, 둘 다 블랙잭이면 비긴다', () => {
-    const lose = rigged([c(10), c(1), c(9), c(13)]);
+    const lose = rigged([c(10), c(13), c(9), c(1)]);
     expect(deal(lose)?.dealerBlackjack).toBe(true);
     expect(lose.phase).toBe('settled');
     expect(lose.seats[0].hands[0].result).toBe('lose');
 
-    const push = rigged([c(1), c(1), c(13), c(12)]);
+    const push = rigged([c(1), c(12), c(13), c(1)]);
     deal(push);
     expect(push.seats[0].hands[0].result).toBe('push');
     expect(push.seats[0].chips).toBe(START_CHIPS);
@@ -242,5 +244,89 @@ describe('정산과 판', () => {
   it('남은 칩 10개마다 코인 1개', () => {
     expect(coinsFor(100)).toBe(10);
     expect(coinsFor(9)).toBe(0);
+  });
+});
+
+describe('보험', () => {
+  it('딜러의 보이는 카드가 A면 숨긴 카드를 보기 전에 보험을 고른다', () => {
+    // 사람 10, 9 / 딜러 A, 13
+    const table = rigged([c(10), c(1), c(9), c(13)]);
+    setBet(table, 0, 20);
+    const outcome = deal(table);
+    expect(outcome).toEqual({ reshuffled: false, dealerBlackjack: false, insurance: true });
+    expect(table.phase).toBe('insurance');
+    expect(table.holeHidden).toBe(true);
+    expect(availableActions(table).hit).toBe(false);
+    expect(canInsure(table, 0)).toBe(true);
+  });
+
+  it('딜러가 블랙잭이면 보험이 2:1로 받아 건 칩을 잃지 않는다', () => {
+    const table = rigged([c(10), c(1), c(9), c(13)]);
+    setBet(table, 0, 20);
+    deal(table);
+    expect(insure(table, true)).toEqual({ resolved: true, dealerBlackjack: true });
+    expect(table.phase).toBe('settled');
+    expect(table.seats[0].hands[0].result).toBe('lose');
+    // 20을 잃고 보험 10으로 20을 더 받아 본전
+    expect(table.seats[0].chips).toBe(START_CHIPS);
+  });
+
+  it('딜러가 블랙잭이 아니면 보험 칩을 잃고 판을 이어 간다', () => {
+    // 사람 10, 9 / 딜러 A, 7
+    const table = rigged([c(10), c(1), c(9), c(7)]);
+    setBet(table, 0, 20);
+    deal(table);
+    expect(insure(table, true)).toEqual({ resolved: true, dealerBlackjack: false });
+    expect(table.phase).toBe('playing');
+    expect(table.seats[0].chips).toBe(START_CHIPS - 30);
+    stand(table);
+    const [summary] = playDealerOut(table);
+    // 19 대 18로 이겨 +20, 보험 -10
+    expect(summary).toEqual({ net: 10, results: ['win'] });
+    expect(table.seats[0].chips).toBe(START_CHIPS + 10);
+  });
+
+  it('보험을 들지 않으면 딜러 블랙잭에 건 칩만 잃는다', () => {
+    const table = rigged([c(10), c(1), c(9), c(13)]);
+    setBet(table, 0, 20);
+    deal(table);
+    expect(insure(table, false)).toEqual({ resolved: true, dealerBlackjack: true });
+    expect(table.seats[0].chips).toBe(START_CHIPS - 20);
+  });
+
+  it('내가 블랙잭이면 보험(이븐 머니)으로 딜러와 상관없이 건 만큼 받는다', () => {
+    for (const hole of [13, 7]) {
+      const table = rigged([c(1, 'heart'), c(1), c(13, 'heart'), c(hole)]);
+      setBet(table, 0, 20);
+      deal(table);
+      insure(table, true);
+      if (table.phase === 'dealer') playDealerOut(table);
+      expect(table.phase).toBe('settled');
+      expect(table.seats[0].chips).toBe(START_CHIPS + 20);
+    }
+  });
+
+  it('보험 칩(건 칩의 절반)이 없으면 들 수 없다', () => {
+    const table = rigged([c(10), c(1), c(9), c(13)], 20);
+    setBet(table, 0, 20);
+    deal(table);
+    expect(canInsure(table, 0)).toBe(false);
+    expect(insure(table, true)).toBeNull();
+    expect(insure(table, false)?.resolved).toBe(true);
+  });
+
+  it('두 자리면 차례로 고르고, 둘 다 고른 뒤에 숨긴 카드를 본다', () => {
+    const table = createTable(2, () => 0);
+    const filler = Array.from({ length: 60 }, () => c(2, 'club'));
+    // 자리0, 자리1, 딜러, 자리0, 자리1, 딜러
+    table.shoe = [...filler, ...[c(10), c(9), c(1), c(9), c(10), c(13)].reverse()];
+    deal(table);
+    expect(table.turn).toBe(0);
+    expect(insure(table, false)).toEqual({ resolved: false, dealerBlackjack: false });
+    expect(table.turn).toBe(1);
+    expect(table.holeHidden).toBe(true);
+    expect(insure(table, true)).toEqual({ resolved: true, dealerBlackjack: true });
+    expect(table.seats[0].chips).toBe(START_CHIPS - 10);
+    expect(table.seats[1].chips).toBe(START_CHIPS);
   });
 });

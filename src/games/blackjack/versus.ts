@@ -3,6 +3,7 @@
  *
  * 두 사람이 같은 딜러를 상대로 한 탁자에 앉는다(자리 0과 1이 rules.ts 탁자의 자리 0과 1이다).
  * - 딜마다 두 사람이 차례로 칩을 건다. 둘 다 걸면 카드를 나누고, 자리 0부터 차례로 손을 한다.
+ * - 딜러의 보이는 카드가 A면 손을 하기 전에 자리 0부터 차례로 보험을 들지 고른다.
  * - 두 사람이 다 하면 딜러가 저절로 받고 정산한다. 정산한 판은 다음 딜에 걸 때까지 그대로 보인다.
  * - ROUNDS번 딜하거나 누군가 칩을 다 잃으면 끝나고, 칩이 더 많은 사람이 이긴다(같으면 비긴다).
  * 블랙잭은 원래 모든 카드를 펼쳐 놓고 하므로 서로의 손은 보인다. 딜러의 엎은 카드와 슈, 난수(seed)만 가린다.
@@ -18,6 +19,7 @@ import {
   deal,
   double,
   hit,
+  insure,
   MAX_HANDS,
   playDealerOut,
   ROUNDS,
@@ -31,7 +33,7 @@ import {
   type Table,
 } from './rules';
 
-export type BlackjackMove = { type: 'bet'; amount: number } | { type: Action };
+export type BlackjackMove = { type: 'bet'; amount: number } | { type: 'insurance'; take: boolean } | { type: Action };
 
 /** 서버에 저장하는 판 */
 export interface BlackjackMatch {
@@ -70,6 +72,7 @@ const isInt = (value: unknown, min: number, max: number): value is number =>
 export function readBlackjackMove(raw: unknown): BlackjackMove | null {
   if (!isObject(raw)) return null;
   if (raw.type === 'bet') return isInt(raw.amount, 0, 1_000_000) ? { type: 'bet', amount: raw.amount } : null;
+  if (raw.type === 'insurance') return typeof raw.take === 'boolean' ? { type: 'insurance', take: raw.take } : null;
   return ACTIONS.includes(raw.type as Action) ? { type: raw.type as Action } : null;
 }
 
@@ -98,16 +101,18 @@ export function blackjackTurn(state: BlackjackMatch): RoomSeat | null {
     if (!state.placed[second]) return second;
     return null;
   }
-  if (table.phase === 'playing') return table.turn as RoomSeat;
+  if (table.phase === 'playing' || table.phase === 'insurance') return table.turn as RoomSeat;
   return null;
 }
 
-/** 가진 칩 + 이번 딜에 걸어 둔 칩 */
+/** 가진 칩 + 이번 딜에 걸어 둔 칩(보험을 고르는 동안에는 보험 칩도) */
 export function chipsOf(table: Table, seat: number): number {
   const chairs = table.seats[seat];
   if (!chairs) return 0;
-  const onTable = table.phase === 'playing' || table.phase === 'dealer' ? chairs.hands.reduce((sum, hand) => sum + hand.bet, 0) : 0;
-  return chairs.chips + onTable;
+  const live = table.phase === 'insurance' || table.phase === 'playing' || table.phase === 'dealer';
+  const onTable = live ? chairs.hands.reduce((sum, hand) => sum + hand.bet, 0) : 0;
+  const insurance = table.phase === 'insurance' ? (chairs.insurance ?? 0) : 0;
+  return chairs.chips + onTable + insurance;
 }
 
 function play(state: BlackjackMatch, seat: RoomSeat, move: BlackjackMove): boolean {
@@ -123,6 +128,8 @@ function play(state: BlackjackMatch, seat: RoomSeat, move: BlackjackMove): boole
       state.placed = [false, false];
       state.first = state.first === 0 ? 1 : 0;
     }
+  } else if (move.type === 'insurance') {
+    if (!insure(table, move.take)) return false;
   } else {
     if (table.phase !== 'playing' || !availableActions(table)[move.type]) return false;
     if (move.type === 'hit') hit(table, random);
@@ -164,7 +171,7 @@ export function blackjackView(state: BlackjackMatch): BlackjackView {
 }
 
 const RESULTS: readonly HandResult[] = ['blackjack', 'win', 'push', 'lose', 'bust'];
-const PHASES = ['betting', 'playing', 'dealer', 'settled'] as const;
+const PHASES = ['betting', 'insurance', 'playing', 'dealer', 'settled'] as const;
 
 function isCard(raw: unknown, allowHidden: boolean): raw is Card {
   if (!isObject(raw) || !SUITS.includes(raw.suit as Card['suit'])) return false;
@@ -188,6 +195,9 @@ export function readBlackjackView(raw: unknown): BlackjackView | null {
   for (const seat of table.seats) {
     if (!isObject(seat) || !isInt(seat.chips, 0, 10_000_000) || !isInt(seat.bet, 0, 10_000_000) || !isInt(seat.active, 0, MAX_HANDS)) return null;
     if (!Array.isArray(seat.hands) || seat.hands.length > MAX_HANDS || !seat.hands.every(isHand)) return null;
+    // 보험 칸은 나중에 생겨서 없을 수도 있다.
+    if (seat.insurance !== undefined && !isInt(seat.insurance, 0, 10_000_000)) return null;
+    if (seat.insurancePayout !== undefined && !isInt(seat.insurancePayout, 0, 30_000_000)) return null;
   }
   if (!isInt(raw.shoeLeft, 0, 10_000) || !isInt(raw.first, 0, 1) || !isInt(raw.moves, 0, 1_000_000)) return null;
   if (!Array.isArray(raw.placed) || raw.placed.length !== 2 || !raw.placed.every((v) => typeof v === 'boolean')) return null;

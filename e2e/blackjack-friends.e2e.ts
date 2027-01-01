@@ -53,8 +53,9 @@ it('블랙잭 한 폰으로: 두 사람이 차례로 걸고 손을 하면 딜러
   await tapText(page, SCENE.blackjack, '걸기 · 10칩');
   await expect.poll(async () => (await look(page)).round, WAIT).toBe(1);
   // 나눠 받은 손을 모두 멈추면 정산된다(블랙잭이나 딜러 블랙잭이면 저절로 넘어간다).
-  for (let step = 0; step < 6 && (await look(page)).phase === 'playing'; step += 1) {
-    await tapText(page, SCENE.blackjack, '스탠드 (멈춤)');
+  // 딜러의 보이는 카드가 A면 두 사람이 먼저 보험을 고른다.
+  for (let step = 0; step < 8 && ['insurance', 'playing'].includes((await look(page)).phase); step += 1) {
+    await tapText(page, SCENE.blackjack, (await look(page)).phase === 'insurance' ? '안 들기' : '스탠드 (멈춤)');
     await expect.poll(async () => (await look(page)).busy, WAIT).toBe(false);
   }
   await expect.poll(async () => (await look(page)).phase, WAIT).toBe('settled');

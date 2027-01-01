@@ -6,6 +6,8 @@
  * - 저마다 카드 두 장(내 카드)을 받고, 가운데에 다섯 장(공용 카드)이 플롭 3장, 턴 1장, 리버 1장으로 깔린다.
  * - 딜러 버튼 왼쪽 두 자리가 스몰·빅 블라인드를 먼저 낸다. 둘이 남으면 버튼이 스몰 블라인드다.
  * - 차례마다 폴드, 체크, 콜, 레이즈, 올인 가운데 하나를 한다. 레이즈는 앞선 레이즈만큼 이상 올려야 한다.
+ * - 칩이 모자라 레이즈 폭에 못 미치게 올인하면(모자란 올인) 레이즈로 치지 않는다. 그래서 이미 한 사람은
+ *   그 차액을 콜하거나 폴드만 할 수 있고, 다시 올릴 수는 없다. 아직 하지 않은 사람은 그대로 올릴 수 있다.
  * - 한 사람만 남으면 그 사람이 팟을 모두 가진다. 리버까지 가면 내 카드와 공용 카드 7장 중 가장 센 5장으로 겨룬다.
  * - 올인한 사람이 있으면 사이드 팟으로 나눠서, 각자 건 만큼까지만 가져갈 수 있다.
  * - 칩은 이 게임 안에서만 쓰는 놀이 칩이고 앱의 코인과는 따로다. 판이 끝날 때 사람이 가진 칩이 점수가 된다.
@@ -54,6 +56,12 @@ export interface PokerSeat {
   acted: boolean;
   /** 칩을 다 잃어 탁자에서 빠졌는지 */
   out: boolean;
+  /**
+   * 이번 거리에서 다시 올릴 수 없는지: 이미 한 뒤에 모자란 올인만 나와서 차례가 돌아왔으면 true.
+   * 콜이나 폴드만 할 수 있다. 제대로 된 레이즈가 나오거나 거리가 바뀌면 풀린다.
+   * 이 필드가 생기기 전에 저장된 판에는 없으므로 없으면 false로 본다.
+   */
+  locked?: boolean;
   /** 이번 핸드에서 마지막으로 한 일 */
   last: LastAction | null;
 }
@@ -129,6 +137,7 @@ export function createTable(names: readonly string[], chips = START_CHIPS): Poke
       allIn: false,
       acted: false,
       out: false,
+      locked: false,
       last: null,
     })),
     button: -1,
@@ -207,6 +216,7 @@ export function startHand(table: PokerTable, random: () => number = Math.random)
     seat.folded = false;
     seat.allIn = false;
     seat.acted = false;
+    seat.locked = false;
     seat.last = null;
   }
   const playing = (seat: PokerSeat): boolean => !seat.out;
@@ -269,12 +279,14 @@ export function options(table: PokerTable, index: number): Options {
   const min = table.currentBet + table.minRaise;
   // 다른 사람이 모두 올인이면 더 올려 봐야 받을 사람이 없다.
   const rivals = table.seats.some((other, i) => i !== index && canAct(other));
+  // 모자란 올인으로 차례가 돌아왔으면 다시 올릴 수 없다. 콜하는 데 칩이 다 들 때만 올인이다.
+  const locked = !!seat.locked;
   return {
     fold: toCall > 0,
     check: toCall === 0,
     call: Math.min(toCall, seat.chips),
-    raise: rivals && max > min ? { min, max } : null,
-    allIn: rivals || toCall > 0 ? seat.chips : 0,
+    raise: rivals && !locked && max > min ? { min, max } : null,
+    allIn: locked ? (toCall > 0 && seat.chips <= toCall ? seat.chips : 0) : rivals || toCall > 0 ? seat.chips : 0,
   };
 }
 
@@ -319,6 +331,7 @@ export function act(table: PokerTable, index: number, move: Move): boolean {
     }
   }
   seat.acted = true;
+  seat.locked = false;
   advance(table, index);
   return true;
 }
@@ -327,10 +340,16 @@ function raiseTo(table: PokerTable, index: number, to: number): void {
   const seat = table.seats[index];
   pay(table, index, to - seat.bet);
   const size = seat.bet - table.currentBet;
-  if (size >= table.minRaise) table.minRaise = size;
+  const full = size >= table.minRaise;
+  if (full) table.minRaise = size;
   table.currentBet = Math.max(table.currentBet, seat.bet);
-  // 올렸으니 다른 사람은 다시 해야 한다.
-  for (const other of table.seats) if (other !== seat && canAct(other)) other.acted = false;
+  // 올렸으니 다른 사람은 다시 해야 한다. 모자란 올인이면 이미 한 사람은 콜이나 폴드만 할 수 있다.
+  for (const other of table.seats) {
+    if (other === seat || !canAct(other)) continue;
+    if (full) other.locked = false;
+    else if (other.acted) other.locked = true;
+    other.acted = false;
+  }
 }
 
 function advance(table: PokerTable, from: number): void {
@@ -352,6 +371,7 @@ function finishStreet(table: PokerTable): void {
     for (const seat of table.seats) {
       seat.bet = 0;
       seat.acted = false;
+      seat.locked = false;
     }
     table.currentBet = 0;
     table.minRaise = table.bigBlind;
