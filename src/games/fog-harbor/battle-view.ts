@@ -11,7 +11,7 @@ import { addText } from '../../core/ui';
 import { canCast, finishFight, pressSkill, stepFight, TICK, windingFoe, type Fight, type FightEvent, type Fighter } from './battle';
 import { BEAST, FIGHT, HERO, type BeastId, type HeroId } from './hero-data';
 import { panelButton } from './panels';
-import { beastSize, beastTexture, HERO_SIZE, heroTexture, mistTexture, shieldTexture, warnTexture } from './voyage-art';
+import { beastSize, beastTexture, HERO_SIZE, heroTexture, isBoss, mistTexture, shieldTexture, warnTexture, type MistLook } from './voyage-art';
 
 type Container = Phaser.GameObjects.Container;
 type Image = Phaser.GameObjects.Image;
@@ -23,6 +23,7 @@ const W = GAME_WIDTH;
 const MAX_STEP = 1;
 const BUTTON = { width: 42, height: 50, gap: 3.5 } as const;
 const BAR = 30;
+const barOf = (fighter: Fighter): number => (fighter.side === 'foe' && isBoss(fighter.who as BeastId) ? 64 : BAR);
 
 interface Actor {
   fighter: Fighter;
@@ -53,6 +54,10 @@ export interface BattleHost {
   ended(won: boolean): void;
   leave(): void;
   calm: boolean;
+  /** 바탕의 빛깔 */
+  look: MistLook;
+  /** 남은 시간 앞에 적는 말(몇 번째 물결인지) */
+  title?: string;
 }
 
 export class BattleView {
@@ -91,9 +96,9 @@ export class BattleView {
   private build(): void {
     const { scene, view } = this;
     const { height } = scene.scale;
-    view.add(scene.add.image(0, 0, mistTexture(scene, W, height)).setOrigin(0, 0).setInteractive());
+    view.add(scene.add.image(0, 0, mistTexture(scene, W, height, this.host.look)).setOrigin(0, 0).setInteractive());
     panelButton(scene, view, 8, 8, 52, 26, '물러나기', 'neutral', () => this.host.leave());
-    this.timer = this.label(W / 2 - 8, 21, '', FONT_SIZE.small, THEME_CSS.white);
+    this.timer = this.label(98, 21, '', FONT_SIZE.small, THEME_CSS.white);
     this.speedSlot = scene.add.container(0, 0);
     view.add(this.speedSlot);
     this.drawSpeed();
@@ -146,7 +151,7 @@ export class BattleView {
     const size = ally ? HERO_SIZE : beastSize(fighter.who as BeastId);
     const body = scene.add.image(x, foot, texture).setOrigin(0.5, 0.95);
     const bubble = scene.add.image(x, foot - size.height * 0.45, shieldTexture(scene)).setDisplaySize(size.width + 4, size.height + 4).setVisible(false);
-    const width = fighter.who === 'turtle' ? 64 : BAR;
+    const width = barOf(fighter);
     const y = foot + 5;
     const back = scene.add.rectangle(x - width / 2 - 1, y - 1, width + 2, 6, THEME.inkDeep, 0.75).setOrigin(0, 0);
     const life = scene.add.rectangle(x - width / 2, y, width, 4, ally ? 0x6fdc9c : 0xff8a9c).setOrigin(0, 0);
@@ -252,6 +257,10 @@ export class BattleView {
       } else if (event.kind === 'big') {
         sfx.bump();
         if (!this.host.calm) this.scene.cameras.main.shake(180, 0.006);
+      } else if (event.kind === 'rise') {
+        sfx.gold();
+        const who = this.actorOf(event.who);
+        if (who) this.float(who.x, who.y - who.tall, '일어섰어요!', '#a8f0c0', true, 1000);
       } else if (event.kind === 'down') {
         sfx.expire();
       }
@@ -274,7 +283,9 @@ export class BattleView {
 
   private sync(): void {
     const { fight } = this;
-    this.timer.setText(`${Math.max(0, Math.ceil(FIGHT.limit - fight.time))}초`);
+    const left = `${Math.max(0, Math.ceil(FIGHT.limit - fight.time))}초`;
+    this.timer.setText(this.host.title ? `${this.host.title}, ${left}` : left);
+    this.timer.setScale(Math.min(1, 68 / this.timer.width));
     const winding = windingFoe(fight);
     for (const actor of this.actors) {
       const { fighter, body } = actor;
@@ -285,7 +296,7 @@ export class BattleView {
       body.setAlpha(alive ? 1 : 0.22);
       body.setTint(actor.flash > 0 ? 0xffb8c0 : fighter.stun > 0 ? 0xb8c4ff : fighter === winding ? 0xffc0c8 : 0xffffff);
       actor.bubble.setVisible(alive && fighter.shield > 0);
-      const width = fighter.who === 'turtle' ? 64 : BAR;
+      const width = barOf(fighter);
       const share = Math.max(0, fighter.hp / fighter.most);
       actor.life.setSize(width * share, 4);
       actor.guard.setSize(width * Math.min(1, fighter.shield / fighter.most), 4);
@@ -304,7 +315,7 @@ export class BattleView {
       this.hint.setText(anyReady ? '반짝이는 기술을 직접 누르면 더 세요' : '기술이 차면 저절로도 써요');
       return;
     }
-    const wide = winding.who === 'turtle' ? 116 : 62;
+    const wide = isBoss(winding.who as BeastId) ? 116 : 62;
     this.warn.setPosition(actor.x, actor.y - 1).setDisplaySize(wide, wide * 0.44);
     const { move, wind } = winding.big;
     this.bannerText.setText(`${BEAST[winding.who as BeastId].name}의 ${move.name}!`);

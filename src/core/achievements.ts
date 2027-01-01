@@ -189,6 +189,7 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
   { id: 'company-5000', group: 'score', title: '사옥의 주인', description: '새싹 컴퍼니 평판 5000', goal: 5000, reward: 80, measure: bestOf('sprout-company') },
   { id: 'fog-light-5', group: 'score', title: '안개를 걷은 빛', description: '안개섬 등대 5레벨', goal: 5000, reward: 30, measure: bestOf('fog-harbor') },
   { id: 'fog-light-10', group: 'score', title: '첫 바다의 등대', description: '안개섬 등대 10레벨', goal: 10000, reward: 80, measure: bestOf('fog-harbor') },
+  { id: 'fog-light-15', group: 'score', title: '세 바다의 등대', description: '안개섬 등대 15레벨', goal: 15000, reward: 150, measure: bestOf('fog-harbor') },
 
   { id: 'daily-1', group: 'daily', title: '오늘도 도전', description: '오늘의 도전 한 번 달성', goal: 1, reward: 10, measure: (stats) => stats.dailyCleared },
   { id: 'daily-streak-3', group: 'daily', title: '사흘 연속', description: '도전 3일 연속 달성', goal: 3, reward: 30, measure: (stats) => stats.bestStreak },

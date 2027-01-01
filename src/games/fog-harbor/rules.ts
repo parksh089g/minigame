@@ -7,6 +7,7 @@ import {
   AWAY_SECONDS,
   BUILDING,
   BUILDINGS,
+  CLEAR_ODDS,
   COST_FROM,
   COST_GROWTH,
   CRATE,
@@ -15,6 +16,7 @@ import {
   JOBS,
   LAMP,
   LAMPS,
+  LATE,
   LIGHT_NEEDS,
   LIGHT_SECONDS,
   MOOD,
@@ -26,20 +28,24 @@ import {
   QUESTS,
   QUESTS_A_DAY,
   RATE_GROWTH,
+  RESEARCH,
+  RESEARCHES,
+  RESEARCH_TOP,
   RESOURCE_NAME,
   RESOURCES,
   SHELL_SECONDS,
   SICK,
   SLOTS,
+  THICK_DAYS,
   TOP_LEVEL,
   WEATHER,
-  WEATHER_ODDS,
   WORK_SLOTS,
   type BuildingId,
   type Cost,
   type JobId,
   type Lamp,
   type QuestId,
+  type ResearchId,
   type Resource,
   type Weather,
 } from './data';
@@ -51,6 +57,12 @@ export interface Work {
   /** 남은 시간(초) */
   left: number;
   /** 처음 걸리는 시간(초) */
+  total: number;
+}
+
+export interface Study {
+  id: ResearchId;
+  left: number;
   total: number;
 }
 
@@ -84,10 +96,15 @@ export interface Village {
   quests: { day: number; list: Quest[] };
   /** 영웅과 안개 지도. 선착장을 지으면 시작된다. */
   voyage: Voyage;
+  /** 작업대의 연구: 마친 단계와 지금 하는 것 */
+  research: { levels: Record<ResearchId, number>; work: Study | null };
+  /** 짙은 안개 밤: 마지막으로 치른 날(0이면 아직 시작 전)과 막은 물결, 그리고 직접 지키는 중이면 그 밤에 막은 물결 */
+  night: { done: number; held: number; fighting: { day: number; held: number } | null };
 }
 
 export type VillageEvent =
   | { kind: 'built'; id: BuildingId; level: number }
+  | { kind: 'studied'; id: ResearchId; level: number }
   | { kind: 'arrived' }
   | { kind: 'sick' }
   | { kind: 'healed' }
@@ -117,6 +134,8 @@ export function createVillage(now: number): Village {
     festival: { day: 0, left: 0 },
     quests: { day: 0, list: [] },
     voyage: createVoyage(),
+    research: { levels: record(RESEARCHES, () => 0), work: null },
+    night: { done: 0, held: 0, fighting: null },
   };
   rollQuests(village, now);
   return village;
@@ -131,12 +150,13 @@ function dayRoll(day: number, salt: number): number {
   return ((t ^ (t >>> 16)) >>> 0) / 4294967296;
 }
 
-const thickOn = (day: number): boolean => dayRoll(day, 1) < WEATHER_ODDS.thick;
+/** 짙은 안개가 오는 요일인지(한국 시각) */
+export const isThickDay = (day: number): boolean => THICK_DAYS.includes(new Date(rankDayStart(day) + 9 * 3_600_000).getUTCDay());
 
 export function weatherOf(village: Pick<Village, 'founded'>, day: number): Weather {
   if (day <= village.founded) return 'clear';
-  if (thickOn(day) && !thickOn(day - 1)) return 'thick';
-  return dayRoll(day, 2) < WEATHER_ODDS.clear ? 'clear' : 'haze';
+  if (isThickDay(day)) return 'thick';
+  return dayRoll(day, 2) < CLEAR_ODDS ? 'clear' : 'haze';
 }
 
 // ───────── 셈 ─────────
@@ -153,6 +173,9 @@ function healthyShare(village: Village): number {
   return jobs === 0 ? 1 : Math.min(1, (village.people - village.sick) / jobs);
 }
 
+/** 그 연구로 더해지는(심지와 비계는 줄어드는) 비율 */
+export const studied = (village: Village, id: ResearchId): number => RESEARCH[id].each * village.research.levels[id];
+
 export const burnsOil = (village: Village): boolean => village.levels.light >= OIL.from;
 export const isDark = (village: Village): boolean => burnsOil(village) && village.stock.oil + village.piles.oil <= 0;
 export const isHungry = (village: Village): boolean => village.stock.fish + village.piles.fish <= 0;
@@ -161,7 +184,7 @@ export const isHungry = (village: Village): boolean => village.stock.fish + vill
 export function boostOf(village: Village): number {
   const lamp = isDark(village) ? OIL.darkRate : LAMP[village.lamp].rate;
   const mood = MOOD.work.least + ((MOOD.work.most - MOOD.work.least) * village.mood) / 100;
-  return lamp * mood * (1 + TILE_BOOST * village.voyage.cleared.length) * (village.festival.left > 0 ? FESTIVAL.rate : 1) * healthyShare(village);
+  return lamp * mood * (1 + TILE_BOOST * village.voyage.cleared.length + studied(village, 'craft')) * (village.festival.left > 0 ? FESTIVAL.rate : 1) * healthyShare(village);
 }
 
 export const makerOf = (resource: Resource): JobId => JOBS.find((id) => BUILDING[id].makes === resource) ?? 'lumber';
@@ -185,7 +208,7 @@ export function usedPerMinute(village: Village, resource: Resource, lamp: Lamp =
   const light = village.levels.light;
   if (resource === 'fish') return village.people * PEOPLE.eats * growth(light);
   if (resource === 'oil' && burnsOil(village)) {
-    return OIL.share * housing(light) * rateAt('oil', light) * LAMP[lamp].burn * (1 - townBonus(village.voyage, 'lamp'));
+    return OIL.share * housing(light) * rateAt('oil', light) * LAMP[lamp].burn * (1 - townBonus(village.voyage, 'lamp')) * (1 - studied(village, 'wick'));
   }
   return 0;
 }
@@ -281,6 +304,7 @@ export function arriveSeconds(village: Village): number {
 
 /** 공사를 seconds만큼 한다. 끝난 건물은 레벨이 오르고, 새로 지은 일터에는 쉬는 주민이 들어간다. */
 function buildOn(village: Village, seconds: number, events: VillageEvent[]): void {
+  studyOn(village, seconds, events);
   if (village.works.length === 0) return;
   for (const work of village.works) work.left -= seconds;
   for (const work of village.works.filter((item) => item.left <= 0)) {
@@ -293,12 +317,25 @@ function buildOn(village: Village, seconds: number, events: VillageEvent[]): voi
   village.works = village.works.filter((item) => item.left > 0);
 }
 
+function studyOn(village: Village, seconds: number, events: VillageEvent[]): void {
+  const { research } = village;
+  if (!research.work) return;
+  research.work.left -= seconds;
+  if (research.work.left > 0) return;
+  const { id } = research.work;
+  research.work = null;
+  research.levels[id] += 1;
+  events.push({ kind: 'studied', id, level: research.levels[id] });
+}
+
+const workingOn = (village: Village): { left: number }[] => (village.research.work ? [...village.works, village.research.work] : village.works);
+
 /** 마을의 시간을 seconds만큼 흘린다. until은 다 흘린 때(ms)이고, 날씨는 그때그때의 날을 따른다. */
 export function advance(village: Village, seconds: number, until: number): VillageEvent[] {
   const events: VillageEvent[] = [];
   let left = Math.max(0, seconds);
   while (left > 0) {
-    const next = Math.min(left, CHUNK, ...village.works.map((work) => Math.max(work.left, 0.001)));
+    const next = Math.min(left, CHUNK, ...workingOn(village).map((work) => Math.max(work.left, 0.001)));
     live(village, next, weatherOf(village, rankDayOf(until - left * 1000)), events);
     buildOn(village, next, events);
     left -= next;
@@ -326,12 +363,15 @@ export function catchUp(village: Village, now: number): Away {
 
 // ───────── 짓기 ─────────
 
-export function costOf(id: BuildingId, level: number): Cost {
+export const costOf = (id: BuildingId, level: number): Cost => costAt(BUILDING[id].cost, level);
+
+/** 1레벨의 값이 bases일 때 그 레벨의 값 */
+export function costAt(bases: Cost, level: number): Cost {
   const cost: Cost = {};
   for (const resource of RESOURCES) {
-    const base = BUILDING[id].cost[resource];
+    const base = bases[resource];
     if (base === undefined || level < (COST_FROM[resource] ?? 1)) continue;
-    const value = base * COST_GROWTH ** (level - 1);
+    const value = base * COST_GROWTH ** (Math.min(level, LATE.from) - 1) * LATE.growth ** Math.max(0, level - LATE.from);
     const unit = value >= 10_000 ? 500 : value >= 1_000 ? 50 : value >= 100 ? 5 : 1;
     cost[resource] = Math.round(value / unit) * unit;
   }
@@ -342,6 +382,9 @@ export function secondsFor(id: BuildingId, level: number): number {
   if (id === 'light') return LIGHT_SECONDS[level - 1];
   return level === 1 ? FOUND_SECONDS : Math.round(LIGHT_SECONDS[level - 1] * OTHER_SECONDS);
 }
+
+/** 지금 짓기 시작하면 걸리는 시간. 비계 연구만큼 줄어든다. */
+export const buildSeconds = (village: Village, id: BuildingId, level: number): number => Math.round(secondsFor(id, level) * (1 - studied(village, 'frame')));
 
 /** 모자란 자원. 다 있으면 빈 것 */
 export function lacking(village: Village, cost: Cost): Cost {
@@ -382,13 +425,13 @@ export function build(village: Village, id: BuildingId): boolean {
   const level = village.levels[id] + 1;
   const cost = costOf(id, level);
   for (const resource of RESOURCES) village.stock[resource] -= cost[resource] ?? 0;
-  const total = secondsFor(id, level);
+  const total = buildSeconds(village, id, level);
   village.works.push({ id, left: total, total });
   countQuest(village, 'build', 1);
   return true;
 }
 
-export const rushCost = (work: Work): number => Math.max(1, Math.ceil(work.left / SHELL_SECONDS));
+export const rushCost = (work: { left: number }): number => Math.max(1, Math.ceil(work.left / SHELL_SECONDS));
 
 /** 별조개로 공사를 바로 끝낸다. 끝난 일을 돌려준다. */
 export function rush(village: Village, id: BuildingId): VillageEvent[] {
@@ -473,7 +516,7 @@ export function nextBuild(village: Village): BuildingId | null {
 export interface Goal {
   text: string;
   /** 누르면 여는 창 */
-  target: BuildingId | 'people' | 'map' | null;
+  target: BuildingId | 'people' | 'map' | 'night' | 'research' | null;
   /** 지금 할 수 있는 일은 없고 모이거나 끝나기를 기다려야 하면 true */
   waiting?: boolean;
 }
@@ -492,7 +535,7 @@ export function goalOf(village: Village): Goal {
   if (!next) {
     return village.works.length > 0
       ? { text: '공사가 끝나기를 기다려요', target: village.works[0].id, waiting: true }
-      : { text: '첫 바다의 등대를 다 키웠어요!', target: null, waiting: true };
+      : { text: '지금 있는 등대를 다 키웠어요!', target: null, waiting: true };
   }
   const name = BUILDING[next].name;
   const level = village.levels[next] + 1;
@@ -623,6 +666,22 @@ export function normalizeVillage(raw: unknown): Village | null {
     const total = secondsFor(id, level + 1);
     village.works.push({ id, total, left: num(item.left, 0, total, total) });
   }
+  const research = part(raw.research);
+  const benched = village.levels.bench > 0;
+  if (benched) village.research.levels = record(RESEARCHES, (id) => whole(part(research.levels)[id], 0, RESEARCH_TOP, 0));
+  const study = part(research.work);
+  const studying = RESEARCHES.find((id) => id === study.id);
+  if (benched && studying && village.research.levels[studying] < RESEARCH_TOP) {
+    const total = num(study.total, 1, 24 * 3600, 60);
+    village.research.work = { id: studying, total, left: num(study.left, 0, total, total) };
+  }
+  const night = part(raw.night);
+  const fighting = part(night.fighting);
+  village.night = {
+    done: whole(night.done, 0, base.founded, 0),
+    held: whole(night.held, 0, 3, 0),
+    fighting: typeof fighting.day === 'number' ? { day: whole(fighting.day, 0, base.founded, 0), held: whole(fighting.held, 0, 3, 0) } : null,
+  };
   const quests = part(raw.quests);
   const day = whole(quests.day, 0, base.founded, 0);
   const list = (Array.isArray(quests.list) ? quests.list : []).flatMap((item): Quest[] => {

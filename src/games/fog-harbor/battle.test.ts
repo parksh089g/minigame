@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canCast, finishByHand, finishFight, pressSkill, startFight, stepFight, windingFoe, type FightEvent, type FightSetup } from './battle';
-import { BEASTS, FIGHT, HUNT, TILES, type HeroId } from './hero-data';
+import { BEASTS, FIGHT, HUNT, NIGHT_PACKS, TILES, type HeroId } from './hero-data';
 import { heroPower } from './heroes';
 import { isFight } from './voyage';
 
@@ -13,6 +13,11 @@ const at = (ids: readonly HeroId[], beasts: FightSetup['beasts'], share: number)
   beasts,
   need: (ids.length * heroPower({ level: 1, star: 1 })) / share,
 });
+const NEW: readonly (readonly HeroId[])[] = [
+  ['bau', 'maru', 'sora', 'nari', 'haram'],
+  ['maru', 'dodam', 'danbi', 'mir', 'yeoul'],
+  ['bau', 'dodam', 'sora', 'danbi', 'mir'],
+];
 const fights = TILES.filter(isFight);
 
 describe('전투', () => {
@@ -31,10 +36,12 @@ describe('전투', () => {
     expect(finishFight(startFight(at(ids, tile.beasts, 0.6)))).toBe(false);
     const other: HeroId[] = ['maru', 'dodam', 'nari', 'yeoul', 'chorong'];
     if (ids.length === 5) expect(finishFight(startFight(at(other, tile.beasts, 1.05)))).toBe(true);
+    // 새 바다에서는 새로 만난 영웅으로 바꿔도 된다.
+    if (tile.sea > 1) for (const party of NEW) expect(finishFight(startFight(at(party, tile.beasts, 1.1))), party.join()).toBe(true);
   });
 
   it('떠도는 짐승도 적힌 힘이면 자동으로 이긴다', () => {
-    for (const beasts of HUNT.packs) for (const count of [3, 4, 5]) expect(finishFight(startFight(at(FULL.slice(0, count), beasts, 1.05)))).toBe(true);
+    for (const beasts of [HUNT.packs, NIGHT_PACKS].flatMap((packs) => Object.values(packs).flat())) for (const count of [3, 4, 5]) expect(finishFight(startFight(at(FULL.slice(0, count), beasts, 1.05)))).toBe(true);
   });
 
   it('직접 누르면 평균 15~30% 약한 힘으로도 이긴다', () => {

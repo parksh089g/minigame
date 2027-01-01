@@ -3,10 +3,12 @@
  * 첫날은 firstMinutes 동안 붙어서 하고, 그 뒤로는 hours에 적힌 때마다 visitMinutes씩 들른다.
  */
 import { rankDayOf, rankDayStart } from '../../online/protocol';
-import { CRATE, JOBS, RESOURCES, TOP_LEVEL, type Lamp } from './data';
+import { CRATE, JOBS, RESEARCHES, RESOURCES, TOP_LEVEL, type Lamp } from './data';
 import { finishByHand, finishFight, startFight } from './battle';
-import { TILES } from './hero-data';
+import { bossOf, SEAS, TILES } from './hero-data';
 import { canStar, levelCost, raiseStar } from './heroes';
+import { finishWave, guardOf, heldSoFar, nightPhase, settleNights, waveSetup, type NightReport } from './night';
+import { startStudy, studyBlock, studyCost } from './research';
 import {
   advance,
   autoAssign,
@@ -30,7 +32,7 @@ import {
   lacking,
   type Village,
 } from './rules';
-import { clearTile, huntOf, isFight, setupFor, tileState, train, trainBlock, winHunt } from './voyage';
+import { clearTile, huntOf, isFight, setupFor, tileState, train, teamPower, trainBlock, winHunt } from './voyage';
 
 export interface BotPlan {
   firstMinutes: number;
@@ -55,6 +57,10 @@ export interface BotReport {
   hungryVisits: number;
   /** 칸의 안개를 걷은 때(시) */
   cleared: { id: string; hours: number; light: number }[];
+  /** 짙은 안개 밤의 결과와 그때의 등대 레벨, 지키는 힘 */
+  nights: (NightReport & { light: number; guard: number })[];
+  /** 등대가 그 레벨이 되었을 때 편성의 힘 */
+  power: number[];
 }
 
 function seeded(seed: number): () => number {
@@ -68,10 +74,33 @@ function seeded(seed: number): () => number {
 export function play(plan: BotPlan, days: number, start = Date.parse('2027-01-04T19:00:00+09:00')): BotReport {
   const village = createVillage(start);
   const random = seeded(7);
-  const report: BotReport = { village, reached: [0], darkVisits: 0, hungryVisits: 0, cleared: [] };
+  const report: BotReport = { village, reached: [0], darkVisits: 0, hungryVisits: 0, cleared: [], nights: [], power: [0] };
   let now = start;
   const note = (): void => {
-    while (report.reached.length < village.levels.light) report.reached.push((now - start) / 3_600_000);
+    while (report.reached.length < village.levels.light) {
+      report.reached.push((now - start) / 3_600_000);
+      report.power.push(teamPower(village));
+    }
+  };
+
+  const night = (result: NightReport | null): void => {
+    if (result) report.nights.push({ ...result, light: village.levels.light, guard: guardOf(village).total });
+  };
+  const wake = (): void => {
+    catchUp(village, now);
+    settleNights(village, now).forEach(night);
+  };
+
+  /** 가장 낮은 연구부터 한다. 다음에 지을 것에 드는 자원은 남겨 둔다. */
+  const study = (): void => {
+    const next = nextBuild(village);
+    const saved = next ? costOf(next, village.levels[next] + 1) : {};
+    const ids = RESEARCHES.filter((id) => studyBlock(village, id) === null).sort((a, b) => village.research.levels[a] - village.research.levels[b]);
+    for (const id of ids) {
+      const cost = studyCost(id, village.research.levels[id] + 1);
+      const both = Object.fromEntries(RESOURCES.map((key) => [key, (saved[key] ?? 0) + (cost[key] ?? 0)]));
+      if (Object.keys(lacking(village, both)).length === 0 && startStudy(village, id)) return;
+    }
   };
 
   /** 영웅을 키우고 갈 수 있는 칸 하나에 간다. 다음에 지을 것에 드는 자원은 남겨 둔다. */
@@ -91,17 +120,17 @@ export function play(plan: BotPlan, days: number, start = Date.parse('2027-01-04
     const finish = plan.voyage === 'hand' ? finishByHand : finishFight;
     const open = TILES.filter((tile) => tileState(village, tile) === 'open').sort((a, b) => (isFight(a) ? a.need : 0) - (isFight(b) ? b.need : 0));
     const tile = open[0];
-    if (tile && (!isFight(tile) || finish(startFight(setupFor(voyage, tile))))) {
+    if (tile && (!isFight(tile) || finish(startFight(setupFor(village, tile))))) {
       clearTile(village, tile);
       report.cleared.push({ id: tile.id, hours: (now - start) / 3_600_000, light: village.levels.light });
       return;
     }
-    const hunt = huntOf(voyage, now);
+    const hunt = huntOf(village, now);
     if (hunt && finish(startFight(hunt))) winHunt(village, now);
   };
 
   const session = (minutes: number): void => {
-    catchUp(village, now);
+    wake();
     if (isDark(village)) report.darkVisits += 1;
     if (isHungry(village)) report.hungryVisits += 1;
     let crateIn: number = CRATE.every[0];
@@ -114,6 +143,8 @@ export function play(plan: BotPlan, days: number, start = Date.parse('2027-01-04
         autoAssign(village, weather);
       }
       if (plan.voyage !== 'none' && second % 45 === 0) explore();
+      if (plan.careful && second % 30 === 0) study();
+      if (plan.voyage === 'hand' && nightPhase(village, now) === 'open') night(finishWave(village, finishByHand(startFight(waveSetup(village, heldSoFar(village, now)))), now));
       if (plan.careful) {
         village.quests.list.forEach((_, index) => claimQuest(village, index));
         if (canFestival(village, now)) openFestival(village, now);
@@ -135,11 +166,14 @@ export function play(plan: BotPlan, days: number, start = Date.parse('2027-01-04
     }
   };
 
+  /** 등대를 다 키우고, 탐험도 하면 마지막 우두머리까지 이겼는지 */
+  const finished = (): boolean => village.levels.light >= TOP_LEVEL && (plan.voyage === 'none' || village.voyage.cleared.includes(bossOf(SEAS[SEAS.length - 1].id)));
+
   session(plan.firstMinutes);
-  for (let day = rankDayOf(start) + 1; day <= rankDayOf(start) + days && village.levels.light < TOP_LEVEL; day += 1) {
+  for (let day = rankDayOf(start) + 1; day <= rankDayOf(start) + days && !finished(); day += 1) {
     for (const hour of plan.hours) {
       now = rankDayStart(day) + hour * 3_600_000;
-      catchUp(village, now);
+      wake();
       note();
       session(plan.visitMinutes);
     }

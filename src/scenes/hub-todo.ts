@@ -28,6 +28,7 @@ import { claimableCount as towerClaimable } from '../games/cloud-tower/achieveme
 import { DRAGON_GAME_ID } from '../games/dragon-flock/data';
 import { dragonStore, villageReady, type DragonMeta } from '../games/dragon-flock/store';
 import { AWAY_SECONDS, FOG_GAME_ID } from '../games/fog-harbor/data';
+import { nightPhase } from '../games/fog-harbor/night';
 import { burnsOil, oilSeconds, type Village } from '../games/fog-harbor/rules';
 import { villageStore } from '../games/fog-harbor/store';
 import { thisWeek } from '../games/registry';
@@ -102,13 +103,15 @@ export function towerTodo(meta: TowerMeta): Todo | null {
 }
 
 /**
- * 안개섬 등대마을의 할 일. 닫아 둔 사이 끝난 공사가 있으면 그것부터 알리고, 건물에 더 쌓이지 않을 때(AWAY_SECONDS)와
+ * 안개섬 등대마을의 할 일. 지금 지킬 수 있는 짙은 안개 밤을 먼저, 다음은 닫아 둔 사이 끝난 공사와 연구를 알리고, 건물에 더 쌓이지 않을 때(AWAY_SECONDS)와
  * 기름이 떨어져 등대가 꺼졌을 때도 알린다. 저장된 마을은 닫을 때의 모습이라, 그 뒤로 흐른 시간과 견줘 본다. now는 ms다.
  */
 export function harborTodo(village: Village | null, now: number): Todo | null {
   if (!village) return null;
   const seconds = (now - village.savedAt) / 1000;
+  if (nightPhase(village, now) === 'open') return { text: '안개 밤' };
   if (village.works.some((work) => work.left <= seconds)) return { text: '공사 끝' };
+  if (village.research.work && village.research.work.left <= seconds) return { text: '연구 끝' };
   if (burnsOil(village) && oilSeconds(village) <= Math.min(seconds, AWAY_SECONDS)) return { text: '기름 부족' };
   return seconds >= AWAY_SECONDS ? { text: '수확 가득' } : null;
 }
