@@ -81,6 +81,10 @@ export interface ScreenHooks {
 
 export const SCREEN_TEXT = {
   start: '출발!',
+  daily: '오늘의 탑',
+  rank: '랭킹',
+  dailyResume: '오늘의 탑 이어하기',
+  dailyHint: '오늘의 탑: 모두 같은 탑을 강화 없이 올라요',
   resume: '이어하기',
   giveUp: '포기',
   giveUpAgain: '한 번 더 누르면 포기해요',
@@ -116,6 +120,10 @@ export interface LobbyHooks {
   getMeta: () => TowerMeta;
   setMeta: (meta: TowerMeta) => void;
   onStart: () => void;
+  /** 오늘의 탑을 시작한다. */
+  onDaily: () => void;
+  /** 오늘의 탑 랭킹을 연다. */
+  onRank: () => void;
   onResume: () => void;
   onGiveUp: () => void;
   onBack: () => void;
@@ -307,12 +315,33 @@ export function buildLobby(scene: Phaser.Scene, hooks: LobbyHooks, tab: LobbyTab
       y: footTop,
       width: WIDTH - 70,
       height: 36,
-      label: `${SCREEN_TEXT.resume} (${Math.max(1, run.floor)}층)`,
+      label: `${run.daily !== undefined ? SCREEN_TEXT.dailyResume : SCREEN_TEXT.resume} (${Math.max(1, run.floor)}층)`,
       style: 'green',
       onTap: hooks.onResume,
     });
   } else {
-    new PixelButton(scene, { x: MARGIN, y: footTop, width: WIDTH, height: 36, label: SCREEN_TEXT.start, style: 'green', onTap: hooks.onStart });
+    // 새 판, 오늘의 탑(날마다 누구에게나 같은 탑), 오늘의 탑 랭킹
+    const rankWidth = 44;
+    const dailyWidth = 78;
+    const startWidth = WIDTH - rankWidth - dailyWidth - 8;
+    new PixelButton(scene, { x: MARGIN, y: footTop, width: startWidth, height: 36, label: SCREEN_TEXT.start, style: 'green', onTap: hooks.onStart });
+    new PixelButton(scene, {
+      x: MARGIN + startWidth + 4,
+      y: footTop,
+      width: dailyWidth,
+      height: 36,
+      label: SCREEN_TEXT.daily,
+      style: 'yellow',
+      onTap: hooks.onDaily,
+    });
+    new PixelButton(scene, {
+      x: MARGIN + WIDTH - rankWidth,
+      y: footTop,
+      width: rankWidth,
+      height: 36,
+      label: SCREEN_TEXT.rank,
+      onTap: hooks.onRank,
+    });
   }
 }
 

@@ -266,7 +266,7 @@ describe('랭킹 날', () => {
   });
 
   it('오늘의 랭킹은 오늘의 판이 있는 게임(등불지기, 행운 슬롯, 텃밭 지키기, 솔리테어, 피라미드)에만 있다', () => {
-    expect([...DAILY_GAMES].sort()).toEqual(['candy-slot', 'garden-guard', 'lantern-keeper', 'pyramid', 'solitaire']);
+    expect([...DAILY_GAMES].sort()).toEqual(['candy-slot', 'cloud-tower', 'garden-guard', 'lantern-keeper', 'pyramid', 'solitaire']);
     expect(hasDailyBoard('solitaire')).toBe(true);
     expect(hasDailyBoard('pyramid')).toBe(true);
     expect(hasDailyBoard('lantern-keeper')).toBe(true);
@@ -284,6 +284,8 @@ describe('랭킹 날', () => {
       'garden-guard': gardenDayOf,
       solitaire: solitaireDayOf,
       pyramid: pyramidDayOf,
+      // 구름 탑 모험의 오늘의 탑은 솔리테어의 날(solitaire/daily.ts의 dayIndexOf)을 그대로 쓴다.
+      'cloud-tower': solitaireDayOf,
     };
     expect(Object.keys(gameDays).sort()).toEqual([...DAILY_GAMES].sort());
     const midnight = kst('2026-11-17T00:00:00');
