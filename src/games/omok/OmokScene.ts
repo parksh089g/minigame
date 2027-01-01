@@ -9,11 +9,12 @@ import { otherSeat, type RoomView, type Seat } from '../../versus/protocol';
 import { shortName, withSubject } from '../../versus/text';
 import { PX, PX_CSS } from '../cloud-tower/art';
 import { drawSky, pxPanel } from '../cloud-tower/bits';
-import { chooseMove } from './bot';
-import { loadPrefs, playsBlack, savePrefs, type OmokPrefs } from './prefs';
+import { candidates, chooseMove } from './bot';
+import { loadPrefs, playsBlack, savePrefs, type OmokPrefs, type OmokRecord } from './prefs';
 import {
   BLACK,
   createGame,
+  forbiddenAt,
   isOver,
   LEVELS,
   matchScore,
@@ -21,17 +22,32 @@ import {
   placeStone,
   pointAt,
   replay,
+  RULE_SETS,
   SIZE,
   toMove,
   undoMoves,
   UNDO_LIMIT,
   WHITE,
+  winsAt,
   xOf,
   yOf,
   type OmokState,
   type Stone,
 } from './rules';
-import { COLOR_CHOICES, COLOR_NAME, FRIEND_TEXT, LEVEL_NAME, LEVEL_NOTE, OMOK_GAME_ID, OMOK_SCENE, RULE_LINES, TEXT } from './text';
+import {
+  COLOR_CHOICES,
+  COLOR_NAME,
+  FORBIDDEN_TEXT,
+  FRIEND_TEXT,
+  LEVEL_NAME,
+  LEVEL_NOTE,
+  OMOK_GAME_ID,
+  OMOK_SCENE,
+  REPLAY_TEXT,
+  RULE_LINES_BY,
+  RULE_NAME,
+  TEXT,
+} from './text';
 import { omokVersus, readOmokView, type OmokMove, type OmokView } from './versus';
 
 /** 씬을 열 때 넘기는 값. quick이면 준비 화면을 건너뛰고 지난 설정으로 바로 시작한다("다시 하기"). */
@@ -39,7 +55,7 @@ export interface OmokStart extends FriendsStart {
   quick?: boolean;
 }
 
-type Phase = 'lobby' | 'play' | 'over';
+type Phase = 'lobby' | 'play' | 'over' | 'replay';
 
 const MARGIN = 8;
 const WIDTH = GAME_WIDTH - MARGIN * 2;
@@ -92,6 +108,12 @@ export class OmokScene extends MiniGameScene {
   private notice: string | null = null;
   private noticeTimer: Phaser.Time.TimerEvent | null = null;
 
+  /** 다시 보기에서 보여 주는 수의 개수. 자동 점검이 들여다본다. */
+  replayStep = 0;
+  private replayRecord: OmokRecord | null = null;
+  private replayLabel: Phaser.GameObjects.Text | null = null;
+  private replayButtons: PixelButton[] = [];
+
   // ───────── 친구와 하기 ─────────
   /** 친구와 하기 화면. 자동 점검이 들여다본다. */
   friends!: FriendsKit<OmokView, OmokMove>;
@@ -118,6 +140,10 @@ export class OmokScene extends MiniGameScene {
     this.noticeTimer = null;
     this.frameBuilt = false;
     this.seenMoves = -1;
+    this.replayStep = 0;
+    this.replayRecord = null;
+    this.replayLabel = null;
+    this.replayButtons = [];
     drawSky(this, 2);
     this.friends = new FriendsKit<OmokView, OmokMove>(this, {
       game: 'omok',
@@ -186,8 +212,9 @@ export class OmokScene extends MiniGameScene {
 
     addText(this, MARGIN + 2, 84, TEXT.level, { size: 11, color: PX_CSS.text });
     const third = (WIDTH - 8) / 3;
+    const quarter = (WIDTH - 12) / 4;
     LEVELS.forEach((level, index) => {
-      this.toggle(MARGIN + index * (third + 4), 100, third, 28, LEVEL_NAME[level], this.prefs.level === level, () => {
+      this.toggle(MARGIN + index * (quarter + 4), 100, quarter, 28, LEVEL_NAME[level], this.prefs.level === level, () => {
         this.prefs = { ...this.prefs, level };
         savePrefs(this.prefs);
         redraw();
@@ -204,15 +231,38 @@ export class OmokScene extends MiniGameScene {
       });
     });
 
-    // 규칙 칸: 왼쪽에 작은 그림(다섯 개를 이은 줄), 오른쪽에 규칙 몇 줄
-    const top = 206;
+    addText(this, MARGIN + 2, 204, TEXT.rule, { size: 11, color: PX_CSS.text });
+    const half = (WIDTH - 4) / 2;
+    RULE_SETS.forEach((rule, index) => {
+      this.toggle(MARGIN + index * (half + 4), 220, half, 26, RULE_NAME[rule], this.prefs.rule === rule, () => {
+        this.prefs = { ...this.prefs, rule };
+        savePrefs(this.prefs);
+        redraw();
+      });
+    });
+
+    // 규칙 칸: 왼쪽에 작은 돌, 오른쪽에 고른 규칙의 몇 줄. 끝난 판이 있으면 오른쪽 위에 "다시 보기"
+    const top = 254;
     const bottom = height - 8 - 36 - 8;
+    const lines = RULE_LINES_BY[this.prefs.rule];
     pxPanel(this.add.graphics(), MARGIN, top, WIDTH, bottom - top, { depth: 2, radius: 6, fill: PX.navy });
     addText(this, MARGIN + 8, top + 6, TEXT.rules, { size: 11, color: PX_CSS.accent });
-    const rows = Math.max(1, Math.min(RULE_LINES.length, Math.floor((bottom - top - 30) / 16)));
+    const last = this.prefs.last;
+    if (last) {
+      new PixelButton(this, {
+        x: MARGIN + WIDTH - 6 - 64,
+        y: top + 4,
+        width: 64,
+        height: 20,
+        label: REPLAY_TEXT.open,
+        style: 'yellow',
+        onTap: () => this.openReplay(last),
+      });
+    }
+    const rows = Math.max(1, Math.min(lines.length, Math.floor((bottom - top - 30) / 16)));
     const rowHeight = Math.min(20, (bottom - top - 26) / rows);
     const g = this.add.graphics();
-    RULE_LINES.slice(0, rows).forEach((line, index) => {
+    lines.slice(0, rows).forEach((line, index) => {
       const y = top + 24 + index * rowHeight + 7;
       this.drawStone(g, MARGIN + 16, y, index % 2 === 0 ? BLACK : WHITE, 4);
       addText(this, MARGIN + 26, y, line, { size: 10, color: PX_CSS.text, originY: 0.5 });
@@ -240,7 +290,7 @@ export class OmokScene extends MiniGameScene {
     drawSky(this, 2);
     this.phase = 'play';
     this.playing = true;
-    this.state = createGame();
+    this.state = createGame(this.prefs.rule);
     this.mine = playsBlack(this.prefs) ? BLACK : WHITE;
     this.cursor = null;
     this.undos = 0;
@@ -273,10 +323,32 @@ export class OmokScene extends MiniGameScene {
     const L = this.layout;
     this.addPauseButton();
     addText(this, 40, 14, TEXT.title, { size: 14, color: PX_CSS.text, originY: 0.5 });
-    const sub = this.friends.match ? this.friends.scoreLine() : `${LEVEL_NAME[this.prefs.level]} · ${this.mine === BLACK ? '흑' : '백'}으로 둬요`;
+    const renju = this.prefs.rule === 'renju' ? ' · 렌주' : '';
+    const sub = this.friends.match ? this.friends.scoreLine() : `${LEVEL_NAME[this.prefs.level]}${renju} · ${this.mine === BLACK ? '흑' : '백'}으로 둬요`;
     this.subLabel = addText(this, 40, 29, sub, { size: 9, color: PX_CSS.sub, originY: 0.5 });
 
-    // 나무 판과 줄
+    this.drawBoard();
+    const left = MARGIN + PAD;
+    const top = L.boardTop + PAD;
+
+    // 판을 누르는 자리: 가장 가까운 점을 고른다.
+    const zone = this.add.zone(MARGIN, L.boardTop, BOARD, BOARD).setOrigin(0, 0).setInteractive({ useHandCursor: true });
+    zone.on(Phaser.Input.Events.GAMEOBJECT_POINTER_UP, (pointer: Phaser.Input.Pointer) => {
+      const x = Math.round((pointer.worldX - left) / GAP);
+      const y = Math.round((pointer.worldY - top) / GAP);
+      if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) return;
+      this.tapPoint(pointAt(x, y));
+    });
+
+    const panel = this.add.graphics();
+    pxPanel(panel, MARGIN, L.messageTop, WIDTH, 22, { fill: PX.navy, shadow: null, radius: 4 });
+    this.message = addText(this, GAME_WIDTH / 2, L.messageTop + 11, '', { size: 10, color: PX_CSS.text, originX: 0.5, originY: 0.5 });
+    this.drawPlayButtons();
+  }
+
+  /** 나무 판과 줄, 화점. 돌을 그릴 그림판(this.stones)도 만든다. */
+  private drawBoard(): void {
+    const L = this.layout;
     const board = this.add.graphics();
     board.fillStyle(PX.ink, 1).fillRect(MARGIN + 1, L.boardTop + 2, BOARD, BOARD);
     board.fillStyle(WOOD.deep, 1).fillRect(MARGIN, L.boardTop, BOARD, BOARD);
@@ -294,20 +366,11 @@ export class OmokScene extends MiniGameScene {
       board.fillRect(x - 1, y - 1, 3, 3);
     }
     this.stones = this.add.graphics();
+  }
 
-    // 판을 누르는 자리: 가장 가까운 점을 고른다.
-    const zone = this.add.zone(MARGIN, L.boardTop, BOARD, BOARD).setOrigin(0, 0).setInteractive({ useHandCursor: true });
-    zone.on(Phaser.Input.Events.GAMEOBJECT_POINTER_UP, (pointer: Phaser.Input.Pointer) => {
-      const x = Math.round((pointer.worldX - left) / GAP);
-      const y = Math.round((pointer.worldY - top) / GAP);
-      if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) return;
-      this.tapPoint(pointAt(x, y));
-    });
-
-    const panel = this.add.graphics();
-    pxPanel(panel, MARGIN, L.messageTop, WIDTH, 22, { fill: PX.navy, shadow: null, radius: 4 });
-    this.message = addText(this, GAME_WIDTH / 2, L.messageTop + 11, '', { size: 10, color: PX_CSS.text, originX: 0.5, originY: 0.5 });
-
+  /** 판 아래의 무르기와 두기 버튼 */
+  private drawPlayButtons(): void {
+    const L = this.layout;
     const vsBot = !this.friends.match;
     const undoWidth = vsBot ? 78 : 0;
     if (vsBot) {
@@ -399,6 +462,14 @@ export class OmokScene extends MiniGameScene {
       const { x, y } = this.spot(point);
       g.lineStyle(2, PX.yellow, 1).strokeCircle(x, y, STONE_R + 1);
     }
+    // 렌주에서 흑을 쥔 사람의 차례면 금수 자리에 빨간 X를 그린다.
+    if (this.phase === 'play' && state.rule === 'renju' && this.mine === BLACK && this.humanCanAct()) {
+      for (const point of this.forbiddenPoints(state)) {
+        const { x, y } = this.spot(point);
+        g.lineStyle(1.5, PX.red, 0.9);
+        g.lineBetween(x - 3, y - 3, x + 3, y + 3).lineBetween(x - 3, y + 3, x + 3, y - 3);
+      }
+    }
     if (this.cursor !== null && state.board[this.cursor] === 0 && this.humanCanAct()) {
       const { x, y } = this.spot(this.cursor);
       this.drawStone(g, x, y, this.mine, STONE_R, 0.55);
@@ -419,6 +490,12 @@ export class OmokScene extends MiniGameScene {
     }
     this.drawStrip();
     this.updateControls();
+  }
+
+  /** 흑이 지금 둘 수 없는 자리들(렌주). 금수는 흑 돌 가까이에만 생기므로 돌 둘레만 본다. */
+  forbiddenPoints(state: OmokState): number[] {
+    if (state.rule !== 'renju' || toMove(state) !== BLACK || state.moves.length < 4) return [];
+    return candidates(state.board).filter((point) => !winsAt(state.board, point, BLACK, state.rule) && forbiddenAt(state, point, BLACK) !== null);
   }
 
   /** 사람이 지금 돌을 놓을 수 있는지 */
@@ -479,6 +556,14 @@ export class OmokScene extends MiniGameScene {
       this.showNotice(TEXT.taken);
       return;
     }
+    const forbidden = winsAt(state.board, point, toMove(state), state.rule) ? null : forbiddenAt(state, point, toMove(state));
+    if (forbidden) {
+      sfx.deny();
+      this.cursor = null;
+      this.showNotice(FORBIDDEN_TEXT[forbidden]);
+      this.redraw();
+      return;
+    }
     if (this.cursor === point) {
       this.commit(point);
       return;
@@ -532,7 +617,7 @@ export class OmokScene extends MiniGameScene {
   private botTurn(): void {
     const state = this.state;
     if (!state || isOver(state) || this.phase !== 'play') return;
-    const point = chooseMove(state.board, other(this.mine), this.prefs.level);
+    const point = chooseMove(state.board, other(this.mine), this.prefs.level, Math.random, state.rule);
     placeStone(state, point);
     sfx.flip();
     this.busy = false;
@@ -561,7 +646,9 @@ export class OmokScene extends MiniGameScene {
     const result = state.winner === null ? 'draw' : state.winner === this.mine ? 'win' : 'lose';
     const won = result === 'win';
     const black = this.mine === BLACK;
-    this.prefs = { ...this.prefs, plays: this.prefs.plays + 1, wins: this.prefs.wins + (won ? 1 : 0), lastBlack: black };
+    const names: [string, string] = black ? [TEXT.me, LEVEL_NAME[this.prefs.level]] : [LEVEL_NAME[this.prefs.level], TEXT.me];
+    const last: OmokRecord = { moves: state.moves.slice(), rule: state.rule, names, mine: this.mine, level: this.prefs.level };
+    this.prefs = { ...this.prefs, plays: this.prefs.plays + 1, wins: this.prefs.wins + (won ? 1 : 0), lastBlack: black, last };
     savePrefs(this.prefs);
     if (won) sfx.fanfare();
     // 알림 판이 이긴 줄을 가리지 않게, 줄이 판의 위쪽에 있으면 아래쪽에, 아니면 위쪽에 띄운다.
@@ -583,13 +670,95 @@ export class OmokScene extends MiniGameScene {
     this.finishMiniGame(matchScore(result, this.prefs.level, myStones, this.undos), stats, 1600);
   }
 
+  // ───────── 지난 판 다시 보기 ─────────
+
+  /** 끝난 판을 처음부터 한 수씩 넘겨 보는 화면. 판은 건드리지 않고 보기만 한다. */
+  private openReplay(record: OmokRecord): void {
+    this.children.removeAll(true);
+    drawSky(this, 2);
+    this.phase = 'replay';
+    this.replayRecord = record;
+    this.replayStep = record.moves.length;
+    this.cursor = null;
+    this.layout = this.computeLayout();
+    const L = this.layout;
+    new PixelButton(this, { x: 8, y: 8, width: 26, height: 26, icon: 'icon-back', hitPadding: 6, onTap: () => this.scene.restart({} satisfies OmokStart) });
+    addText(this, 42, 14, REPLAY_TEXT.title, { size: 14, color: PX_CSS.text, originY: 0.5 });
+    const level = record.level ? ` · ${LEVEL_NAME[record.level]}` : '';
+    addText(this, 42, 29, `${RULE_NAME[record.rule]}${level}`, { size: 9, color: PX_CSS.sub, originY: 0.5 });
+    this.drawBoard();
+    const panel = this.add.graphics();
+    pxPanel(panel, MARGIN, L.messageTop, WIDTH, 22, { fill: PX.navy, shadow: null, radius: 4 });
+    this.message = addText(this, GAME_WIDTH / 2, L.messageTop + 11, '', { size: 10, color: PX_CSS.text, originX: 0.5, originY: 0.5 });
+    this.replayLabel = addText(this, GAME_WIDTH - MARGIN, 21, '', { size: 10, color: PX_CSS.accent, originX: 1, originY: 0.5 });
+    const quarter = (WIDTH - 12) / 4;
+    const steps: [string, () => number][] = [
+      [REPLAY_TEXT.first, () => 0],
+      [REPLAY_TEXT.prev, () => this.replayStep - 1],
+      [REPLAY_TEXT.next, () => this.replayStep + 1],
+      [REPLAY_TEXT.last, () => record.moves.length],
+    ];
+    this.replayButtons = steps.map(
+      ([label, to], index) =>
+        new PixelButton(this, {
+          x: MARGIN + index * (quarter + 4),
+          y: L.buttonTop,
+          width: quarter,
+          height: 34,
+          label,
+          style: index === 2 ? 'green' : 'neutral',
+          onTap: () => this.showReplayStep(to()),
+        }),
+    );
+    // 판의 왼쪽 반을 누르면 이전, 오른쪽 반을 누르면 다음 수로 넘긴다.
+    const zone = this.add.zone(MARGIN, L.boardTop, BOARD, BOARD).setOrigin(0, 0).setInteractive({ useHandCursor: true });
+    zone.on(Phaser.Input.Events.GAMEOBJECT_POINTER_UP, (pointer: Phaser.Input.Pointer) => {
+      this.showReplayStep(this.replayStep + (pointer.worldX < MARGIN + BOARD / 2 ? -1 : 1));
+    });
+    this.showReplayStep(this.replayStep);
+  }
+
+  /** 다시 보기에서 처음 count수까지 놓인 판을 보여 준다. */
+  showReplayStep(count: number): void {
+    const record = this.replayRecord;
+    if (!record || this.phase !== 'replay') return;
+    const step = Math.max(0, Math.min(record.moves.length, count));
+    if (step !== this.replayStep) sfx.click();
+    this.replayStep = step;
+    const state = replay(record.moves.slice(0, step), record.rule) ?? createGame(record.rule);
+    this.state = state;
+    const g = this.stones.clear();
+    state.moves.forEach((point, index) => {
+      const { x, y } = this.spot(point);
+      this.drawStone(g, x, y, index % 2 === 0 ? BLACK : WHITE, STONE_R);
+    });
+    const lastPoint = state.moves[state.moves.length - 1];
+    if (lastPoint !== undefined) {
+      const { x, y } = this.spot(lastPoint);
+      g.fillStyle(PX.red, 1).fillRect(x - 1.5, y - 1.5, 3, 3);
+    }
+    for (const point of state.line) {
+      const { x, y } = this.spot(point);
+      g.lineStyle(2, PX.yellow, 1).strokeCircle(x, y, STONE_R + 1);
+    }
+    this.replayLabel?.setText(REPLAY_TEXT.step(step, record.moves.length));
+    const [blackName, whiteName] = record.names;
+    let line: string = REPLAY_TEXT.start;
+    if (state.winner !== null) line = TEXT.fiveLine(withSubject(state.winner === BLACK ? blackName : whiteName));
+    else if (state.draw) line = TEXT.fullBoard;
+    else if (step > 0) line = REPLAY_TEXT.stoneAt(`${step % 2 === 1 ? '흑' : '백'} ${step % 2 === 1 ? blackName : whiteName}`, step);
+    this.message.setText(line);
+    this.replayButtons.forEach((button, index) => button.setEnabled(index < 2 ? step > 0 : step < record.moves.length));
+  }
+
   protected override retryData(): object {
     return { quick: true } satisfies OmokStart;
   }
 
   override onBackRequest(): void {
     if (this.friends.back()) return;
-    if (this.phase === 'lobby') fadeToScene(this, homeScene());
+    if (this.phase === 'replay') this.scene.restart({} satisfies OmokStart);
+    else if (this.phase === 'lobby') fadeToScene(this, homeScene());
     else this.pauseGame();
   }
 
@@ -636,8 +805,23 @@ export class OmokScene extends MiniGameScene {
       this.seenMoves = view.moves.length;
       this.cursor = null;
     }
-    if (room.status === 'over') this.phase = 'over';
+    if (room.status === 'over') {
+      this.phase = 'over';
+      this.saveFriendRecord(state);
+    }
     this.redraw();
+  }
+
+  /** 친구와 둔 판이 끝나면 다시 보기로 남긴다. */
+  private saveFriendRecord(state: OmokState): void {
+    if (state.moves.length === 0) return;
+    const saved = this.prefs.last;
+    if (saved && saved.level === null && saved.moves.length === state.moves.length && saved.moves.every((move, index) => move === state.moves[index])) return;
+    const black = this.nameOfStone(BLACK);
+    const white = this.nameOfStone(WHITE);
+    this.prefs = { ...loadPrefs() };
+    this.prefs.last = { moves: state.moves.slice(), rule: state.rule, names: [shortName(black, 7), shortName(white, 7)], mine: this.mine, level: null };
+    savePrefs(this.prefs);
   }
 
   /** 마지막 수가 이 화면의 돌인지 */

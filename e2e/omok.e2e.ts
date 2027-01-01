@@ -107,6 +107,75 @@ it('오목: 다섯을 이으면 이긴 판으로 결과 화면이 뜬다', async
   await page.waitForFunction(() => window.__pocketArcade?.scene.isActive('Result') ?? false, undefined, WAIT);
 });
 
+it('오목 렌주와 다시 보기: 흑의 금수 자리는 눌러도 놓이지 않고, 끝난 판을 한 수씩 넘겨 본다', async ({ page }) => {
+  await openApp(page);
+  await startScene(page, OMOK_SCENE);
+  await tapText(page, OMOK_SCENE, '고수');
+  await tapText(page, OMOK_SCENE, '렌주 · 흑 금수');
+  await tapText(page, OMOK_SCENE, '흑 · 먼저');
+  expect(await hiddenTexts(page, OMOK_SCENE), '렌주를 고른 준비 화면').toEqual([]);
+  await tapText(page, OMOK_SCENE, '컴퓨터와 시작');
+  await expect.poll(async () => (await look(page)).mine, WAIT).toBe(1);
+
+  // 흑 (5,5) (6,5)와 (7,7) (7,8): (7,5)에 두면 가로와 세로로 열린 셋이 함께 생긴다(삼삼).
+  await page.evaluate((key) => {
+    const scene = window.__pocketArcade?.scene.getScene(key) as unknown as SceneView & { redrawForTest?: () => void };
+    const state = scene.state!;
+    const black = [5 * 15 + 5, 5 * 15 + 6, 7 * 15 + 7, 8 * 15 + 7];
+    const white = [14 * 15 + 0, 14 * 15 + 3, 14 * 15 + 6, 14 * 15 + 9];
+    for (let i = 0; i < 4; i += 1) {
+      state.board[black[i]] = 1;
+      state.moves.push(black[i]);
+      state.board[white[i]] = 2;
+      state.moves.push(white[i]);
+    }
+  }, OMOK_SCENE);
+  const forbidden = await page.evaluate((key) => {
+    const scene = window.__pocketArcade?.scene.getScene(key) as unknown as { state: unknown; forbiddenPoints(state: unknown): number[] };
+    return scene.forbiddenPoints(scene.state);
+  }, OMOK_SCENE);
+  expect(forbidden).toContain(at(7, 5));
+  await tapPoint(page, at(7, 5));
+  await tapPoint(page, at(7, 5));
+  await page.waitForTimeout(300);
+  expect((await look(page)).moves).toHaveLength(8);
+  expect((await look(page)).cursor).toBeNull();
+
+  // 흑이 가로 넷을 만들고 다섯을 이어 이긴다: (3,5) (4,5) 다음 (7,5)는 이제 다섯이 되는 자리라 둘 수 있다.
+  await page.evaluate((key) => {
+    const scene = window.__pocketArcade?.scene.getScene(key) as unknown as SceneView;
+    const state = scene.state!;
+    for (const [b, w] of [
+      [5 * 15 + 3, 13 * 15 + 0],
+      [5 * 15 + 4, 13 * 15 + 3],
+    ]) {
+      state.board[b] = 1;
+      state.moves.push(b);
+      state.board[w] = 2;
+      state.moves.push(w);
+    }
+  }, OMOK_SCENE);
+  await tapPoint(page, at(7, 5));
+  await tapPoint(page, at(7, 5));
+  await expect.poll(async () => (await look(page)).winner, WAIT).toBe(1);
+  await page.waitForFunction(() => window.__pocketArcade?.scene.isActive('Result') ?? false, undefined, WAIT);
+
+  await startScene(page, OMOK_SCENE);
+  await tapText(page, OMOK_SCENE, '다시 보기');
+  const step = () =>
+    page.evaluate((key) => (window.__pocketArcade?.scene.getScene(key) as unknown as { replayStep: number }).replayStep, OMOK_SCENE);
+  await expect.poll(step, WAIT).toBe(13);
+  expect(await hiddenTexts(page, OMOK_SCENE), '다시 보기 화면').toEqual([]);
+  await tapText(page, OMOK_SCENE, '처음');
+  await expect.poll(step, WAIT).toBe(0);
+  await tapText(page, OMOK_SCENE, '다음');
+  await expect.poll(step, WAIT).toBe(1);
+  expect((await look(page)).moves).toHaveLength(1);
+  await tapText(page, OMOK_SCENE, '끝');
+  await expect.poll(step, WAIT).toBe(13);
+  expect((await look(page)).winner).toBe(1);
+});
+
 it('오목 한 폰으로: 판을 가리지 않고 번갈아 두고, 이긴 뒤 한 판 더는 흑백을 바꾼다', async ({ page }) => {
   await openApp(page);
   await startScene(page, OMOK_SCENE);

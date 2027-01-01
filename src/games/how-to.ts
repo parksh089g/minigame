@@ -238,7 +238,7 @@ export const HOW_TO: Readonly<Record<string, readonly string[]>> = {
     '점을 누르고 한 번 더 누르면 돌을 놓아요',
     '상대가 넷을 이으면 바로 끝을 막아요',
     '무르기는 한 판에 세 번까지 돼요',
-    '판이 가득 차면 비겨요',
+    '렌주 규칙에서는 흑의 금수에 X가 떠요',
   ],
   'dragon-flock': [
     '좌우로 끌어서 날아요. 쏘기는 저절로 해요',
