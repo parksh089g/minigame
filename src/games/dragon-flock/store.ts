@@ -5,6 +5,7 @@
  */
 import { createStore, get, set, type UseStore } from 'idb-keyval';
 import { registerSavePart } from '../../core/bundle';
+import { createRequests, fulfill, normalizeRequests, type RequestRecord } from './requests';
 import { DRAGON_GAME_ID, ENDLESS_OPEN, NEST_MAX, NEST_MORE, NEST_MORE_FROST, NESTS, NO_NESTS, homeCost, nestCost, REGION_SIZE, STAGES, type Nest } from './data';
 
 export interface DragonMeta {
@@ -22,6 +23,8 @@ export interface DragonMeta {
   seen: number;
   /** 오늘의 비행 기록: 기록이 있는 날(daily.ts의 dayIndexOf, 없으면 0), 그날 가장 멀리 난 거리(m), 그날 난 판 수 */
   daily: DailyRecord;
+  /** 주민의 부탁: 그날의 부탁과 들어준 것(requests.ts) */
+  requests: RequestRecord;
 }
 
 export interface DailyRecord {
@@ -31,7 +34,7 @@ export interface DailyRecord {
 }
 
 export function createMeta(): DragonMeta {
-  return { stars: STAGES.map(() => 0), candy: 0, nests: { ...NO_NESTS }, endless: 0, homes: STAGES.map(() => 0), seen: 0, daily: { day: 0, best: 0, plays: 0 } };
+  return { stars: STAGES.map(() => 0), candy: 0, nests: { ...NO_NESTS }, endless: 0, homes: STAGES.map(() => 0), seen: 0, daily: { day: 0, best: 0, plays: 0 }, requests: createRequests() };
 }
 
 const countOf = (value: unknown, most: number): number =>
@@ -41,7 +44,7 @@ const countOf = (value: unknown, most: number): number =>
 export function normalizeMeta(raw: unknown): DragonMeta {
   const meta = createMeta();
   if (typeof raw !== 'object' || raw === null) return meta;
-  const from = raw as { stars?: unknown; candy?: unknown; nests?: unknown; endless?: unknown; homes?: unknown; seen?: unknown; daily?: unknown };
+  const from = raw as { stars?: unknown; candy?: unknown; nests?: unknown; endless?: unknown; homes?: unknown; seen?: unknown; daily?: unknown; requests?: unknown };
   if (Array.isArray(from.stars)) {
     for (let i = 0; i < meta.stars.length; i += 1) {
       const value = countOf(from.stars[i], 3);
@@ -63,12 +66,20 @@ export function normalizeMeta(raw: unknown): DragonMeta {
     const day = countOf(daily.day, 999_999);
     if (day > 0) meta.daily = { day, best: countOf(daily.best, 999_999), plays: countOf(daily.plays, 999_999) };
   }
+  meta.requests = normalizeRequests(from.requests);
   return meta;
 }
 
 /** 그날(day)의 오늘의 비행 기록. 다른 날의 기록이면 빈 기록이다. */
 export function dailyOn(meta: DragonMeta, day: number): DailyRecord {
   return meta.daily.day === day ? meta.daily : { day, best: 0, plays: 0 };
+}
+
+/** 그날(day) 주민(resident)의 부탁을 들어준다. 들어줄 수 없으면 그대로이고 coins는 0이다. */
+export function helpResident(meta: DragonMeta, day: number, resident: number): { meta: DragonMeta; coins: number; all: boolean } {
+  const result = fulfill(meta.requests, meta.homes, meta.candy, day, resident);
+  if (!result) return { meta, coins: 0, all: false };
+  return { meta: { ...meta, candy: result.candy, requests: result.record }, coins: result.coins, all: result.all };
 }
 
 /** 오늘의 비행 한 판을 그날(day)의 기록에 보탠다. */

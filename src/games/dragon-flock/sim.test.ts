@@ -10,6 +10,7 @@ import {
   createMeta,
   endlessOpen,
   fixHome,
+  helpResident,
   nestMax,
   normalizeMeta,
   openStage,
@@ -19,6 +20,7 @@ import {
   withStars,
 } from './store';
 import { botTarget } from './bot';
+import { canHelp, createRequests, normalizeRequests, pickResidents, REQUEST, requestsOn } from './requests';
 
 const stages = STAGES.map((_, i) => i + 1);
 
@@ -535,5 +537,55 @@ describe('저장', () => {
     expect(normalizeMeta({ stars: 'x' })).toEqual(createMeta());
     expect(normalizeMeta({ stars: [9, 1.5, 0, 3] }).stars.slice(0, 4)).toEqual([3, 1, 0, 0]);
     expect(normalizeMeta({ stars: [Number.NaN, 2] })).toEqual(createMeta());
+  });
+});
+
+describe('주민의 부탁', () => {
+  const homes = (count: number): number[] => STAGES.map((_, i) => (i < count ? 1 : 0));
+
+  it('날마다 돌아온 주민 가운데 셋이 부탁하고, 같은 날에는 늘 같다', () => {
+    const list = requestsOn(createRequests(), homes(10), 500);
+    expect(list).toHaveLength(REQUEST.perDay);
+    expect(new Set(list.map((item) => item.resident)).size).toBe(REQUEST.perDay);
+    expect(list.every((item) => item.resident < 10 && !item.done && item.candy >= 30)).toBe(true);
+    expect(requestsOn(createRequests(), homes(10), 500)).toEqual(list);
+    const days = new Set([500, 501, 502, 503, 504].map((day) => JSON.stringify(pickResidents(homes(10), day))));
+    expect(days.size).toBeGreaterThan(1);
+    expect(requestsOn(createRequests(), homes(0), 500)).toEqual([]);
+    expect(requestsOn(createRequests(), homes(2), 500)).toHaveLength(2);
+  });
+
+  it('들어주면 별사탕을 내고 코인을 받고, 다 들어주면 덤을 받는다. 같은 부탁은 두 번 들어줄 수 없다', () => {
+    const day = 700;
+    let meta = { ...createMeta(), stars: STAGES.map(() => 1), homes: homes(24), candy: 1000 };
+    const list = requestsOn(meta.requests, meta.homes, day);
+    let coins = 0;
+    list.forEach((ask, index) => {
+      const result = helpResident(meta, day, ask.resident);
+      expect(result.meta.candy).toBe(meta.candy - ask.candy);
+      expect(result.coins).toBe(REQUEST.coins + (index === list.length - 1 ? REQUEST.bonus : 0));
+      expect(result.all).toBe(index === list.length - 1);
+      meta = result.meta;
+      coins += result.coins;
+      expect(helpResident(meta, day, ask.resident).coins).toBe(0);
+    });
+    expect(coins).toBe(REQUEST.coins * REQUEST.perDay + REQUEST.bonus);
+    expect(canHelp(meta.requests, meta.homes, meta.candy, day)).toBe(false);
+    // 다음 날에는 새 부탁이 온다.
+    expect(canHelp(meta.requests, meta.homes, meta.candy, day + 1)).toBe(true);
+    expect(normalizeMeta(JSON.parse(JSON.stringify(meta))).requests).toEqual(meta.requests);
+  });
+
+  it('별사탕이 모자라면 들어줄 수 없고, 그날 주민이 늘어도 그날의 부탁은 바뀌지 않는다', () => {
+    const day = 900;
+    const poor = { ...createMeta(), stars: STAGES.map(() => 1), homes: homes(3), candy: 10 };
+    const ask = requestsOn(poor.requests, poor.homes, day)[0];
+    expect(helpResident(poor, day, ask.resident).coins).toBe(0);
+    const rich = helpResident({ ...poor, candy: 500 }, day, ask.resident).meta;
+    const before = requestsOn(rich.requests, rich.homes, day).map((item) => item.resident);
+    const more = { ...rich, homes: homes(24) };
+    expect(requestsOn(more.requests, more.homes, day).map((item) => item.resident)).toEqual(before);
+    expect(normalizeRequests({ day: 900, residents: [1, 1, 99, -1, 2], done: [2, 5] })).toEqual({ day: 900, residents: [1, 2], done: [2] });
+    expect(normalizeRequests('x')).toEqual(createRequests());
   });
 });

@@ -51,6 +51,7 @@ import { buildIsle, firstRegion, isleLayout } from './isle';
 import { canBuy, dailyOn, dragonStore, endlessOpen, openStage, residentsOf, villageReady, withDaily, withStars } from './store';
 import { boardDayOf, DAILY_TEXT, dayIndexOf } from './daily';
 import { buildDailyPage } from './daily-page';
+import { buildRequests } from './requests-page';
 import { noteDayScore, syncScores } from '../../online/online';
 import { AWAY, QUALITY, QualityWatch } from './quality';
 import type { View3d } from './view3d';
@@ -66,11 +67,13 @@ export interface DragonStart {
   village?: boolean | 'nests';
   /** 오늘의 비행 쪽을 바로 연다(오늘의 비행을 마친 뒤의 "다시 하기"). */
   daily?: boolean;
+  /** 주민의 부탁을 바로 연다(허브 카드의 "주민의 부탁"). */
+  requests?: boolean;
 }
 
 type RunMode = 'stage' | 'endless' | 'daily';
 
-type Phase = 'loading' | 'broken' | 'lobby' | 'isle' | 'village' | 'daily' | 'run' | 'over';
+type Phase = 'loading' | 'broken' | 'lobby' | 'isle' | 'village' | 'daily' | 'requests' | 'run' | 'over';
 
 const TEXTURE_KEY = 'dragon-flock-view';
 const STEP = 1 / 60;
@@ -178,6 +181,7 @@ export class DragonFlockScene extends MiniGameScene {
         if (data.village === 'nests') this.openVillage();
         else if (data.village) this.openIsle();
         else if (data.daily && endlessOpen(dragonStore.data)) this.openDaily();
+        else if (data.requests) this.openRequests();
         else {
           this.openLobby();
           if (data.go) this.startRun();
@@ -298,7 +302,7 @@ export class DragonFlockScene extends MiniGameScene {
         onTap: () => this.startRun(),
       }).setDepth(DEPTH.hud),
     );
-    buildIsle(this, view.isle(region), region, DEPTH.hud, keep, draw);
+    buildIsle(this, view.isle(region), region, DEPTH.hud, keep, draw, () => this.openRequests());
     this.addRegionArrows(keep, 40, (next) => this.openIsle(next));
   }
 
@@ -330,6 +334,20 @@ export class DragonFlockScene extends MiniGameScene {
     const first = region * REGION_SIZE + 1;
     if (open >= first) this.stage = Math.min(open, first + REGION_SIZE - 1);
     this.openLobby();
+  }
+
+  /** 주민의 부탁. 하늘섬에서 연다. */
+  private openRequests(): void {
+    this.clearLobby();
+    this.phase = 'requests';
+    this.view?.reset(this.region * REGION_SIZE + 1);
+    const keep = <T extends { destroy(): void }>(item: T): T => {
+      this.lobby.push(item);
+      return item;
+    };
+    keep(this.addBackButton(() => this.openIsle(this.region)));
+    const refresh = this.addCandyCount(keep);
+    buildRequests(this, DEPTH.hud, keep, dayIndexOf(new Date()), refresh);
   }
 
   /** 용 마을. 준비 화면의 하늘은 그대로 두고 위의 것만 바꾼다. */
@@ -508,6 +526,7 @@ export class DragonFlockScene extends MiniGameScene {
   override onBackRequest(): void {
     if (this.phase === 'run') this.pauseGame();
     else if (this.phase === 'daily') this.openLobby();
+    else if (this.phase === 'requests') this.openIsle(this.region);
     else if (this.phase === 'village') this.openIsle();
     else if (this.phase === 'isle') this.openLobby();
     else if (this.phase !== 'over') fadeToScene(this, homeScene());
@@ -694,7 +713,7 @@ export class DragonFlockScene extends MiniGameScene {
       this.showView();
       return;
     }
-    if (this.phase === 'lobby' || this.phase === 'village' || this.phase === 'daily') {
+    if (this.phase === 'lobby' || this.phase === 'village' || this.phase === 'daily' || this.phase === 'requests') {
       this.lobbyTime += dt;
       view.renderLobby(this.lobbyTime, this.phase === 'lobby' && regionOf(this.stage) !== this.region ? this.region * REGION_SIZE + 1 : this.stage);
       this.showView();

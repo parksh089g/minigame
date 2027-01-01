@@ -113,8 +113,9 @@ it('아기 용 비행대: 둘째 지역까지 깬 저장이면 노을 화산과 
   await expect.poll(() => textPoint(page, DRAGON_SCENE, '고치기 280'), { ...WAIT, message: '되살아난 열아홉째 섬' }).not.toBeNull();
   await tapText(page, DRAGON_SCENE, '고치기 280');
   await expect.poll(() => textPoint(page, DRAGON_SCENE, '홍학 분홍'), { ...WAIT, message: '돌아온 주민' }).not.toBeNull();
+  // 돌아왔다는 알림이 걷힌 뒤에 본다.
+  await page.waitForTimeout(1900);
   expect(await hiddenTexts(page, DRAGON_SCENE), '노을 화산의 하늘섬').toEqual([]);
-  await page.waitForTimeout(1500);
   await shot(page, 'ember-isle');
 
   await tapText(page, DRAGON_SCENE, '용 마을');
@@ -160,4 +161,30 @@ it('아기 용 비행대: 노을 화산의 마지막 대장 용암 거북', asyn
   await page.waitForTimeout(4600);
   expect(await textPoint(page, DRAGON_SCENE, '용암 거북'), '대장의 이름').not.toBeNull();
   await shot(page, 'ember-king');
+});
+
+it('아기 용 비행대: 하늘섬에서 주민의 부탁을 열고 들어준다', async ({ page }) => {
+  await openApp(page);
+  await writeSave(page, { stars: stars(12), candy: 500, nests: { rock: 7, fire: 7, bolt: 7, hatch: 7, candy: 7 }, homes: Array<number>(12).fill(1), seen: 12 });
+  await openApp(page);
+  await startScene(page, DRAGON_SCENE, { village: true });
+  await expect.poll(() => phaseOf(page), WAIT).toBe('isle');
+  await expect.poll(() => textPoint(page, DRAGON_SCENE, '주민의 부탁 0/3'), WAIT).not.toBeNull();
+  await page.waitForTimeout(600);
+  await shot(page, 'isle-requests');
+  await tapText(page, DRAGON_SCENE, '주민의 부탁 0/3');
+  await expect.poll(() => phaseOf(page), WAIT).toBe('requests');
+  await page.waitForTimeout(300);
+  expect(await hiddenTexts(page, DRAGON_SCENE), '주민의 부탁').toEqual([]);
+  await shot(page, 'requests');
+  const give = await page.evaluate((key) => {
+    const found = window.__pocketArcade?.scene.getScene(key).children.list.find((item) => item.type === 'Text' && /^주기 \d+$/.test((item as Phaser.GameObjects.Text).text));
+    return found ? (found as Phaser.GameObjects.Text).text : null;
+  }, DRAGON_SCENE);
+  expect(give, '주기 버튼').not.toBeNull();
+  await tapText(page, DRAGON_SCENE, give ?? '');
+  await expect.poll(() => textPoint(page, DRAGON_SCENE, '고마워요!'), WAIT).not.toBeNull();
+  await page.waitForTimeout(300);
+  await shot(page, 'requests-done');
+  await expect.poll(() => textPoint(page, DRAGON_SCENE, '별사탕 창고'), { timeout: 1000 }).toBeNull();
 });
