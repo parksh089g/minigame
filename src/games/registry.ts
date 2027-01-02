@@ -371,7 +371,7 @@ export const GAMES: readonly MiniGameInfo[] = [
     title: '오목',
     icon: 'icon-omok',
     sceneKey: OMOK_SCENE,
-    // 컴퓨터를 이기면 실력에 따라 100~300점에 빨리 이긴 만큼 더한다. 지면 0점, 비기면 절반이다.
+    // 컴퓨터를 이기면 실력에 따라 100~450점에 빨리 이긴 만큼 더한다. 지면 0점, 비기면 절반이다.
     coinsFor: (score) => Math.floor(score / 50),
     // 승패로 끝나는 게임이라 목표 점수를 정하기 어려워 오늘의 도전에는 넣지 않는다.
     dailyTargets: [],
@@ -436,19 +436,39 @@ export const GAMES: readonly MiniGameInfo[] = [
     recordLabel: towerRecord,
     // 판이 끝나도 구름 조각과 강화가 남고, 한 판이 길어서 꾸준히 하는 게임 쪽에 둔다.
     steady: '카드로 싸우며 탑을 올라요',
+    // 한 판이 길어서 등불지기처럼 몇 판만 묻는다. 일찍 떨어진 판도 한 판으로 센다.
+    bigMission: {
+      title: (goal) => `구름 탑 모험 ${goal}판`,
+      description: '이번 주의 큰 게임이에요',
+      tiers: [
+        [2, 50],
+        [3, 55],
+        [4, 60],
+      ],
+    },
   },
   {
     id: DRAGON_GAME_ID,
     title: '아기 용 비행대',
     icon: 'icon-dragon',
     sceneKey: DRAGON_SCENE,
-    // 점수는 깬 단계마다 100점이라, 한 단계에 5코인쯤이다.
+    // 점수는 깬 단계마다 100점이다. 실제로 받는 코인은 판마다 씬이 센다(처음 깬 단계는 단계마다 5, 다시 깨면 5~10. sim.ts의 coinsOf).
     coinsFor: (score) => Math.floor(score / 20),
     // 깬 단계가 쌓이는 게임이라 오늘의 도전에는 넣지 않는다.
     dailyTargets: [],
     genre: 'action',
     recordLabel: (best) => `${Math.floor(best / 100)}단계`,
     steady: '용을 모아 하늘길을 날아요',
+    // 한 단계가 2분쯤이라 큰 게임 가운데 판 수를 가장 많이 묻는다. 끝없는 비행도 한 판으로 센다.
+    bigMission: {
+      title: (goal) => `아기 용 비행대 ${goal}판`,
+      description: '끝없는 비행도 한 판으로 세요',
+      tiers: [
+        [6, 50],
+        [8, 55],
+        [10, 60],
+      ],
+    },
   },
   {
     id: COMPANY_GAME_ID,
@@ -484,6 +504,16 @@ export const GAMES: readonly MiniGameInfo[] = [
     // 평판의 천 자리가 등대 레벨이다.
     recordLabel: (best) => `등대 ${Math.floor(best / 1000)}레벨`,
     steady: '섬마을을 가꾸고 안개를 걷어요',
+    // 공사 하나가 끝날 때마다 한 판이다. 공사는 기다리는 시간이 있어서 새싹 컴퍼니의 출시처럼 한 자리 수만 묻는다.
+    bigMission: {
+      title: (goal) => `등대마을 공사 ${goal}번`,
+      description: '공사가 끝날 때마다 세요',
+      tiers: [
+        [4, 50],
+        [6, 55],
+        [8, 60],
+      ],
+    },
   },
 ];
 

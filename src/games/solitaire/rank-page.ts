@@ -32,8 +32,11 @@ type View =
   | { kind: 'failed'; reason: ApiFailure }
   | { kind: 'ready'; board: RankBoard };
 
-/** today는 이 기기가 보는 오늘(daily.ts의 dayIndexOf)이다. 서버가 보는 오늘과 다르면 서버의 것을 따른다. */
-export function addRankPage(scene: Phaser.Scene, today: number, height: number): void {
+/**
+ * today는 이 기기가 보는 오늘(daily.ts의 dayIndexOf)이다. 서버가 보는 오늘과 다르면 서버의 것을 따른다.
+ * 다른 게임(구름 탑 모험의 오늘의 탑)도 gameId와 그날의 판을 부르는 이름(runName)을 넘겨 같은 쪽을 쓴다.
+ */
+export function addRankPage(scene: Phaser.Scene, today: number, height: number, gameId: string = SOLITAIRE_GAME_ID, runName = '오늘의 판'): void {
   const footTop = height - FOOT.bottom - FOOT.button - FOOT.gap - FOOT.status;
   const cardHeight = footTop - 8 - LIST.top;
   const listTop = LIST.top + LIST.pad + LIST.note;
@@ -163,7 +166,7 @@ export function addRankPage(scene: Phaser.Scene, today: number, height: number):
    * 올리지 못한 기록은 세이브에 남아 있다가, 다음에 판을 마치거나 이 쪽을 열 때 다시 올라간다.
    */
   const waitingNote = (): string | null => {
-    if (sendFailure === null || !isWaitingToSendDay(store.data.online, SOLITAIRE_GAME_ID, today)) return null;
+    if (sendFailure === null || !isWaitingToSendDay(store.data.online, gameId, today)) return null;
     return sendFailure === 'slow' ? '기록은 잠시 뒤에 올라가요' : '기록을 아직 올리지 못했어요';
   };
 
@@ -186,7 +189,7 @@ export function addRankPage(scene: Phaser.Scene, today: number, height: number):
     footObjects.push(panel);
     if (!joined) {
       footObjects.push(
-        addText(scene, GAME_WIDTH / 2, middle, '닉네임을 정하면 오늘의 판 기록이\n랭킹에 올라가요.', {
+        addText(scene, GAME_WIDTH / 2, middle, `닉네임을 정하면 ${runName} 기록이\n랭킹에 올라가요.`, {
           size: FONT_SIZE.small,
           color: CSS.silver,
           align: 'center',
@@ -199,7 +202,7 @@ export function addRankPage(scene: Phaser.Scene, today: number, height: number):
       const waiting = view.kind === 'ready' ? waitingNote() : null;
       // 순위는 올라가 있는 기록의 것이다. 새 기록을 올리지 못했으면 순위 대신 그 사정을 알린다.
       const rank = me && waiting === null ? `${rankLabel(me.rank)} · ${me.score}점` : null;
-      const status = view.kind !== 'ready' ? '' : (rank ?? waiting ?? '오늘의 판을 마치면 올라가요');
+      const status = view.kind !== 'ready' ? '' : (rank ?? waiting ?? `${runName}을 마치면 올라가요`);
       const name = addText(scene, MARGIN + 10, middle, online.name, { color: CSS.yellow, bold: true, originY: 0.5 });
       const note = addText(scene, RIGHT - 10, middle, status, {
         size: rank ? FONT_SIZE.normal : FONT_SIZE.small,
@@ -236,7 +239,7 @@ export function addRankPage(scene: Phaser.Scene, today: number, height: number):
       sendFailure = outcome.status === 'failed' ? outcome.reason : null;
     }
     if (!alive || mine !== request) return;
-    const result = await loadDayBoard(SOLITAIRE_GAME_ID);
+    const result = await loadDayBoard(gameId);
     if (!alive || mine !== request) return;
     show(result.ok ? { kind: 'ready', board: result.data } : { kind: 'failed', reason: result.reason });
   }

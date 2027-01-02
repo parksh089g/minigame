@@ -10,8 +10,8 @@ import { sfx } from '../../core/sfx';
 import { store } from '../../core/store';
 import { holdToasts } from '../../core/toast';
 import { addTapZone, addText, drawPanel, fadeIn, fadeToScene, PixelButton } from '../../core/ui';
-import { syncScores } from '../../online/online';
-import { MAX_SCORE, rankDayOf } from '../../online/protocol';
+import { noteWeekScore, syncScores } from '../../online/online';
+import { MAX_SCORE, rankDayOf, rankDayStart } from '../../online/protocol';
 import { showBanner } from '../../scenes/GameHud';
 import { announceLastWeek } from '../../scenes/weekly-settle';
 import { thisWeek } from '../registry';
@@ -20,6 +20,8 @@ import {
   BUILDING_SIZE,
   buildingTexture,
   crateTexture,
+  DECOR_SIZE,
+  decorTexture,
   duskTexture,
   FOLK_KINDS,
   fogTexture,
@@ -46,6 +48,7 @@ import {
   BUILD_COINS,
   BUILDING,
   CRATE,
+  DECORS,
   FOG_GAME_ID,
   FOG_SCENE,
   LAMP,
@@ -54,6 +57,7 @@ import {
   RESOURCES,
   WEATHER,
   type BuildingId,
+  type DecorId,
   type Resource,
 } from './data';
 import { BATTLE_SONG, HARBOR_SONG } from './music';
@@ -133,6 +137,16 @@ const BUTTONS: readonly { label: string; kind: 'people' | 'lamp' | 'quests' | 'd
 const WIDE = { other: 40, collect: 48 } as const;
 
 const DEPTH = { ground: 1, town: 5, dusk: 10, glow: 11, fog: 12, sign: 14, hud: 30, fx: 40, guide: 50, panel: 60, guidePanel: 65, voyage: 70, banner: 80 } as const;
+
+/** 꾸밈이 놓이는 자리. 섬의 것은 등대 양옆의 빈 풀밭(side, 줄 사이에서의 높이), 바다의 것은 아래쪽 두 귀퉁이다. */
+const DECOR_SPOTS: Readonly<Record<DecorId, { side: -1 | 1; row: number } | { sea: number; drop: number }>> = {
+  flowers: { side: -1, row: 0.84 },
+  lamps: { side: 1, row: 0.84 },
+  seat: { side: 1, row: 0.34 },
+  fountain: { side: -1, row: 0.34 },
+  whale: { sea: 22, drop: 12 },
+  boat: { sea: W - 23, drop: 10 },
+};
 
 /** 섬을 걸어 다니는 주민은 많아도 이만큼만 그린다. */
 const MOST_FOLK = 9;
@@ -220,6 +234,9 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
   private seaTop = 0;
   private views: PlotView[] = [];
   private folk: Folk[] = [];
+  private decor: Partial<Record<DecorId, Image>> = {};
+  /** 마지막으로 랭킹에 적어 둔 이번 주 활약 */
+  private noted = '';
   private crates: CrateView[] = [];
   private crateIn = 0;
   private dusk: Image | null = null;
@@ -261,6 +278,8 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     this.notice = null;
     this.views = [];
     this.folk = [];
+    this.decor = {};
+    this.noted = '';
     this.crates = [];
     this.beams = [];
     this.haze = [];
@@ -281,9 +300,9 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
         dawnSeen: () => {
           this.dawns.shift();
         },
-        defend: () => {
+        defend: (again) => {
           this.panels.close();
-          this.voyage.defend();
+          this.voyage.defend(again);
         },
         settled: (report) => {
           this.panels.close();
@@ -466,7 +485,10 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
   private passNights(): void {
     const reports = settleNights(this.state, Date.now());
     this.dawns.push(...reports);
-    if (reports.length > 0) this.save();
+    if (reports.length > 0) {
+      this.noteDeeds();
+      this.save();
+    }
     if (this.dawns.length > 0 && !this.panels.kind && !this.voyage.kind) this.panels.open('dawn');
   }
 
@@ -736,6 +758,37 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
     view.bubbleFace?.setTint(pile >= pileCap(this.state, resource) ? 0xffb0a0 : 0xffffff);
   }
 
+  /** 놓은 꾸밈을 섬과 바다에 세운다. 누르면 꾸미기 창이 열린다. */
+  private syncDecor(): void {
+    const { cx, cy, ry } = this.layout;
+    for (const id of DECORS) {
+      if (this.decor[id] || !this.state.decor.includes(id)) continue;
+      const spot = DECOR_SPOTS[id];
+      const sea = 'sea' in spot;
+      const x = sea ? spot.sea : cx + spot.side * 31;
+      const y = sea ? cy + ry + spot.drop : cy + ROW_MIDDLE - spot.row * ry * ROW_GAP;
+      const image = this.add.image(x, y, decorTexture(this, id)).setOrigin(0.5, standing(DECOR_SIZE)).setDepth(sea ? DEPTH.ground + 2 : this.footDepth(y));
+      if (!sea) image.setScale(image.scale * Math.min(1, 0.55 + ry / 340));
+      addTapZone(this, x - 14, y - 26, 28, 32, () => undefined, () => {
+        if (!this.built) return;
+        sfx.click();
+        this.panels.open('decor');
+      }).setDepth(DEPTH.sign - 1);
+      this.decor[id] = image;
+      if (!this.calm && !sea) this.tweens.add({ targets: image, scaleY: { from: image.scaleY * 0.6, to: image.scaleY }, duration: 320, ease: 'Back.Out' });
+    }
+  }
+
+  /** 이번 주 활약이 달라졌으면 주간 랭킹에 올릴 기록으로 적어 둔다. */
+  private noteDeeds(): void {
+    const { week, points } = this.state.deeds;
+    const key = `${week}:${points}`;
+    if (key === this.noted) return;
+    const first = this.noted === '';
+    this.noted = key;
+    if (points > 0 && noteWeekScore(FOG_GAME_ID, points, rankDayStart(week)) && !first) void syncScores();
+  }
+
   /** 빛이 닿는 넓이. 등대가 자라고 빛이 셀수록 넓다. */
   private syncLight(): void {
     const { state, layout } = this;
@@ -984,7 +1037,7 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
       const { target } = harborGoal(this.state, Date.now());
       if (!target) return;
       sfx.click();
-      if (target === 'map') this.voyage.open('map');
+      if (target === 'map' || target === 'heroes') this.voyage.open(target);
       else this.panels.open(target);
     }).setDepth(DEPTH.hud);
 
@@ -1043,6 +1096,7 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
   private syncAll(): void {
     for (const view of this.views) this.syncPlot(view);
     this.syncLight();
+    this.syncDecor();
     this.syncFolk();
     this.syncHud();
     this.panels.sync();
@@ -1116,6 +1170,7 @@ export class FogHarborScene extends Phaser.Scene implements BackAware, RefitAwar
   private changed(events: readonly VillageEvent[] = []): void {
     for (const event of events) this.onEvent(event);
     this.recordBuilt(events);
+    this.noteDeeds();
     this.save();
     this.syncAll();
   }

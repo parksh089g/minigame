@@ -96,10 +96,60 @@ export const BACKDROP_LOOKS: Record<string, BackdropLook> = {
       ['dot', 14, 58, 2.5, '#ffdfe8'],
     ],
   },
+  // 민트빛 하늘에 뜬 별
+  'backdrop-mintstar': {
+    size: 120,
+    base: '#effbf7',
+    marks: [
+      ['star', 28, 30, 10, '#d3f1e6'],
+      ['star', 90, 70, 8, '#dcf5ec'],
+      ['dot', 44, 94, 6, '#fff0d2'],
+      ['star', 100, 18, 5, '#d3f1e6'],
+      ['dot', 16, 70, 3, '#dcf5ec'],
+      ['dot', 70, 40, 2.5, '#fff0d2'],
+    ],
+  },
+  // 물든 가을 잎
+  'backdrop-autumn': {
+    size: 120,
+    base: '#fff6ea',
+    marks: [
+      ['leaf', 26, 28, 12, '#ffe2c4'],
+      ['leaf', 88, 54, 10, '#ffe9cf'],
+      ['leaf', 46, 92, 9, '#fde4d0'],
+      ['leaf', 102, 104, 7, '#ffe2c4'],
+      ['dot', 70, 18, 3.5, '#fde4d0'],
+      ['dot', 12, 64, 3, '#ffe9cf'],
+    ],
+  },
+  // 솜사탕 같은 분홍 구름
+  'backdrop-cotton': {
+    size: 120,
+    base: '#fdf2fb',
+    marks: [
+      ['cloud', 34, 30, 20, '#f8dff2'],
+      ['cloud', 86, 80, 22, '#ece4ff'],
+      ['dot', 98, 24, 4, '#f8dff2'],
+      ['dot', 22, 96, 5, '#ece4ff'],
+      ['dot', 60, 56, 2.5, '#f8dff2'],
+    ],
+  },
+  // 레몬빛 물방울
+  'backdrop-lemon': {
+    size: 120,
+    base: '#fffbe8',
+    marks: [
+      ['dot', 28, 26, 16, '#fff2c2'],
+      ['dot', 90, 66, 14, '#eef8df'],
+      ['dot', 40, 98, 10, '#fff2c2'],
+      ['dot', 100, 16, 5, '#eef8df'],
+      ['dot', 68, 106, 4, '#fff2c2'],
+    ],
+  },
 };
 
 /** 달리는 친구의 생김새. 그림은 art/vector.ts의 CHARACTERS에 있다. */
-export type CharacterKind = 'sprout' | 'drop' | 'chick' | 'ghost' | 'duck' | 'dog';
+export type CharacterKind = 'sprout' | 'drop' | 'chick' | 'ghost' | 'duck' | 'dog' | 'cat' | 'rabbit' | 'bear' | 'penguin';
 
 export interface RunnerLook {
   kind: CharacterKind;
@@ -117,6 +167,10 @@ export const RUNNER_LOOKS: Record<string, RunnerLook> = {
   'runner-chick': { kind: 'chick', body: '#ffe08a' },
   'runner-dog': { kind: 'dog', body: '#f6cfa3' },
   'runner-ghost': { kind: 'ghost', body: '#ffffff' },
+  'runner-cat': { kind: 'cat', body: '#ffd3b0' },
+  'runner-rabbit': { kind: 'rabbit', body: '#ffe6ee' },
+  'runner-bear': { kind: 'bear', body: '#d9ab80' },
+  'runner-penguin': { kind: 'penguin', body: '#7383bd' },
 };
 
 export const RUNNER_FRAMES = ['run1', 'run2', 'jump', 'hit'] as const;
@@ -132,7 +186,7 @@ export function mascotTexture(id: string, pose: 'idle' | 'cheer'): string {
   return `${id}-big-${pose}`;
 }
 
-export type CardMotif = 'diamond' | 'dots' | 'checks' | 'stripes';
+export type CardMotif = 'diamond' | 'dots' | 'checks' | 'stripes' | 'hearts' | 'stars';
 
 export interface CardBackLook {
   /** 카드 면의 색 */
@@ -151,6 +205,10 @@ export const CARD_BACK_LOOKS: Record<string, CardBackLook> = {
   'cardback-gold': { face: '#ffd772', lip: '#f2b93b', mark: '#ffe9a8', motif: 'stripes' },
   'cardback-lavender': { face: '#c9b8ff', lip: '#a892ee', mark: '#e2d8ff', motif: 'dots' },
   'cardback-peach': { face: '#ffc9a8', lip: '#f0a37c', mark: '#ffdfc9', motif: 'checks' },
+  'cardback-mint': { face: '#a8e6d8', lip: '#82cfbd', mark: '#d2f4ec', motif: 'stripes' },
+  'cardback-berry': { face: '#ffb3c8', lip: '#ee8fab', mark: '#ffdbe5', motif: 'hearts' },
+  'cardback-night': { face: '#a9b4e8', lip: '#8794d2', mark: '#dfe4ff', motif: 'stars' },
+  'cardback-cocoa': { face: '#dcb596', lip: '#c09374', mark: '#f0d9c6', motif: 'diamond' },
 };
 
 /** 상점에서 보여 주는 배경 조각의 텍스처 이름 */
@@ -231,5 +289,36 @@ export const ORB_LOOKS: Record<string, OrbLook> = {
     light: '#c8f1f6',
     ring: 0x5cc0d2,
     sparks: [0x7fd8e6, 0xc8f1f6, 0xffffff],
+  },
+  'orb-peach': {
+    base: '#ffbf9e',
+    shade: '#f29f7a',
+    light: '#ffe3d4',
+    mood: 'happy',
+    ring: 0xf29f7a,
+    sparks: [0xffbf9e, 0xffe3d4, 0xffffff],
+  },
+  'orb-mint': {
+    base: '#8fe0c0',
+    shade: '#5fc69f',
+    light: '#d2f7e8',
+    mood: 'sleepy',
+    ring: 0x5fc69f,
+    sparks: [0x8fe0c0, 0xd2f7e8, 0xffffff],
+  },
+  'orb-cotton': {
+    base: '#f7b8e0',
+    shade: '#e393c6',
+    light: '#fde0f2',
+    ring: 0xe393c6,
+    sparks: [0xf7b8e0, 0xfde0f2, 0xc9e8ff],
+  },
+  'orb-night': {
+    base: '#8ea4ec',
+    shade: '#6f86d6',
+    light: '#d0dbff',
+    mood: 'happy',
+    ring: 0x6f86d6,
+    sparks: [0x8ea4ec, 0xd0dbff, 0xffffff],
   },
 };

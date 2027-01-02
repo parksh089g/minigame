@@ -4,6 +4,7 @@ import { dayIndexOf as gardenDayOf } from '../games/garden-guard/daily';
 import { dayIndexOf as lanternDayOf } from '../games/lantern-keeper/daily';
 import { dayIndexOf as solitaireDayOf } from '../games/solitaire/daily';
 import { dayIndexOf as pyramidDayOf } from '../games/pyramid/daily';
+import { dayIndexOf as dragonDayOf } from '../games/dragon-flock/daily';
 import { GAMES } from '../games/registry';
 import {
   cleanCode,
@@ -18,6 +19,7 @@ import {
   formatCode,
   isDeviceId,
   hasDailyBoard,
+  hasOwnWeekScore,
   hasWeeklyBoard,
   isRankDay,
   isRankedGame,
@@ -210,12 +212,13 @@ describe('랭킹 주', () => {
     expect(rankWeekStart(start + RANK_WEEK_MS)).toBe(start + RANK_WEEK_MS);
   });
 
-  it('점수가 계속 쌓이는 게임(이어지는 성장 게임)에만 주간 랭킹이 없다', () => {
+  it('점수가 계속 쌓이는 게임(이어지는 성장 게임)은 이번 주 점수를 따로 셀 때만 주간 랭킹이 있다', () => {
     for (const game of GAMES.filter((entry) => isRankedGame(entry.id))) {
-      expect(hasWeeklyBoard(game.id), game.id).toBe(game.ongoing !== true);
+      expect(hasWeeklyBoard(game.id), game.id).toBe(game.ongoing !== true || hasOwnWeekScore(game.id));
     }
     expect(hasWeeklyBoard('stack-tower')).toBe(true);
     expect(hasWeeklyBoard('sprout-company')).toBe(false);
+    expect(hasWeeklyBoard('fog-harbor')).toBe(true);
     expect(hasWeeklyBoard('nope')).toBe(false);
     expect(hasWeeklyBoard(undefined)).toBe(false);
   });
@@ -265,8 +268,10 @@ describe('랭킹 날', () => {
     }
   });
 
-  it('오늘의 랭킹은 오늘의 판이 있는 게임(등불지기, 행운 슬롯, 텃밭 지키기, 솔리테어, 피라미드)에만 있다', () => {
-    expect([...DAILY_GAMES].sort()).toEqual(['candy-slot', 'garden-guard', 'lantern-keeper', 'pyramid', 'solitaire']);
+  it('오늘의 랭킹은 오늘의 판이 있는 게임(등불지기, 행운 슬롯, 텃밭 지키기, 솔리테어, 피라미드, 구름 탑 모험, 아기 용 비행대)에만 있다', () => {
+    expect([...DAILY_GAMES].sort()).toEqual(['candy-slot', 'cloud-tower', 'dragon-flock', 'garden-guard', 'lantern-keeper', 'pyramid', 'solitaire']);
+    expect(hasDailyBoard('dragon-flock')).toBe(true);
+    expect(hasDailyBoard('cloud-tower')).toBe(true);
     expect(hasDailyBoard('solitaire')).toBe(true);
     expect(hasDailyBoard('pyramid')).toBe(true);
     expect(hasDailyBoard('lantern-keeper')).toBe(true);
@@ -284,6 +289,9 @@ describe('랭킹 날', () => {
       'garden-guard': gardenDayOf,
       solitaire: solitaireDayOf,
       pyramid: pyramidDayOf,
+      'dragon-flock': dragonDayOf,
+      // 구름 탑 모험의 오늘의 탑은 솔리테어의 날(solitaire/daily.ts의 dayIndexOf)을 그대로 쓴다.
+      'cloud-tower': solitaireDayOf,
     };
     expect(Object.keys(gameDays).sort()).toEqual([...DAILY_GAMES].sort());
     const midnight = kst('2026-11-17T00:00:00');

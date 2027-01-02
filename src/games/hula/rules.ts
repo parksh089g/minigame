@@ -307,3 +307,52 @@ export function roundScore(result: RoundResult, level: Level): number {
   if (result.winner !== 'me') return 0;
   return Math.max(1, result.penalty) * LEVEL_FACTOR[level];
 }
+
+// ───────── 내기: 여러 판을 이어서 목표 점수까지 ─────────
+
+/** 내기의 목표 점수: 판마다 이긴 쪽이 그 판의 점수(진 쪽이 낸 점수)를 모으고, 먼저 이만큼 모으면 내기를 이긴다. */
+export const SERIES_TARGET = 100;
+/** 내기를 이기면 기록 점수에 더하는 덤(난이도를 곱하기 전) */
+export const SERIES_BONUS = 50;
+
+export interface Series {
+  /** 지금까지 모은 점수 */
+  me: number;
+  cpu: number;
+  /** 이번이 몇째 판인지(1부터) */
+  round: number;
+}
+
+export const newSeries = (): Series => ({ me: 0, cpu: 0, round: 1 });
+
+/** 끝난 판을 내기에 넣은 새 내기. 이긴 쪽이 그 판의 점수를 가져가고(적어도 1점), 비기면 점수 없이 다음 판이다. */
+export function addRound(series: Series, result: RoundResult): Series {
+  const next = { ...series, round: series.round + 1 };
+  if (result.winner !== null) next[result.winner] += Math.max(1, result.penalty);
+  return next;
+}
+
+/** 내기를 이긴 쪽. 아직 아무도 목표에 닿지 않았으면 null */
+export function seriesWinner(series: Series): Side | null {
+  if (series.me >= SERIES_TARGET) return 'me';
+  if (series.cpu >= SERIES_TARGET) return 'cpu';
+  return null;
+}
+
+/** 끝난 내기의 기록 점수: 내가 모은 점수(이겼으면 덤을 더해)에 난이도를 곱한다. */
+export function seriesScore(series: Series, level: Level): number {
+  const bonus = seriesWinner(series) === 'me' ? SERIES_BONUS : 0;
+  return (series.me + bonus) * LEVEL_FACTOR[level];
+}
+
+/** 저장하거나 넘겨받은 내기를 믿을 수 있는 모양으로. 맞지 않으면 null */
+export function readSeries(raw: unknown): Series | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Record<string, unknown>;
+  const count = (item: unknown): number | null => (typeof item === 'number' && Number.isInteger(item) && item >= 0 && item < 10_000 ? item : null);
+  const me = count(value.me);
+  const cpu = count(value.cpu);
+  const round = count(value.round);
+  if (me === null || cpu === null || round === null || round < 1) return null;
+  return { me, cpu, round };
+}

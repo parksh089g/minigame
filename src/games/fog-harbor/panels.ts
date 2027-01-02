@@ -1,5 +1,5 @@
 /**
- * 안개섬 등대마을의 겹쳐 뜨는 창: 건물, 주민, 등불, 의뢰, 연구, 짙은 안개 밤, 돌아왔을 때의 알림, 첫인사.
+ * 안개섬 등대마을의 겹쳐 뜨는 창: 건물, 주민, 등불, 의뢰, 교환소, 꾸미기, 연구, 짙은 안개 밤, 돌아왔을 때의 알림, 첫인사.
  * 마을을 고치는 일은 rules.ts의 함수로 하고, 고친 뒤에는 host.changed()로 화면에 알린다.
  */
 import Phaser from 'phaser';
@@ -8,17 +8,19 @@ import { vibrate } from '../../core/haptics';
 import { sfx } from '../../core/sfx';
 import { addTapZone, addText, drawPanel } from '../../core/ui';
 import { rankDayOf } from '../../online/protocol';
-import { buildingTexture, iconTexture, LIGHT_SIZE, lightTexture, standing, type FogIcon } from './art';
+import { buildingTexture, decorTexture, iconTexture, LIGHT_SIZE, lightTexture, standing, type FogIcon } from './art';
 import {
   AWAY_SECONDS,
   BUILDING,
   BUILDINGS,
+  DECOR,
+  DECORS,
+  DECOR_MOOD,
   JOBS,
   LAMP,
   LAMPS,
   NIGHT,
   OIL,
-  QUEST_SHELLS,
   QUESTS,
   RESEARCH,
   RESEARCHES,
@@ -27,6 +29,8 @@ import {
   RESOURCE_NAME,
   SHELL_SECONDS,
   SICK,
+  SPARE,
+  TRADE,
   WEATHER,
   type BuildingId,
   type Cost,
@@ -34,7 +38,7 @@ import {
   type ResearchId,
 } from './data';
 import { HERO, NIGHT_PACKS } from './hero-data';
-import { guardOf, heldSoFar, holdNow, nightPhase, packOf, untilNight, wallPower, WAVES, waveNeed, type NightReport } from './night';
+import { guardOf, heldSoFar, holdNow, missedNight, nightPhase, packOf, untilNight, wallPower, WAVES, waveNeed, type NightReport } from './night';
 import { benchFor, canStudy, rushStudy, startStudy, studyBlock, studyCost, studySeconds, studySteps } from './research';
 import {
   autoAssign,
@@ -56,6 +60,7 @@ import {
   oilSeconds,
   openFestival,
   questReady,
+  questShells,
   rateAt,
   rush,
   rushCost,
@@ -69,12 +74,14 @@ import {
   type VillageEvent,
 } from './rules';
 import { levelCap } from './heroes';
+import { decorate, decorBlock, decorCost, spareLots, trade, tradeBlock, tradePrice, tradeSpare, tradesLeft } from './market';
+import { canForge } from './voyage';
 import { HANDBOOK } from './guide';
 import { beastTexture, HERO_SIZE, heroTexture } from './voyage-art';
 
 type Container = Phaser.GameObjects.Container;
 
-export type PanelKind = BuildingId | 'people' | 'lamp' | 'quests' | 'away' | 'intro' | 'research' | 'night' | 'dawn' | 'help';
+export type PanelKind = BuildingId | 'people' | 'lamp' | 'quests' | 'trade' | 'decor' | 'away' | 'intro' | 'research' | 'night' | 'dawn' | 'help';
 
 export interface PanelHost {
   village(): Village;
@@ -84,7 +91,8 @@ export interface PanelHost {
   /** 밤의 결과를 다 보았다 */
   dawnSeen(): void;
   /** 짙은 안개 밤을 직접 지키러 나선다 */
-  defend(): void;
+  /** again이면 놓친 어젯밤을 다시 막는다. */
+  defend(again?: boolean): void;
   /** 저절로 치른 밤의 결과를 알린다 */
   settled(report: NightReport): void;
   /** 마을이 바뀌었으니 저장하고 화면을 맞춘다. 별조개로 끝낸 공사가 있으면 함께 넘긴다. */
@@ -191,6 +199,8 @@ export class HarborPanels {
     if (kind === 'people') this.buildPeople(view);
     else if (kind === 'lamp') this.buildLamp(view);
     else if (kind === 'quests') this.buildQuests(view);
+    else if (kind === 'trade') this.buildTrade(view);
+    else if (kind === 'decor') this.buildDecor(view);
     else if (kind === 'away') this.buildAway(view);
     else if (kind === 'intro') this.buildIntro(view);
     else if (kind === 'help') this.buildHelp(view);
@@ -233,13 +243,15 @@ export class HarborPanels {
     const crew = `${JOBS.map((id) => `${village.levels[id]}:${village.workers[id]}`).join(',')}|${village.people}|${village.sick}`;
     if (kind === 'people') return `${crew}|${village.levels.hut}|${village.levels.light}`;
     if (kind === 'lamp') return `${village.lamp}|${burnsOil(village)}|${village.festival.left > 0}|${canFestival(village, Date.now())}|${rankDayOf(Date.now())}`;
-    if (kind === 'quests') return `${village.quests.day}|${village.shells}|${village.quests.list.map((quest) => `${Math.floor(quest.done)}${quest.claimed}`).join(',')}`;
+    if (kind === 'quests') return `${village.quests.day}|${village.deeds.points}|${village.shells}|${village.quests.list.map((quest) => `${Math.floor(quest.done)}${quest.claimed}`).join(',')}`;
+    if (kind === 'trade') return `${RESOURCES.map((id) => `${tradeBlock(village, id, Date.now())}${formatAmount(village.stock[id])}`).join(',')}|${tradesLeft(village, Date.now())}|${spareLots(village)}|${village.shells}|${village.voyage.iron}`;
+    if (kind === 'decor') return DECORS.map((id) => `${decorBlock(village, id)}${Object.keys(lacking(village, decorCost(id))).join('')}`).join(',');
     if (kind === 'away' || kind === 'intro' || kind === 'dawn' || kind === 'help') return kind;
     if (kind === 'research') {
       const { levels, work } = village.research;
       return `${village.levels.bench}|${RESEARCHES.map((id) => `${levels[id]}${studyBlock(village, id)}`).join(',')}|${work?.id}|${work ? `${rushCost(work)}${village.shells >= rushCost(work)}` : ''}`;
     }
-    if (kind === 'night') return `${nightPhase(village, Date.now())}|${guardOf(village).total}|${village.levels.light}|${heldSoFar(village, Date.now())}|${village.night.held}`;
+    if (kind === 'night') return `${nightPhase(village, Date.now())}|${guardOf(village).total}|${village.levels.light}|${heldSoFar(village, Date.now())}|${village.night.held}|${missedNight(village, Date.now())?.now}`;
     const work = village.works.find((item) => item.id === kind);
     const lack = Object.keys(lacking(village, costOf(kind, village.levels[kind] + 1))).join(',');
     const needs = missingFor(village).map(({ id }) => id).join(',');
@@ -309,7 +321,7 @@ export class HarborPanels {
     const lines = this.effectLines(id, level);
     const needs = id === 'light' && block !== 'top' && !work ? missingFor(village) : [];
     const showStaff = job !== undefined && level > 0;
-    const sails = (id === 'dock' || id === 'bench' || id === 'wall' || id === 'light') && level > 0;
+    const sails = (id === 'dock' || id === 'bench' || id === 'wall' || id === 'light' || (id === 'hut' && village.levels.light >= DECOR[DECORS[0]].unlock)) && level > 0;
     const bodyHeight = 58 + lines.length * 15 + (showStaff ? 34 : 0) + (sails ? 42 : 0) + (needs.length > 0 ? 8 + needs.length * 15 : 0);
     const tail = block === 'top' || block === 'locked' ? 26 : 72;
     let y = this.frame(view, level > 0 ? `${def.name} ${level}레벨` : def.name, bodyHeight + tail);
@@ -344,7 +356,8 @@ export class HarborPanels {
           this.page = 0;
           this.open('help');
         }, true, 'story');
-      } else if (id === 'wall') panelButton(scene, view, INNER_LEFT, y, all, 32, '짙은 안개 밤 살피기', 'yellow', () => this.open('night'), true, 'moon');
+      } else if (id === 'hut') panelButton(scene, view, INNER_LEFT, y, all, 32, '마을 꾸미기', 'yellow', () => this.open('decor'), true, 'mood-good');
+      else if (id === 'wall') panelButton(scene, view, INNER_LEFT, y, all, 32, '짙은 안개 밤 살피기', 'yellow', () => this.open('night'), true, 'moon');
       else {
         this.sailButtons(view, y, half);
       }
@@ -577,7 +590,7 @@ export class HarborPanels {
     const { scene } = this;
     const village = this.host.village();
     const row = 40;
-    let y = this.frame(view, '오늘의 의뢰', village.quests.list.length * row + 44);
+    let y = this.frame(view, '오늘의 의뢰', village.quests.list.length * row + 84);
     y -= 4;
     village.quests.list.forEach((quest, index) => {
       this.rule(view, y);
@@ -587,7 +600,7 @@ export class HarborPanels {
       this.text(view, INNER_LEFT, y + 28, `${Math.floor(quest.done)}/${def.goal}${unit}`);
       if (quest.claimed) this.text(view, INNER_RIGHT - 28, y + row / 2, '받았어요', { center: true, color: THEME_CSS.good });
       else {
-        panelButton(scene, view, INNER_RIGHT - 58, y + 6, 58, 28, `${QUEST_SHELLS}개`, questReady(quest) ? 'pink' : 'neutral', () => {
+        panelButton(scene, view, INNER_RIGHT - 58, y + 6, 58, 28, `${questShells(village)}개`, questReady(quest) ? 'pink' : 'neutral', () => {
           this.act(() => {
             if (claimQuest(village, index) > 0) sfx.coin();
           });
@@ -598,7 +611,85 @@ export class HarborPanels {
     this.rule(view, y);
     this.icon(view, INNER_LEFT + 7, y + 17, 'shell', 16);
     this.text(view, INNER_LEFT + 20, y + 11, `별조개 ${village.shells}개`, { color: THEME_CSS.inkDeep });
-    this.text(view, INNER_LEFT + 20, y + 25, `하나로 공사나 연구를 ${SHELL_SECONDS / 60}분 줄여요. 표류 상자에도 있어요`, { room: 170 });
+    this.text(view, INNER_LEFT + 20, y + 25, `하나로 공사나 연구를 ${SHELL_SECONDS / 60}분 줄여요`, { room: 110 });
+    panelButton(scene, view, INNER_RIGHT - 58, y + 5, 58, 26, village.levels.light < TRADE.from ? `등대 ${TRADE.from}` : '교환소', 'yellow', () => this.open('trade'), village.levels.light >= TRADE.from);
+    y += 37;
+    this.rule(view, y);
+    this.icon(view, INNER_LEFT + 7, y + 20, 'star', 16);
+    this.text(view, INNER_LEFT + 20, y + 13, `이번 주 활약 ${village.deeds.points}점`, { color: THEME_CSS.inkDeep });
+    this.text(view, INNER_LEFT + 20, y + 27, '안개를 걷고 짐승을 막아 주간 랭킹에서 겨뤄요', { room: 170 });
+  }
+
+  // ───────── 별조개 교환소 ─────────
+
+  private buildTrade(view: Container): void {
+    const { scene } = this;
+    const village = this.host.village();
+    const now = Date.now();
+    const left = tradesLeft(village, now);
+    const row = 36;
+    let y = this.frame(view, '별조개 교환소', RESOURCES.length * row + 110);
+    this.text(view, INNER_LEFT, y + 2, left > 0 ? `오늘 ${left}번 더 바꿀 수 있어요` : '오늘은 다 바꿨어요. 내일 다시 와요', { color: THEME_CSS.ink, small: false, room: 192 });
+    this.text(view, INNER_LEFT, y + 18, '바꿀 때마다 값이 두 배가 되고, 다음 날 돌아와요', { room: 192 });
+    y += 30;
+    for (const resource of RESOURCES) {
+      const block = tradeBlock(village, resource, now);
+      this.rule(view, y);
+      this.icon(view, INNER_LEFT + 9, y + row / 2, resource, 19);
+      this.text(view, INNER_LEFT + 23, y + 12, `${RESOURCE_NAME[resource]} ${formatAmount(tradePrice(village, resource, now))}`, { color: block === 'cost' ? THEME_CSS.bad : THEME_CSS.inkDeep, small: false, room: 104 });
+      this.text(view, INNER_LEFT + 23, y + 26, `지금 ${formatAmount(village.stock[resource])}`);
+      panelButton(scene, view, INNER_RIGHT - 58, y + 4, 58, 28, `${TRADE.shells}개`, block === null ? 'pink' : 'neutral', () => {
+        this.act(() => {
+          if (trade(village, resource, Date.now()) > 0) sfx.coin();
+        });
+      }, block === null, 'shell');
+      y += row;
+    }
+    this.rule(view, y);
+    const lots = spareLots(village);
+    const forge = canForge(village.voyage);
+    this.text(view, INNER_LEFT, y + 13, '별 셋 영웅의 남는 조각', { color: THEME_CSS.inkDeep, small: false });
+    this.text(view, INNER_LEFT, y + 28, lots > 0 ? `${lots * SPARE.each}개를 한꺼번에 바꿔요` : `한 영웅의 조각이 ${SPARE.each}개 모이면 바꿔요`, { room: 192 });
+    const swap = (into: 'iron' | 'shells') => (): void =>
+      this.act(() => {
+        if (tradeSpare(village, into) > 0) sfx.coin();
+      });
+    const half = (INNER_RIGHT - INNER_LEFT - 6) / 2;
+    const some = Math.max(1, lots);
+    panelButton(scene, view, INNER_LEFT, y + 39, half, 30, `무쇠 ${some * SPARE.iron}개`, lots > 0 && forge ? 'pink' : 'neutral', swap('iron'), lots > 0 && forge, 'iron');
+    panelButton(scene, view, INNER_LEFT + half + 6, y + 39, half, 30, `별조개 ${some * SPARE.shells}개`, lots > 0 ? 'pink' : 'neutral', swap('shells'), lots > 0, 'shell');
+  }
+
+  // ───────── 마을 꾸미기 ─────────
+
+  private buildDecor(view: Container): void {
+    const { scene } = this;
+    const village = this.host.village();
+    const row = 46;
+    let y = this.frame(view, '마을 꾸미기', DECORS.length * row + 20);
+    this.text(view, INNER_LEFT, y + 2, `하나 놓을 때마다 주민의 기분이 ${DECOR_MOOD}만큼 올라요`, { color: THEME_CSS.ink, room: 192 });
+    y += 14;
+    for (const id of DECORS) {
+      const def = DECOR[id];
+      const block = decorBlock(village, id);
+      this.rule(view, y);
+      const image = scene.add.image(INNER_LEFT + 15, y + row / 2, decorTexture(scene, id));
+      image.setScale(Math.min(30 / image.width, 38 / image.height));
+      if (block === 'locked') image.setAlpha(0.4);
+      view.add(image);
+      this.text(view, INNER_LEFT + 35, y + 12, def.name, { color: THEME_CSS.inkDeep, small: false });
+      if (block === 'owned' || block === 'locked') this.text(view, INNER_LEFT + 35, y + 29, def.about, { room: 104 });
+      else this.costIcons(view, y + 31, decorCost(id), INNER_LEFT + 33);
+      if (block === 'owned') this.text(view, INNER_RIGHT - 25, y + row / 2, '놓았어요', { center: true, color: THEME_CSS.good });
+      else {
+        panelButton(scene, view, INNER_RIGHT - 50, y + 9, 50, 28, block === 'locked' ? `등대 ${def.unlock}` : '놓기', block === null ? 'pink' : 'neutral', () => {
+          this.act(() => {
+            if (decorate(village, id)) sfx.fanfare();
+          });
+        }, block === null);
+      }
+      y += row;
+    }
   }
 
   // ───────── 작업대의 연구 ─────────
@@ -646,10 +737,11 @@ export class HarborPanels {
     const now = Date.now();
     const phase = nightPhase(village, now);
     const guard = guardOf(village);
-    const held = phase === 'open' ? heldSoFar(village, now) : 0;
+    const missed = phase === 'open' ? null : missedNight(village, now);
+    const held = phase === 'open' ? heldSoFar(village, now) : (missed?.now ?? 0);
     const row = 34;
     let y = this.frame(view, '짙은 안개 밤', 24 + 66 + WAVES * row + 50);
-    const when = this.text(view, MIDDLE, y + 4, '', { center: true, color: phase === 'open' ? THEME_CSS.bad : THEME_CSS.ink });
+    const when = this.text(view, MIDDLE, y + 4, '', { center: true, color: phase === 'open' ? THEME_CSS.bad : missed ? THEME_CSS.accent : THEME_CSS.ink });
     this.live.push(() => {
       const time = Date.now();
       const wait = untilNight(this.host.village(), time);
@@ -657,6 +749,8 @@ export class HarborPanels {
       when.setText(
         phase === 'open'
           ? '안개 짐승이 몰려왔어요! 자정까지 직접 지킬 수 있어요'
+          : missed
+            ? '어젯밤을 놓쳤나요? 오늘 한 번 다시 막아 봐요'
           : phase === 'later'
             ? `오늘 밤 ${NIGHT.hour - 12}시에 몰려와요 (${formatTime(wait)} 남음)`
             : `다음 밤까지 ${hours >= 24 ? `${Math.floor(hours / 24)}일 ${hours % 24}시간` : formatTime(wait)}`,
@@ -695,7 +789,7 @@ export class HarborPanels {
       y += row;
     }
     this.rule(view, y);
-    this.text(view, MIDDLE, y + 11, '많이 막을수록 더 받고, 놓치면 주민 몇이 앓아누워요', { center: true, room: 192, color: THEME_CSS.faint });
+    this.text(view, MIDDLE, y + 11, missed ? '더 막은 만큼 받고, 그만큼 주민이 나아요' : '많이 막을수록 더 받고, 놓치면 주민 몇이 앓아누워요', { center: true, room: 192, color: THEME_CSS.faint });
     const half = (INNER_RIGHT - INNER_LEFT - 6) / 2;
     if (phase === 'open') {
       panelButton(scene, view, INNER_LEFT, y + 22, half, 34, '맡겨 두기', 'neutral', () => {
@@ -706,7 +800,8 @@ export class HarborPanels {
       return;
     }
     panelButton(scene, view, INNER_LEFT, y + 22, half, 34, '영웅 키우기', 'yellow', () => this.host.explore('heroes'));
-    panelButton(scene, view, INNER_LEFT + half + 6, y + 22, half, 34, '등불 살피기', 'neutral', () => this.open('lamp'));
+    if (missed) panelButton(scene, view, INNER_LEFT + half + 6, y + 22, half, 34, '다시 막기', 'pink', () => this.host.defend(true));
+    else panelButton(scene, view, INNER_LEFT + half + 6, y + 22, half, 34, '등불 살피기', 'neutral', () => this.open('lamp'));
   }
 
   /** 밤의 결과 */
@@ -715,9 +810,9 @@ export class HarborPanels {
     if (!report) return;
     const { held, sick, reward, byHand } = report;
     const goods = RESOURCES.filter((resource) => (reward.goods?.[resource] ?? 0) > 0);
-    const extra = [reward.shells ? `별조개 ${reward.shells}개` : '', reward.shards ? `${HERO[reward.shards.hero].name} 조각 ${reward.shards.count}개` : ''].filter(Boolean).join(', ');
-    const notes = [sick > 0 ? `안개가 스며들어 ${sick}명이 앓아누웠어요` : held === WAVES ? '아무도 앓지 않았어요' : '', byHand && held > 0 ? '영웅들과 함께 직접 지켰어요' : '', held < WAVES ? '영웅과 방벽을 키우면 더 막을 수 있어요' : ''].filter(Boolean);
-    const title = held === WAVES ? '섬을 지켜 냈어요!' : held > 0 ? '안개 밤이 지나갔어요' : '안개에 밀렸어요';
+    const extra = [reward.shells ? `별조개 ${reward.shells}개` : '', reward.shards ? `${HERO[reward.shards.hero].name} 조각 ${reward.shards.count}개` : '', reward.iron ? `무쇠 ${reward.iron}개` : ''].filter(Boolean).join(', ');
+    const notes = [sick > 0 ? `안개가 스며들어 ${sick}명이 앓아누웠어요` : sick < 0 ? `안개가 물러가서 ${-sick}명이 나았어요` : held === WAVES ? '아무도 앓지 않았어요' : '', byHand && held > 0 ? '영웅들과 함께 직접 지켰어요' : '', held < WAVES ? '영웅과 방벽을 키우면 더 막을 수 있어요' : '', !report.again && missedNight(this.host.village(), Date.now())?.day === report.day ? '오늘 안에 한 번 다시 막아 볼 수 있어요' : ''].filter(Boolean);
+    const title = report.again ? (held > 0 ? '어젯밤을 다시 막았어요!' : '이번에도 밀렸어요') : held === WAVES ? '섬을 지켜 냈어요!' : held > 0 ? '안개 밤이 지나갔어요' : '안개에 밀렸어요';
     let y = this.frame(view, title, 56 + (goods.length > 0 ? 42 : 0) + 20 + notes.length * 16 + 44, false);
     for (let wave = 0; wave < WAVES; wave += 1) {
       const icon = this.scene.add.image(MIDDLE + (wave - 1) * 40, y + 16, iconTexture(this.scene, 'wall')).setDisplaySize(30, 30);

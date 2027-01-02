@@ -1,13 +1,13 @@
-"""안개 짐승 열여섯. 앞(-y)을 본다. 안개에 물든 보랏빛 몸에 눈이 빛난다."""
+"""안개 짐승. 앞(-y)을 본다. 안개에 물든 보랏빛 몸에 눈이 빛난다."""
 import math
 
 from kit import *
-from props import stone
+from props import foliage, lantern_post, stone, wood  # noqa: F401
 from people import conch, shell, studio
 
 SMALL = (54, 50, 6)
 BIG = (108, 84, 9)
-BOSSES = ('turtle', 'queen', 'drake')
+BOSSES = ('turtle', 'queen', 'drake', 'kraken')
 
 
 def wet(name, color, dark, scale=3, bump=0.3, rough=0.35):
@@ -435,7 +435,160 @@ def drake(g):
         rod(p - Vector((0, 0, 0.7)), p + Vector((0.25, 0.3, 1.1 - 0.5 * abs(t - 0.4))), 0.5 - 0.2 * t, spike, g, 0.02, 7)
 
 
-ART = dict(crab=crab, jelly=jelly, gull=gull, puffer=puffer, squid=squid, turtle=turtle, hermit=hermit, eel=eel, ray=ray, queen=queen, lizard=lizard, moth=moth, boulder=boulder, drake=drake)
+def sentry(g):
+    """이끼 낀 돌 파수꾼. 금이 간 틈으로 푸른 빛이 샌다."""
+    rocky = stone('#8f9aa6', '#48535f')
+    dark = stone('#6d7885', '#363f4b')
+    glow = mat('rune', '#4fe0e6', 0.4, 'plain', glow=4)
+    moss = mat('moss', '#5f8f6a', 0.95, 'noise', '#2c5240', 6, 0.5)
+    for s in (-1, 1):
+        box((0.72, 0.8, 0.9), (s * 0.5, 0, 0), dark, g, 0.12, (0, 0, s * 5))
+        box((0.85, 1.0, 0.3), (s * 0.55, -0.12, 0), rocky, g, 0.09)
+    lathe([(0.85, 0.75), (1.0, 0.9), (1.1, 1.5), (1.25, 2.2), (1.05, 2.55), (0.5, 2.65)], rocky, (0, 0, 0), g, 9, False).scale = (1.1, 0.8, 1)
+    box((1.3, 0.2, 0.16), (0, -0.98, 1.1), dark, g, 0.04)
+    ball((0, -0.95, 1.85), (0.3, 0.14, 0.34), glow, g, detail=2)
+    for a, b in (((0.25, -1.0, 1.9), (0.62, -0.92, 2.25)), ((-0.25, -1.0, 1.8), (-0.6, -0.92, 1.45)), ((0.1, -1.0, 1.55), (0.32, -0.95, 1.25))):
+        rod(a, b, 0.035, glow, g, 0.01, 6)
+    # 머리: 투구를 쓴 석상
+    box((1.35, 1.15, 1.2), (0, -0.05, 2.6), rocky, g, 0.2)
+    box((1.55, 1.3, 0.32), (0, -0.05, 3.35), dark, g, 0.09)
+    box((0.34, 1.35, 0.5), (0, -0.05, 3.55), rocky, g, 0.1)
+    box((1.1, 0.16, 0.3), (0, -0.62, 2.95), mat('slot', '#1b232c', 0.8, 'plain'), g, 0.04)
+    for s in (-1, 1):
+        ball((s * 0.28, -0.72, 3.1), (0.14, 0.08, 0.11), glow, g, detail=2)
+        ball((s * 1.35, 0, 2.3), (0.52, 0.5, 0.45), dark, g, 0.1, 2)
+        tube([(s * 1.45, 0, 2.2), (s * 1.75, -0.2, 1.7), (s * 1.7, -0.5, 1.25)], 0.34, rocky, g, [1, 0.9, 0.95])
+        rock((s * 1.7, -0.6, 1.0), 0.4, dark, g)
+    for x, y, z, r in ((-0.5, -0.3, 3.7, 0.3), (1.35, -0.2, 2.7, 0.32), (-0.9, -0.5, 2.5, 0.25), (-1.5, -0.1, 2.68, 0.25)):
+        ball((x, y, z), (r, r * 0.9, r * 0.35), moss, g, 0.25, 3)
+    rod((1.85, -0.75, 0.05), (1.85, -0.75, 3.7), 0.09, stone('#7f8a96', '#434d59'), g)
+    tip = rod((1.85, -0.75, 3.6), (1.85, -0.75, 4.5), 0.32, glow, g, 0.01, 4)
+    tip.scale = (1, 0.5, 1)
+
+
+def angler(g):
+    """초롱을 단 아귀. 입이 몸의 절반이다."""
+    body = wet('angler', '#3f5f78', '#162838', 4, 0.6)
+    pale = wet('anglerb', '#8fa6a8', '#4f686e', 4, 0.3)
+    ball((0, 0.2, 1.75), (1.6, 1.45, 1.35), body, g, 0.05, 5)
+    ball((0, 0.0, 1.15), (1.35, 1.3, 0.75), pale, g, 0.04, 4)
+    maw = mat('maw', '#3a1220', 0.5, 'plain', coat=0.3)
+    ball((0, -0.95, 1.5), (1.08, 0.5, 0.56), maw, g, detail=4)
+    lip = wet('anglerl', '#56788e', '#20384a', 4, 0.5)
+    points = [(math.cos(a) * 1.13, -1.08 - 0.25 * (1 - abs(math.cos(a))), 1.5 + math.sin(a) * 0.62) for a in [k / 24 * math.tau for k in range(24)]]
+    tube(points, 0.14, lip, g, closed=True)
+    tooth = mat('tooth', '#f4f0dc', 0.3, 'plain', coat=0.4)
+    for k in range(7):
+        x = (k - 3) * 0.29
+        y = -1.3 + abs(x) * 0.14
+        up = 0.6 * math.sqrt(max(0, 1 - (x / 1.15) ** 2))
+        rod((x, y, 1.5 + up), (x, y - 0.06, 1.5 + up - 0.42 - 0.1 * (k % 2)), 0.09, tooth, g, 0.005, 6)
+        rod((x + 0.14, y, 1.5 - up), (x + 0.14, y - 0.06, 1.5 - up + 0.4 + 0.1 * (k % 2)), 0.09, tooth, g, 0.005, 6) if k < 6 else None
+    for s in (-1, 1):
+        eye((s * 0.8, -0.88, 2.52), 0.28, g, '#8fe0f0', turn=s * 16, lid=body, angry=s * 24, glow=1.2)
+        sheet([(s * 1.45, 0.1, 1.9), (s * 2.25, 0.2, 2.35), (s * 2.5, 0.25, 1.75), (s * 2.2, 0.2, 1.15), (s * 1.45, 0.1, 1.2)], lip, g, 0.1)
+        for k in range(3):
+            tube([(s * 1.45, 0.05, 1.75 - 0.2 * k), (s * 2.3, 0.1, 2.05 - 0.35 * k)], 0.05, body, g, [1, 0.4])
+    for k in range(6):
+        t = k / 5
+        rod((0, -0.35 + t * 1.5, 2.85 - 0.5 * t * t), (0, 0.0 + t * 1.6, 3.45 - 0.75 * t), 0.11, lip, g, 0.01, 6)
+    # 초롱
+    tube([(0, -0.55, 2.95), (0.1, -0.6, 3.9), (0.55, -1.0, 4.35), (1.05, -1.3, 4.0), (1.12, -1.35, 3.6)], 0.09, body, g, [1.3, 1, 0.8, 0.7, 0.7])
+    ball((1.12, -1.38, 3.3), 0.32, mat('bulb', '#ffe79a', 0.2, 'plain', glow=7, coat=1), g, detail=3)
+    lamp(0.95, -2.0, 3.1, (1, 0.85, 0.5), 30, 0.3).parent = g
+
+
+def wisp(g):
+    """푸른 도깨비불. 불꽃 속에 얼굴이 있다."""
+    outer = mat('wispo', '#2f7df0', 0.5, 'noise', '#1b2f9c', 2, 0.1, glow=0.9, through=0.12)
+    inner = mat('wispi', '#9fe8ff', 0.5, 'plain', glow=2.2)
+    def blaze(at, r, tall, material, lean=0.0, n=40):
+        verts, faces = [], []
+        m = 26
+        for j in range(m + 1):
+            t = j / m
+            wide = math.sin(math.pi * min(1, t * 1.06 + 0.02) ** 0.62) * (1 - 0.25 * t) if t < 0.94 else 0.06 * (1 - t) / 0.06
+            for i in range(n):
+                a = i / n * math.tau
+                k = 1 + 0.09 * math.sin(a * 5 + t * 7) * t
+                verts.append((at[0] + math.cos(a) * r * wide * k + lean * t * t + 0.16 * math.sin(t * 6) * t, at[1] + math.sin(a) * r * wide * k * 0.85, at[2] + t * tall))
+        for j in range(m):
+            for i in range(n):
+                b = (i + 1) % n
+                faces.append((j * n + i, j * n + b, (j + 1) * n + b, (j + 1) * n + i))
+        mesh('blaze', verts, faces, material, smooth=True).parent = g
+    blaze((0, 0, 0.75), 1.35, 3.6, outer, 0.35)
+    for s, h, r in ((-1, 1.7, 0.55), (1, 1.5, 0.5)):
+        blaze((s * 1.0, 0.1, 1.2), r, h, outer, s * 0.5)
+    ball((0, -0.62, 1.75), (0.92, 0.72, 0.82), inner, g, 0.02, 4)
+    dark = mat('wispe', '#14204e', 0.2, 'plain', coat=1)
+    for s in (-1, 1):
+        ball((s * 0.36, -1.3, 1.92), (0.17, 0.1, 0.25), dark, g, rot=(0, s * 14, 0))
+        tube([(s * 0.14, -1.36, 2.16), (s * 0.58, -1.3, 2.36)], 0.06, dark, g, [1, 0.6])
+        ball((s * 0.36 - 0.05, -1.4, 2.02), (0.055, 0.03, 0.07), mat('glint', '#ffffff', 0.3, 'plain', glow=4), g, detail=2)
+    tube([(-0.28, -1.33, 1.48), (-0.1, -1.37, 1.38), (0.1, -1.37, 1.48), (0.28, -1.33, 1.38)], 0.045, dark, g)
+    for x, z, r in ((-1.5, 3.1, 0.12), (1.55, 3.4, 0.1), (-0.9, 4.0, 0.09), (1.0, 0.7, 0.1), (-1.25, 0.75, 0.13)):
+        ball((x, 0, z), r, inner, g, detail=2)
+    lamp(0, -2.4, 1.6, (0.4, 0.7, 1), 26, 0.4).parent = g
+
+
+def kraken(g):
+    """무너진 종탑을 감고 앉은 큰 문어"""
+    g.scale = (0.85,) * 3
+    skin_ = wet('kraken', '#a8455a', '#4c1730', 2.4, 0.55, 0.32)
+    pale = wet('krakenb', '#f0b9a6', '#b56f68', 3, 0.2)
+    rocky = stone('#9a9db0', '#4c5066')
+    # 기운 종탑
+    t = group((2.9, 2.0, 0), 20, g)
+    t.rotation_euler = (math.radians(-4), math.radians(9), math.radians(20))
+    blocks = []
+    for r in range(10):
+        for k in range(4):
+            for c in range(3):
+                a = k * math.pi / 2
+                u = (c - 1) * 0.72 + (0.18 if r % 2 else -0.18)
+                x, y = math.cos(a) * 1.05 - math.sin(a) * u, math.sin(a) * 1.05 + math.cos(a) * u
+                blocks.append(((0.42, 0.68, 0.44), (x, y, 0.25 + r * 0.47), Matrix.Rotation(a, 3, 'Z')))
+    boxes(blocks, rocky, t, 0.06)
+    for x in (-0.95, 0.95):
+        for y in (-0.95, 0.95):
+            box((0.42, 0.42, 1.2), (x, y, 4.8), rocky, t, 0.05)
+    rod((0, 0, 5.95), (0, 0, 7.5), 1.95, mat('roofk', '#4f6f86', 0.6, 'noise', '#25394a', 3, 0.5), t, 0.02, 4).rotation_euler = (0, 0, math.radians(45))
+    lathe([(0.0, 5.65), (0.3, 5.6), (0.42, 5.2), (0.62, 4.95), (0.5, 4.95), (0.0, 5.2)], mat('bellk', '#e0ab3c', 0.25, 'noise', '#8a5f1a', 5, 0.15, metal=1), (0, 0, 0), t, 32)
+    # 몸통 주머니와 머리
+    ball((-0.9, 0.6, 4.9), (2.35, 2.1, 2.5), skin_, g, 0.04, 5)
+    ball((-0.7, -0.5, 3.0), (2.2, 1.7, 1.45), skin_, g, 0.03, 5)
+    for s in (-1, 1):
+        ball((-0.7 + s * 1.15, -1.55, 3.75), (0.72, 0.62, 0.66), skin_, g, 0.03, 4)
+        eye((-0.7 + s * 1.15, -1.95, 3.85), 0.5, g, '#ffcf4a', turn=s * 12, lid=skin_, angry=s * 26, glow=1.1)
+    for _ in range(24):
+        a, h = rng.uniform(3.3, 6.1), rng.uniform(0.1, 1.2)
+        ball((-0.9 + math.cos(a) * 2.3 * math.cos(h), 0.6 + math.sin(a) * 2.05 * math.cos(h), 4.9 + math.sin(h) * 2.45), rng.uniform(0.1, 0.24), wet('krakens', '#d9788a', '#8a2f4a', 4, 0.2), g, 0.05, 2)
+    def limb(points, r=0.62, suck=True):
+        # 점들을 부드럽게 잇는다.
+        pts = [Vector(p) for p in points]
+        smooth = []
+        for i in range(len(pts) - 1):
+            a, b, c, d = pts[max(0, i - 1)], pts[i], pts[i + 1], pts[min(len(pts) - 1, i + 2)]
+            for k in range(8):
+                u = k / 8
+                smooth.append(0.5 * ((2 * b) + (c - a) * u + (2 * a - 5 * b + 4 * c - d) * u * u + (3 * b - a - 3 * c + d) * u ** 3))
+        smooth.append(pts[-1])
+        n = len(smooth)
+        tube(smooth, r, skin_, g, [1.05 - 0.93 * (i / (n - 1)) ** 1.15 for i in range(n)])
+        if suck:
+            for i in range(3, n - 2, 2):
+                w = r * (1.05 - 0.93 * (i / (n - 1)) ** 1.15)
+                ball(smooth[i] + Vector((0, -w * 0.9, -w * 0.25)), (w * 0.34, w * 0.2, w * 0.34), pale, g, detail=2)
+    limb([(-2.0, -0.8, 2.4), (-3.3, -1.3, 1.5), (-4.3, -1.5, 2.3), (-4.6, -1.4, 3.9), (-3.9, -1.5, 4.9), (-3.4, -1.5, 4.3)], 0.66)
+    limb([(-1.6, -1.3, 2.0), (-2.6, -2.3, 0.7), (-3.9, -2.7, 0.45), (-4.7, -2.5, 1.1), (-4.3, -2.6, 1.7)], 0.6)
+    limb([(-0.7, -1.5, 2.0), (-1.1, -2.7, 0.7), (-0.5, -3.3, 0.35), (0.3, -3.3, 0.55), (0.2, -3.3, 1.05)], 0.56)
+    limb([(0.3, -1.3, 2.0), (1.2, -2.5, 0.7), (2.5, -2.9, 0.45), (3.3, -2.7, 1.0), (2.9, -2.8, 1.6)], 0.58)
+    limb([(0.9, -0.7, 2.6), (2.4, -0.5, 2.3), (4.3, 0.6, 2.7), (4.5, 2.6, 3.3), (2.6, 3.4, 3.9), (1.6, 1.9, 4.4), (2.6, 0.5, 4.9), (4.1, 0.9, 5.4)], 0.62)
+    limb([(0.8, -0.9, 2.4), (2.4, -1.5, 1.7), (3.9, -1.6, 2.1), (4.8, -1.3, 3.4), (4.4, -1.4, 4.4)], 0.56)
+
+
+ART = dict(crab=crab, jelly=jelly, gull=gull, puffer=puffer, squid=squid, turtle=turtle, hermit=hermit, eel=eel, ray=ray, queen=queen, lizard=lizard, moth=moth, boulder=boulder, drake=drake, sentry=sentry, angler=angler, wisp=wisp, kraken=kraken)
 
 
 def bake(name, tier, folder, density=6, samples=96):

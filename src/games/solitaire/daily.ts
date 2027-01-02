@@ -9,7 +9,7 @@
  */
 import { seededRandom } from '../../core/stages';
 import { rankDayOf, rankDayStart } from '../../online/protocol';
-import { SOLITAIRE_GAME_ID, type Board } from './rules';
+import { SOLITAIRE_GAME_ID, type Board, type DrawCount } from './rules';
 import { pickSolvableDeal } from './solver';
 
 const DAY_MS = 86_400_000;
@@ -37,9 +37,10 @@ export function dailyDeal(day: number): Board {
   return pickSolvableDeal(`${SOLITAIRE_GAME_ID}:daily:${Math.max(0, Math.floor(day))}`, seededRandom);
 }
 
-/** 여느 판. random으로 씨앗을 정하고, 꼭 풀리는 판을 고른다. */
-export function freshDeal(random: () => number = Math.random): Board {
-  return pickSolvableDeal(`${SOLITAIRE_GAME_ID}:free:${Math.floor(random() * 0x7fffffff)}`, seededRandom);
+/** 여느 판. random으로 씨앗을 정하고, 꼭 풀리는 판을 고른다. drawCount가 3이면 세 장씩 넘기는 판이다. */
+export function freshDeal(random: () => number = Math.random, drawCount: DrawCount = 1): Board {
+  const mode = drawCount === 3 ? 'three' : 'free';
+  return pickSolvableDeal(`${SOLITAIRE_GAME_ID}:${mode}:${Math.floor(random() * 0x7fffffff)}`, seededRandom, drawCount);
 }
 
 /** 세이브에 적어 둔 그날의 판 기록(online.day)에서 이 게임의 점수. 다른 날의 것이면 0. */

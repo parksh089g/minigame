@@ -5,7 +5,7 @@
 import './app-globals';
 import { expect, type Page } from '@playwright/test';
 import { SCENE } from '../src/config';
-import { hiddenTexts, it, openApp, startScene, tapText } from './app';
+import { hiddenTexts, it, openApp, startScene, tapText, textPoint } from './app';
 
 interface TableView {
   phase: string;
@@ -104,4 +104,14 @@ it('블랙잭: 딜러가 A를 보이면 보험을 들고, 딜러 블랙잭이면
   await expect.poll(async () => (await view(page)).phase, { timeout: 10_000 }).toBe('settled');
   // 건 칩 10을 잃고 보험 5로 10을 더 받아 처음 그대로다.
   await expect.poll(async () => (await view(page)).chips).toBe(100);
+});
+
+it('블랙잭: 10판을 다 하기 전에 기록하고 끝내면 최고 기록에 넣지 않는다', async ({ page }) => {
+  await openApp(page);
+  await startScene(page, SCENE.blackjack, { solo: true });
+  await tapText(page, SCENE.blackjack, `딜하기 · ${(await view(page)).bet}칩`);
+  await expect.poll(async () => (await view(page)).round).toBe(1);
+  await page.evaluate((key) => (window.__pocketArcade?.scene.getScene(key) as unknown as { finishFromPause(): void }).finishFromPause(), SCENE.blackjack);
+  await page.waitForFunction(() => window.__pocketArcade?.scene.isActive('Result') ?? false, undefined, { timeout: 10_000 });
+  await expect.poll(() => textPoint(page, 'Result', '10판을 다 해야 최고 기록에 남아요')).not.toBeNull();
 });

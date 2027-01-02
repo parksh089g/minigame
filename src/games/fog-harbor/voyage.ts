@@ -4,9 +4,9 @@
 import { rankDayOf } from '../../online/protocol';
 import { RESOURCES, type Cost, type Resource } from './data';
 import type { FightSetup } from './battle';
-import { HUNT, SEAS, TILES, TOP_STAR, type HeroId, type Reward, type SeaId, type TileDef } from './hero-data';
-import { heroPower, huntsLeft, join, levelCap, levelCost, partyPower, seaOpen, tileSea, type Voyage } from './heroes';
-import { countQuest, crewRate, goalOf, lacking, makerOf, slotsOf, studied, type Goal, type Village } from './rules';
+import { GEAR_COST, GEAR_IRON, GEAR_TOP, GEAR_WORTH, GEARS, HUNT, RELIC, RELIC_SHELLS, RELICS, SEAS, TILES, TOP_STAR, type GearId, type HeroId, type RelicId, type Reward, type SeaId, type TileDef } from './hero-data';
+import { findRelic, heroPower, huntsLeft, join, levelCap, levelCost, partyPower, relicBonus, seaDone, seaOpen, tileSea, type Voyage } from './heroes';
+import { addDeed, costAt, countQuest, crewRate, goalOf, lacking, makerOf, slotsOf, studied, type Goal, type Village } from './rules';
 
 export type FightTile = Extract<TileDef, { kind: 'battle' | 'boss' }>;
 
@@ -35,15 +35,21 @@ export function tileState(village: Village, tile: TileDef): TileState {
 
 // ───────── 전투 준비 ─────────
 
-/** 편성한 영웅의 힘. 훈련 연구까지 더한 값이고, 칸과 밤에 적힌 힘과 견준다. */
-export const teamPower = (village: Village): number => Math.round(partyPower(village.voyage) * (1 + studied(village, 'drill')));
+/** 훈련 연구와 유물이 모든 영웅의 체력과 공격에 곱하는 값 */
+export const heroBoost = (village: Village): number => 1 + studied(village, 'drill') + relicBonus(village.voyage, 'spark') + relicBonus(village.voyage, 'crown');
 
-/** 영웅 한 명의 힘. 훈련 연구까지 더한 값이다. */
-export const strengthOf = (village: Village, id: HeroId): number => Math.round(heroPower(village.voyage.heroes[id]) * (1 + studied(village, 'drill')));
+/** 편성한 영웅의 힘. 훈련 연구와 유물까지 더한 값이고, 칸과 밤에 적힌 힘과 견준다. */
+export const teamPower = (village: Village): number => Math.round(partyPower(village.voyage) * heroBoost(village));
+
+/** 영웅 한 명의 힘. 훈련 연구와 유물까지 더한 값이다. */
+export const strengthOf = (village: Village, id: HeroId): number => Math.round(heroPower(village.voyage.heroes[id]) * heroBoost(village));
 
 export const partyOf = (village: Village): Pick<FightSetup, 'party' | 'boost'> => ({
-  party: village.voyage.party.map((id) => ({ id, level: village.voyage.heroes[id].level, star: village.voyage.heroes[id].star })),
-  boost: 1 + studied(village, 'drill'),
+  party: village.voyage.party.map((id) => {
+    const { level, star, gear } = village.voyage.heroes[id];
+    return { id, level, star, gear: { ...gear } };
+  }),
+  boost: heroBoost(village),
 });
 
 export const setupFor = (village: Village, tile: FightTile): FightSetup => ({ ...partyOf(village), beasts: tile.beasts, need: tile.need });
@@ -75,18 +81,23 @@ export function take(village: Village, reward: Reward): void {
   for (const resource of RESOURCES) village.stock[resource] += reward.goods?.[resource] ?? 0;
   village.shells += reward.shells ?? 0;
   if (reward.shards) village.voyage.heroes[reward.shards.hero].shards += reward.shards.count;
+  village.voyage.iron += reward.iron ?? 0;
+  if (reward.relic) findRelic(village.voyage, reward.relic);
 }
 
 /** 칸의 안개를 걷고 보상을 받는다. 이야기 칸은 고른 것(choice)의 보상을 받는다. 갈 수 없는 칸이면 null */
 export function clearTile(village: Village, tile: TileDef, choice = 0): Reward | null {
   if (tileState(village, tile) !== 'open' || tile.kind === 'home') return null;
-  village.voyage.cleared.push(tile.id);
-  if (tile.kind === 'friend') {
-    join(village.voyage, tile.hero);
-    return {};
-  }
-  const reward = tile.kind === 'story' ? tile.choices[choice === 1 ? 1 : 0].reward : tile.reward;
-  take(village, reward);
+  const { voyage } = village;
+  voyage.cleared.push(tile.id);
+  const last = seaDone(voyage, tile.sea) ? RELICS.find((id) => RELIC[id].sea === tile.sea) : undefined;
+  if (tile.kind === 'friend') join(voyage, tile.hero);
+  const found: Reward = tile.kind === 'friend' ? {} : tile.kind === 'relic' ? { relic: tile.relic } : tile.kind === 'story' ? tile.choices[choice === 1 ? 1 : 0].reward : tile.reward;
+  take(village, found);
+  // 바다를 다 밝힌 유물은 칸의 보상에 얹는다. 유물 칸에서 그렇게 되는 바다는 표에 없다(voyage.test.ts).
+  const reward = last ? { ...found, relic: last } : found;
+  if (last) findRelic(voyage, last);
+  addDeed(village, 'tile');
   if (isFight(tile)) countQuest(village, 'hunt', 1);
   return reward;
 }
@@ -101,7 +112,8 @@ export function huntReward(village: Village, now: number): Reward {
     const id = makerOf(resource);
     goods[resource] = Math.round(slotsOf(village.levels[id]) * crewRate(village, id) * HUNT.minutes);
   }
-  return { goods, shards: { hero: huntHero(village.voyage, now), count: HUNT.shards } };
+  const reward: Reward = { goods, shards: { hero: huntHero(village.voyage, now), count: HUNT.shards } };
+  return canForge(village.voyage) ? { ...reward, iron: HUNT.iron } : reward;
 }
 
 export function winHunt(village: Village, now: number): Reward | null {
@@ -111,6 +123,7 @@ export function winHunt(village: Village, now: number): Reward | null {
   const day = rankDayOf(now);
   voyage.hunts = day > voyage.hunts.day ? { day, won: 1 } : { day: voyage.hunts.day, won: voyage.hunts.won + 1 };
   take(village, reward);
+  addDeed(village, 'hunt');
   countQuest(village, 'hunt', 1);
   return reward;
 }
@@ -131,6 +144,62 @@ export function train(village: Village, id: HeroId): boolean {
   const cost = levelCost(hero.level);
   for (const resource of RESOURCES) village.stock[resource] -= cost[resource] ?? 0;
   hero.level += 1;
+  return true;
+}
+
+// ───────── 장비 벼리기 ─────────
+
+/** 세 번째 바다를 지나면 장비를 벼릴 수 있다. */
+export const canForge = (voyage: Voyage): boolean => seaOpen(voyage, 4);
+
+export const gearCost = (level: number): { iron: number; goods: Cost } => ({ iron: GEAR_IRON[level - 1], goods: costAt(GEAR_COST, GEAR_WORTH[level - 1]) });
+
+export type ForgeBlock = 'locked' | 'top' | 'iron' | 'cost';
+
+export function forgeBlock(village: Village, id: HeroId, slot: GearId): ForgeBlock | null {
+  const { voyage } = village;
+  if (!canForge(voyage) || !voyage.joined.includes(id)) return 'locked';
+  const level = voyage.heroes[id].gear[slot];
+  if (level >= GEAR_TOP) return 'top';
+  const { iron, goods } = gearCost(level + 1);
+  if (voyage.iron < iron) return 'iron';
+  return Object.keys(lacking(village, goods)).length > 0 ? 'cost' : null;
+}
+
+export function forge(village: Village, id: HeroId, slot: GearId): boolean {
+  if (forgeBlock(village, id, slot)) return false;
+  const { voyage } = village;
+  const { gear } = voyage.heroes[id];
+  const { iron, goods } = gearCost(gear[slot] + 1);
+  for (const resource of RESOURCES) village.stock[resource] -= goods[resource] ?? 0;
+  voyage.iron -= iron;
+  gear[slot] += 1;
+  return true;
+}
+
+/** 편성한 영웅 가운데 지금 벼릴 수 있는 장비가 있는지 */
+export const anyForge = (village: Village): boolean => village.voyage.party.some((id) => GEARS.some((slot) => forgeBlock(village, id, slot) === null));
+
+// ───────── 유물 닦기 ─────────
+
+/** 유물을 한 단계 올리는 데 드는 별조개. 찾지 못했거나 다 올렸으면 null */
+export function relicCost(voyage: Voyage, id: RelicId): number | null {
+  const level = voyage.relics[id];
+  return level < 1 ? null : (RELIC_SHELLS[level - 1] ?? null);
+}
+
+/** 그 단계의 유물이 하는 일 */
+export function relicText(id: RelicId, level: number): string {
+  const { about, each } = RELIC[id];
+  const size = each * level;
+  return about.replace('#', String(each < 1 ? Math.round(size * 100) : size));
+}
+
+export function raiseRelic(village: Village, id: RelicId): boolean {
+  const cost = relicCost(village.voyage, id);
+  if (cost === null || village.shells < cost) return false;
+  village.shells -= cost;
+  village.voyage.relics[id] += 1;
   return true;
 }
 

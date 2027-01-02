@@ -3,7 +3,7 @@
  * 걸음은 적힌 차례대로 가고, 이미 해낸 걸음은 건너뛴다. 아직 때가 아닌 걸음(when)에서는 말없이 기다린다.
  * 화면은 guide-view.ts에 있다.
  */
-import { GUIDE_GIFT, GUIDE_STEPS, OIL, RESOURCE_NAME, RESOURCES, type BuildingId, type GuideId } from './data';
+import { DEEDS, GUIDE_GIFT, GUIDE_STEPS, OIL, RESOURCE_NAME, RESOURCES, type BuildingId, type GuideId } from './data';
 import { buildBlock, costOf, formatAmount, idle, lacking, missingFor, openSlots, type Village } from './rules';
 
 /** 손가락이 가리키는 곳: 섬의 건물이나 아래쪽 단추 */
@@ -127,5 +127,7 @@ export const HANDBOOK: readonly { title: string; lines: readonly string[] }[] = 
   { title: '주민과 일터', lines: ['일터마다 주민을 맡겨야 자원이 쌓여요', '쌓인 것은 말풍선이나 거두기로 거둬요', '물고기가 떨어지면 배가 고파 기분이 나빠져요', '주민 창의 알아서 맡기기가 가장 쉬워요'] },
   { title: '등불과 기름', lines: [`등대 ${OIL.from}레벨부터 등불이 기름을 써요`, '기름이 떨어지면 불이 꺼지고 주민이 앓아요', '안개가 짙은 날에는 환하게 켜 두면 안전해요', '하루 한 번 등대 축제로 두 배를 모아요'] },
   { title: '안개 바다 탐험', lines: ['선착장을 지으면 영웅들과 바다로 나가요', '싸움은 저절로 하고, 기술은 직접 누르면 더 세요', '적이 힘을 모을 때 기술을 쓰면 끊을 수 있어요', '힘이 모자라면 영웅을 키우고 다시 가요'] },
-  { title: '짙은 안개 밤', lines: ['방벽을 지으면 화요일과 금요일 밤에 짐승이 와요', '직접 지켜도 되고 맡겨 두어도 돼요', '놓치면 주민 몇이 앓지만 건물은 그대로예요'] },
+  { title: '장비와 유물', lines: ['불꽃 바위 섬을 지나면 무쇠로 장비를 벼려요', '무쇠는 잠긴 도시와 떠도는 짐승, 안개 밤에서 나와요', '바다의 안개를 다 걷으면 유물을 찾아요', '유물은 별조개로 닦으면 더 세져요'] },
+  { title: '짙은 안개 밤', lines: ['방벽을 지으면 화요일과 금요일 밤에 짐승이 와요', '직접 지켜도 되고 맡겨 두어도 돼요', '놓치면 주민 몇이 앓지만 건물은 그대로예요', '아예 놓친 밤은 다음 날 한 번 다시 막을 수 있어요'] },
+  { title: '남는 것과 이번 주 활약', lines: ['의뢰 창의 교환소에서 자원을 별조개로 바꿔요', '오두막에서 마을을 꾸미면 기분이 좋아져요', `안개 한 칸 ${DEEDS.tile}점, 막은 물결 ${DEEDS.wave}점이에요`, `떠도는 짐승과 의뢰는 ${DEEDS.hunt}점씩, 월요일에 새로 세요`] },
 ];
