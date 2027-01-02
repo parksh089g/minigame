@@ -5,7 +5,7 @@
 import './app-globals';
 import { expect, type Page } from '@playwright/test';
 import { HULA_SCENE } from '../src/games/hula/data';
-import { hiddenTexts, it, openApp, startScene, tapAt, tapText, waitForScene } from './app';
+import { hiddenTexts, it, openApp, startScene, tapAt, tapText, textPoint, waitForScene } from './app';
 
 const WAIT = { timeout: 20_000 } as const;
 
@@ -137,4 +137,44 @@ it('훌라: 탁자에 혼자 놓인 7에 같은 무늬 8·9를 골라 한꺼번�
   const melds = await page.evaluate((key) => (window.__pocketArcade?.scene.getScene(key) as unknown as HulaView).state!.melds.map((m) => m.cards), HULA_SCENE);
   expect(melds).toEqual([[6, 7, 8]]);
   expect((await view(page))!.hand).not.toContain(7);
+});
+
+/** 지금 판을 내가 이긴 것으로 끝낸다(진 쪽 손에 남은 숫자 10). */
+async function winRound(page: Page): Promise<void> {
+  await page.evaluate((key) => {
+    const scene = window.__pocketArcade?.scene.getScene(key) as unknown as {
+      state: { phase: string; result: unknown };
+      endRound(): void;
+    };
+    scene.state.phase = 'over';
+    scene.state.result = { winner: 'me', how: 'out', left: { me: 0, cpu: 10 }, penalty: 10, shutout: false };
+    scene.endRound();
+  }, HULA_SCENE);
+}
+
+const seriesOf = (page: Page): Promise<{ me: number; cpu: number; round: number } | null> =>
+  page.evaluate((key) => (window.__pocketArcade?.scene.getScene(key) as unknown as { series: { me: number; cpu: number; round: number } | null }).series, HULA_SCENE);
+
+it('훌라 100점 내기: 판을 이긴 점수를 모아 다음 판으로 잇고, 100점에 닿으면 결과 화면이 뜬다', async ({ page }) => {
+  await openApp(page);
+  await startScene(page, HULA_SCENE);
+  await tapText(page, HULA_SCENE, '100점 내기');
+  expect(await hiddenTexts(page, HULA_SCENE), '내기를 고른 준비 화면').toEqual([]);
+  await tapText(page, HULA_SCENE, '보통');
+  await expect.poll(() => seriesOf(page), WAIT).toEqual({ me: 0, cpu: 0, round: 1 });
+  await expect.poll(async () => (await view(page))?.phase, WAIT).toBeDefined();
+  await winRound(page);
+  await expect.poll(() => seriesOf(page), WAIT).toEqual({ me: 10, cpu: 0, round: 2 });
+  // 판을 끝내려고 탁자를 비워 둔 채라 탁자의 안내 글은 결과 판에 가린다. 내기의 점수와 다음 판 버튼만 본다.
+  await expect.poll(() => textPoint(page, HULA_SCENE, '내기  나 10 : 0 컴퓨터 · 100점 먼저'), WAIT).not.toBeNull();
+  await tapText(page, HULA_SCENE, '다음 판 (2판째)');
+  await expect.poll(async () => (await seriesOf(page))?.round, WAIT).toBe(2);
+  await expect.poll(async () => (await view(page))?.phase, WAIT).toBeDefined();
+
+  // 거의 다 모은 내기의 마지막 판을 이기면 결과 화면이 뜬다.
+  await startScene(page, HULA_SCENE, { level: 'normal', series: { me: 95, cpu: 40, round: 6 } });
+  await expect.poll(async () => (await view(page))?.phase, WAIT).toBeDefined();
+  await winRound(page);
+  await expect.poll(async () => (await seriesOf(page))?.me, WAIT).toBe(105);
+  await waitForScene(page, 'Result');
 });
