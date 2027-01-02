@@ -100,6 +100,8 @@ export class DragonFlockScene extends MiniGameScene {
   protected readonly gameId = DRAGON_GAME_ID;
 
   phase: Phase = 'loading';
+  /** 화면 점검이 화질 단계를 들여다보고 고정할 수 있게 연다. */
+  readonly quality = quality;
   /** 하고 있는 판. 자동 점검이 들여다본다. */
   run: RunState | null = null;
   private view: View3d | null = null;

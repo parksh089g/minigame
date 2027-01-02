@@ -5,17 +5,20 @@
  */
 import {
   BoxGeometry,
+  Color,
   BufferGeometry,
   ConeGeometry,
   CylinderGeometry,
+  DodecahedronGeometry,
   Group,
   Mesh,
-  MeshLambertMaterial,
+  MeshPhongMaterial,
   Scene,
   SphereGeometry,
   TorusGeometry,
 } from 'three';
 import { REGION_SIZE } from './data';
+import { bakeShade, clay } from './look';
 import { cloudGeometry, merge, part, type Vec } from './models';
 
 /** 화면에서 섬이 놓일 자리와 크기(px) */
@@ -47,14 +50,57 @@ const BUILD_TIME = 0.5;
 
 const ROOFS = ['#ff8f8f', '#6fc3ff', '#ffb35c', '#8a6bd1', '#ff7a5c', '#5fa8e8', '#ff9fc4', '#4fb39a', '#7fb2ff', '#ff8f8f', '#5fc4d6', '#9a86e0', '#ffa65c', '#ff9fc4', '#6fc08a', '#5a8fe0', '#e0705c', '#6fae7a', '#ff8fb0', '#d9a05c', '#c98a52', '#4f8fd6', '#8f97c9', '#ff7a3c'] as const;
 
-const ball = (detail = 9): SphereGeometry => new SphereGeometry(1, detail, Math.max(6, Math.round(detail * 0.7)));
+const ball = (detail = 12): SphereGeometry => new SphereGeometry(1, detail, Math.max(6, Math.round(detail * 0.7)));
+
+/**
+ * 섬 아래의 떠 있는 바위: 둥근 둘레에 층이 진 흙과 바위, 아래로 매달린 돌 몇 개.
+ * 여덟 섬이 같은 뼈대를 쓰고 색만 다르다. seed로 돌의 자리를 조금씩 바꾼다.
+ */
+function rockBase(side: string, under: string, seed: number): BufferGeometry[] {
+  const parts = [
+    part(new CylinderGeometry(1.8, 1.45, 0.42, 24), side, { at: [0, -0.24, 0] }),
+    part(new CylinderGeometry(1.45, 1.05, 0.5, 20), under, { at: [0, -0.68, 0] }),
+    part(new ConeGeometry(1.05, 1, 16), under, { at: [0, -1.3, 0], turn: [Math.PI, 0, 0], scale: [1, 0.75, 1] }),
+  ];
+  // 둘레에 튀어나온 바위와 아래로 매달린 돌
+  for (let i = 0; i < 7; i += 1) {
+    const a = (i / 7) * Math.PI * 2 + seed * 0.7;
+    const r = 1.25 - (i % 3) * 0.15;
+    parts.push(
+      part(new DodecahedronGeometry(1), i % 2 === 0 ? side : under, {
+        at: [Math.cos(a) * r, -0.62 - (i % 3) * 0.2, Math.sin(a) * r],
+        turn: [a, i, 0],
+        scale: [0.26 + (i % 2) * 0.08, 0.2, 0.24],
+      }),
+    );
+  }
+  for (const [x, z, s] of [[0.3, 0.2, 0.22], [-0.25, -0.15, 0.18]] as const) {
+    parts.push(part(new DodecahedronGeometry(1), under, { at: [x + (seed % 3) * 0.05, -1.5 - s * 0.6, z], turn: [seed, x, z], scale: [s, s * 1.2, s] }));
+  }
+  return parts;
+}
+
+/** 땅 위의 작은 풀포기와 조약돌 */
+function tufts(grass: string, pebble: string, seed: number): BufferGeometry[] {
+  const parts: BufferGeometry[] = [];
+  for (let i = 0; i < 6; i += 1) {
+    const a = (i / 6) * Math.PI * 2 + seed;
+    const r = 0.9 + ((i * 7 + seed) % 5) * 0.14;
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r;
+    if (i % 2 === 0) {
+      for (const d of [-0.06, 0.06, 0]) parts.push(part(new ConeGeometry(0.05, 0.22, 4), grass, { at: [x + d, 0.36, z + d * 0.5], turn: [d * 3, 0, d * 4] }));
+    } else parts.push(part(new DodecahedronGeometry(1), pebble, { at: [x, 0.3, z], turn: [i, a, 0], scale: [0.09, 0.06, 0.08] }));
+  }
+  return parts;
+}
 
 /** 서리 하늘의 섬: 눈 덮인 땅에 침엽수, 얼음 연못, 눈사람 같은 것을 하나씩 놓는다. */
 function snowLandGeometry(index: number): BufferGeometry {
   const parts = [
-    part(new CylinderGeometry(1.75, 1, 0.8, 10), '#9aa6c9', { at: [0, -0.45, 0] }),
-    part(new ConeGeometry(1, 1, 9), '#7f8bb3', { at: [0, -1.2, 0], turn: [Math.PI, 0, 0], scale: [1, 0.8, 1] }),
-    part(ball(14), ['#eef6ff', '#f3f0ff', '#e6f6fb', '#e9ecff', '#fff4ea', '#fdf1f7', '#eefaf1', '#e4f1ff'][index], { scale: [1.9, 0.32, 1.9] }),
+    ...rockBase('#a8b3d4', '#7f8bb3', index + 8),
+    ...tufts('#ffffff', '#c9d2ea', index),
+    part(ball(24), ['#eef6ff', '#f3f0ff', '#e6f6fb', '#e9ecff', '#fff4ea', '#fdf1f7', '#eefaf1', '#e4f1ff'][index], { scale: [1.9, 0.32, 1.9] }),
     part(ball(8), '#ffffff', { at: [0.75, 0.14, 0.85], scale: [0.62, 0.2, 0.5] }),
     ...[-1.1, -0.45, 0.3, 1].map((x, i) =>
       part(new ConeGeometry(0.11, 0.5 + (i % 2) * 0.25, 5), '#d5f1ff', { at: [x, -0.42, Math.sqrt(1.75 * 1.75 - x * x) - 0.05], turn: [Math.PI, 0, 0] }),
@@ -97,9 +143,9 @@ function snowLandGeometry(index: number): BufferGeometry {
 /** 노을 화산의 섬: 붉은 바위 위의 따뜻한 모래땅에 온천, 야자수, 선인장, 작은 화산 같은 것을 하나씩 놓는다. */
 function emberLandGeometry(index: number): BufferGeometry {
   const parts = [
-    part(new CylinderGeometry(1.75, 1, 0.8, 10), '#8a5a4f', { at: [0, -0.45, 0] }),
-    part(new ConeGeometry(1, 1, 9), '#6e4340', { at: [0, -1.2, 0], turn: [Math.PI, 0, 0], scale: [1, 0.8, 1] }),
-    part(ball(14), ['#e8b07a', '#d9b88a', '#f0b89a', '#ecc58f', '#d9a27a', '#e6bc8a', '#dcb98f', '#e8a87a'][index], { scale: [1.9, 0.32, 1.9] }),
+    ...rockBase('#9a6656', '#6e4340', index + 16),
+    ...tufts('#c9a25f', '#b08a78', index),
+    part(ball(24), ['#e8b07a', '#d9b88a', '#f0b89a', '#ecc58f', '#d9a27a', '#e6bc8a', '#dcb98f', '#e8a87a'][index], { scale: [1.9, 0.32, 1.9] }),
     part(ball(8), '#f6d2a2', { at: [0.75, 0.14, 0.85], scale: [0.62, 0.2, 0.5] }),
     part(new BoxGeometry(0.16, 0.7, 0.1), '#ff8a3d', { at: [-0.9, -0.5, 1.45], turn: [0.3, 0, -0.1] }),
   ];
@@ -153,9 +199,9 @@ function landGeometry(index: number): BufferGeometry {
   const grass = snow ? '#eef6ff' : ['#92d67c', '#8ed6a0', '#b6dc7a', '#86cf86', '#d9b45f', '#eef6ff', '#a4dd8c', '#7fc8a4'][index];
   const light = snow ? '#ffffff' : ['#b0e596', '#b2ebc0', '#d2ee9c', '#a8e2a2', '#efcf84', '#ffffff', '#c6efac', '#a2dfc0'][index];
   const parts = [
-    part(new CylinderGeometry(1.75, 1, 0.8, 10), '#c79a78', { at: [0, -0.45, 0] }),
-    part(new ConeGeometry(1, 1, 9), '#a97d61', { at: [0, -1.2, 0], turn: [Math.PI, 0, 0], scale: [1, 0.8, 1] }),
-    part(ball(14), grass, { scale: [1.9, 0.32, 1.9] }),
+    ...rockBase('#c99a76', '#9c735a', index),
+    ...tufts(snow ? '#ffffff' : grass, '#d8c7b4', index),
+    part(ball(24), grass, { scale: [1.9, 0.32, 1.9] }),
     part(ball(8), light, { at: [0.75, 0.14, 0.85], scale: [0.62, 0.2, 0.5] }),
   ];
   const tree = (x: number, z: number, s: number, color: string, pine = false): void => {
@@ -199,18 +245,55 @@ function landGeometry(index: number): BufferGeometry {
 
 const HOUSE: Vec = [0.1, 0, -0.45];
 
+/** 고친 집: 돌 주춧돌 위의 흰 벽, 기와가 층진 박공지붕, 창틀과 화분, 문 앞 디딤돌까지 놓는다. */
 function houseGeometry(index: number): BufferGeometry {
   const [x, , z] = HOUSE;
   const roof = ROOFS[index];
-  return merge([
-    part(new BoxGeometry(1.25, 0.95, 1), '#fff4df', { at: [x, 0.7, z] }),
-    part(new ConeGeometry(1, 1, 4), roof, { at: [x, 1.6, z], turn: [0, Math.PI / 4, 0], scale: [1.18, 0.9, 1.1] }),
-    part(new BoxGeometry(0.2, 0.45, 0.2), '#d9a184', { at: [x + 0.42, 1.72, z - 0.1] }),
-    part(new BoxGeometry(0.3, 0.52, 0.06), '#b57b52', { at: [x - 0.25, 0.5, z + 0.51] }),
-    part(ball(5), '#ffd95e', { at: [x - 0.16, 0.5, z + 0.56], scale: 0.035 }),
-    part(new BoxGeometry(0.32, 0.3, 0.06), '#8fd0ff', { at: [x + 0.28, 0.76, z + 0.51] }),
-    part(new BoxGeometry(0.4, 0.08, 0.12), roof, { at: [x + 0.28, 0.57, z + 0.54] }),
-  ]);
+  const dark = `#${new Color(roof).multiplyScalar(0.78).getHexString()}`;
+  const parts = [
+    // 주춧돌과 벽
+    part(new BoxGeometry(1.36, 0.16, 1.1), '#c9bfb3', { at: [x, 0.28, z] }),
+    part(new BoxGeometry(1.25, 0.9, 1), '#fff4df', { at: [x, 0.8, z] }),
+    // 모서리 기둥
+    ...[-1, 1].flatMap((sx) => [-1, 1].map((sz) => part(new BoxGeometry(0.09, 0.9, 0.09), '#c79468', { at: [x + sx * 0.6, 0.8, z + sz * 0.48] }))),
+    part(new BoxGeometry(1.3, 0.07, 1.04), '#c79468', { at: [x, 1.24, z] }),
+    // 박공벽: 세모 기둥을 눕혀 지붕 밑을 채운다.
+    part(new CylinderGeometry(0.716, 0.716, 1.0, 3), '#fff4df', { at: [x, 1.39, z], turn: [-Math.PI / 2, 0, 0], scale: [1, 1, 0.42] }),
+    // 문과 손잡이, 디딤돌
+    part(new BoxGeometry(0.32, 0.54, 0.06), '#b57b52', { at: [x - 0.25, 0.62, z + 0.51] }),
+    part(new BoxGeometry(0.38, 0.06, 0.08), '#8f5f3a', { at: [x - 0.25, 0.9, z + 0.52] }),
+    part(ball(6), '#ffd95e', { at: [x - 0.15, 0.62, z + 0.56], scale: 0.035 }),
+    part(new CylinderGeometry(0.2, 0.22, 0.06, 10), '#d8cfc4', { at: [x - 0.25, 0.22, z + 0.72] }),
+    // 창: 틀, 유리, 십자살, 꽃상자
+    part(new BoxGeometry(0.4, 0.36, 0.05), '#ffffff', { at: [x + 0.28, 0.86, z + 0.51] }),
+    part(new BoxGeometry(0.32, 0.28, 0.06), '#8fd0ff', { at: [x + 0.28, 0.86, z + 0.515] }),
+    part(new BoxGeometry(0.32, 0.03, 0.07), '#ffffff', { at: [x + 0.28, 0.86, z + 0.52] }),
+    part(new BoxGeometry(0.03, 0.28, 0.07), '#ffffff', { at: [x + 0.28, 0.86, z + 0.52] }),
+    part(new BoxGeometry(0.44, 0.1, 0.14), dark, { at: [x + 0.28, 0.64, z + 0.56] }),
+    part(ball(6), '#ff8fb0', { at: [x + 0.18, 0.72, z + 0.58], scale: 0.055 }),
+    part(ball(6), '#fff07a', { at: [x + 0.3, 0.73, z + 0.58], scale: 0.055 }),
+    part(ball(6), '#ff8fb0', { at: [x + 0.41, 0.72, z + 0.58], scale: 0.055 }),
+    // 굴뚝
+    part(new BoxGeometry(0.2, 0.5, 0.2), '#d9a184', { at: [x + 0.4, 1.78, z - 0.15] }),
+    part(new BoxGeometry(0.26, 0.07, 0.26), '#b8826a', { at: [x + 0.4, 2.04, z - 0.15] }),
+  ];
+  // 박공지붕: 양쪽 비탈에 판을 얹고, 판마다 진한 기와 줄을 두 줄 긋는다.
+  const slope = Math.atan2(0.5, 0.7);
+  for (const side of [-1, 1]) {
+    const turn: Vec = [0, 0, -side * slope];
+    parts.push(part(new BoxGeometry(1.0, 0.09, 1.3), roof, { at: [x + side * 0.36, 1.53, z], turn }));
+    for (const along of [0.15, 0.55]) {
+      const d = 0.86 * along;
+      parts.push(
+        part(new BoxGeometry(0.08, 0.05, 1.32), dark, {
+          at: [x + side * (0.7 - d * Math.cos(slope) + 0.02), 1.29 + d * Math.sin(slope) + 0.06, z],
+          turn,
+        }),
+      );
+    }
+  }
+  parts.push(part(new CylinderGeometry(0.07, 0.07, 1.36, 8), dark, { at: [x, 1.79, z], turn: [Math.PI / 2, 0, 0] }));
+  return merge(parts);
 }
 
 /** 부서진 집: 벽은 낮고 지붕은 반쯤 내려앉았으며 판자가 흩어져 있다. */
@@ -300,9 +383,8 @@ function folkGeometry(index: number): BufferGeometry {
 }
 
 /** 가운데에서 바깥으로 색이 번지는 재질. life가 0이면 잿빛, 1이면 제 색이다. */
-function landMaterial(life: { value: number }): MeshLambertMaterial {
-  const material = new MeshLambertMaterial({ vertexColors: true });
-  material.onBeforeCompile = (shader) => {
+function landMaterial(life: { value: number }): MeshPhongMaterial {
+  return clay((shader) => {
     shader.uniforms.life = life;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying float spread;')
@@ -316,8 +398,7 @@ function landMaterial(life: { value: number }): MeshLambertMaterial {
         float bloom = smoothstep(spread - 0.12, spread + 0.12, life * 1.3 - 0.12);
         diffuseColor.rgb = mix(vec3(0.30, 0.29, 0.40) + grey * 0.30, diffuseColor.rgb, bloom);`,
       );
-  };
-  return material;
+  }, 'land');
 }
 
 interface Plot {
@@ -342,18 +423,18 @@ export class Isle {
 
   /** first번째(0부터) 섬부터 count개 */
   constructor(scene: Scene, first: number, count: number) {
-    const cloudShape = cloudGeometry();
-    const solid = new MeshLambertMaterial({ vertexColors: true });
+    const cloudShape = bakeShade(cloudGeometry());
+    const solid = clay();
     this.plots = Array.from({ length: count }, (_, i) => {
       const index = first + i;
       const life = { value: 0 };
       const material = landMaterial(life);
       const group = new Group();
-      const house = new Mesh(houseGeometry(index), material);
-      const ruin = new Mesh(ruinGeometry(index), material);
-      const folk = new Mesh(folkGeometry(index), solid);
+      const house = new Mesh(bakeShade(houseGeometry(index)), material);
+      const ruin = new Mesh(bakeShade(ruinGeometry(index)), material);
+      const folk = new Mesh(bakeShade(folkGeometry(index)), solid);
       const cloud = new Mesh(cloudShape, solid);
-      group.add(new Mesh(landGeometry(index), material), house, ruin, folk, cloud);
+      group.add(new Mesh(bakeShade(landGeometry(index)), material), house, ruin, folk, cloud);
       this.group.add(group);
       return { group, house, ruin, folk, cloud, life, look: { revived: false, home: false }, reviving: 0, building: 0, hop: 0 };
     });

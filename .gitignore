@@ -9,5 +9,5 @@ coverage
 # 화면 점검(Playwright)이 남기는 것
 test-results
 playwright-report
-# 그림을 굽는 스크립트(scripts/fog-harbor-art)가 남기는 것
+# 그림을 굽는 스크립트(scripts/*-art)가 남기는 것
 __pycache__

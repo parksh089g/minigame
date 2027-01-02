@@ -8,8 +8,8 @@ import { FONT_SIZE, GAME_WIDTH, THEME_CSS } from '../../config';
 import { addText } from '../../core/ui';
 import { store } from '../../core/store';
 import { allySpot, cellCorner, pairLinks, shapeCells, shapeSize, starOf, type Ally } from './allies';
-import { ALLY_SHOT, allyTexture, ENEMY_TINT, enemyTexture, LOOK, TEX } from './art';
-import { ALLIES, CELL_COUNT, ENEMIES, GARDEN_CELLS, HOP, SHOOTER, type AllyId, type EnemyKind } from './data';
+import { ALLY_SHOT, allyTexture, BACKDROP, ENEMY_TINT, enemyTexture, LOOK, TEX } from './art';
+import { ALLIES, ENEMIES, GARDEN_CELLS, HOP, SHOOTER, type AllyId, type EnemyKind } from './data';
 import { toScreenY, type FieldLayout } from './layout';
 import { drawHeart } from './pair-mark';
 import { chargePhase, isBuried, type Enemy, type RunState, type SimEvent } from './sim';
@@ -71,7 +71,7 @@ const ALLY_FOOT = 3;
 /** 동료 그림의 세로 길이(배율 1) */
 const ALLY_ART_HEIGHT = 38;
 /** 동료가 차지한 칸을 칠하는 색과 짙기 */
-const PLOT = { color: 0xfff0c9, alpha: 0.75, inset: 1.5 } as const;
+const PLOT = { color: 0xfff0c9, alpha: 0.45, inset: 1.5 } as const;
 
 /** 흙의 색: 땅강아지가 파고들고 나올 때와 장수풍뎅이가 내달릴 때 튄다. */
 const DIRT = 0xd9b48f;
@@ -84,7 +84,7 @@ export class FieldView {
   private readonly spare: Phaser.GameObjects.Image[] = [];
   private readonly bars: Phaser.GameObjects.Graphics;
   private readonly sparks: Phaser.GameObjects.Graphics;
-  private readonly fence: Phaser.GameObjects.Graphics;
+  private readonly fence: Phaser.GameObjects.Image;
   private readonly gun: Phaser.GameObjects.Image;
   private readonly shooter: Phaser.GameObjects.Image;
   private readonly allies = new Map<Ally, AllyView>();
@@ -103,7 +103,7 @@ export class FieldView {
     private readonly depth: number,
   ) {
     this.drawGround();
-    this.fence = scene.add.graphics().setDepth(depth + 3);
+    this.fence = scene.add.image(0, 0, TEX.fence).setOrigin(0, 0).setDepth(depth + 3);
     this.bars = scene.add.graphics().setDepth(depth + 2.5);
     this.sparks = scene.add.graphics().setDepth(depth + 5);
     // 동료의 그림 위, 별 글자 밑
@@ -124,55 +124,23 @@ export class FieldView {
 
   private drawGround(): void {
     const { scene, layout } = this;
+    // 그림을 받지 못했을 때를 위한 바탕색
     const g = scene.add.graphics().setDepth(this.depth);
     g.fillStyle(LOOK.grass, 1);
     g.fillRect(0, 0, GAME_WIDTH, layout.fenceY + 6);
-    // 풀 포기를 여기저기 놓는다. 판마다 같은 자리에 놓이도록 정해진 차례의 수를 쓴다.
-    g.fillStyle(LOOK.tuft, 1);
-    let seed = 7;
-    const next = (): number => {
-      seed = (seed * 16807) % 2147483647;
-      return seed / 2147483647;
-    };
-    const span = layout.fenceY - layout.top;
-    for (let index = 0; index < 26; index += 1) {
-      const x = 8 + next() * (GAME_WIDTH - 16);
-      const y = layout.top + 6 + next() * (span - 22);
-      g.fillEllipse(x - 3, y, 5, 3);
-      g.fillEllipse(x + 3, y, 5, 3);
-      g.fillEllipse(x, y - 2, 4, 5);
-    }
-    // 울타리 아래의 텃밭: 흙과 이랑, 그 위의 새싹
     g.fillStyle(LOOK.soil, 1);
     g.fillRect(0, layout.fenceY + 4, GAME_WIDTH, layout.height - layout.fenceY);
-    // 동료가 서는 칸: 물총의 양옆에 넷씩, 세 줄. 칸마다 북돋운 두둑
-    const size = GARDEN_CELLS.cell;
-    for (let cell = 0; cell < CELL_COUNT; cell += 1) {
-      const corner = cellCorner(cell);
-      const x = corner.x;
-      const y = toScreenY(layout, corner.y);
-      g.fillStyle(LOOK.furrow, 1);
-      g.fillRoundedRect(x + 1.5, y + 1.5, size - 3, size - 3, 5);
-      g.fillStyle(LOOK.soil, 1);
-      g.fillRoundedRect(x + 4, y + 4, size - 8, size - 9, 3.5);
+    // 풀밭은 길게 구워 두었으니 아래 끝을 울타리에 맞추고 위쪽은 화면 밖으로 넘긴다.
+    if (scene.textures.exists(TEX.field)) scene.add.image(0, layout.fenceY + 6, TEX.field).setOrigin(0, 1).setDepth(this.depth);
+    // 텃밭: 동료가 서는 두둑 스물넷(물총의 양옆에 넷씩, 세 줄)이 칸 자리에 맞춰 구워져 있다.
+    if (scene.textures.exists(TEX.garden)) {
+      scene.add.image(0, layout.fenceY - BACKDROP.gardenTop, TEX.garden).setOrigin(0, 0).setDepth(this.depth);
     }
   }
 
-  /** 울타리를 그린다. lean은 갉혀서 흔들리는 정도(-1~1)다. */
+  /** 울타리를 놓는다. lean은 갉혀서 흔들리는 정도(-1~1)다. */
   private drawFence(lean: number): void {
-    const g = this.fence;
-    const y = this.layout.fenceY;
-    g.clear();
-    g.fillStyle(LOOK.woodDeep, 1);
-    g.fillRoundedRect(-2, y + 2, GAME_WIDTH + 4, 4, 2);
-    const pitch = 12;
-    for (let x = 3; x < GAME_WIDTH; x += pitch) {
-      const dx = lean * 1.2;
-      g.fillStyle(LOOK.woodDeep, 1);
-      g.fillRoundedRect(x + dx, y - 7, 7, 17, 2.5);
-      g.fillStyle(LOOK.wood, 1);
-      g.fillRoundedRect(x + dx, y - 8, 7, 16, 2.5);
-    }
+    this.fence.setPosition(-BACKDROP.fenceLeft + lean * 1.2, this.layout.fenceY - BACKDROP.fenceTop);
   }
 
   private take(texture: string): Phaser.GameObjects.Image {

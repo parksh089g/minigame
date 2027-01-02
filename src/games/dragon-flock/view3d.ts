@@ -6,10 +6,8 @@
  * 비행대가 늘 원점에 있고 세계가 카메라 쪽(+z)으로 흘러온다. 판의 z는 three의 -z다.
  */
 import {
-  AmbientLight,
   BufferGeometry,
   CanvasTexture,
-  CircleGeometry,
   Color,
   DirectionalLight,
   DoubleSide,
@@ -24,7 +22,7 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
-  MeshLambertMaterial,
+  MeshPhongMaterial,
   PerspectiveCamera,
   PlaneGeometry,
   Quaternion,
@@ -36,6 +34,7 @@ import {
 } from 'three';
 import { FONT_FAMILY } from '../../config';
 import { EDGE, ENDLESS_LEG, ENDLESS_WAVES, endlessRegion, KIND_NAME, KINDS, PERK_NAME, PERKS, REGION_SIZE, REGIONS, regionOf, STRIKE, type FoeKind, type Kind, type Perk } from './data';
+import { bakeShade, clay, rim, softShadowTexture } from './look';
 import { Isle, ISLE_DISTANCE, type IsleLayout } from './isle3d';
 import {
   bossGeometry,
@@ -113,6 +112,53 @@ const MOODS: readonly Mood[] = [
   { top: '#d9607a', bottom: '#ffb88f', puff: '#ffd0bd', light: 0.9 },
   { top: '#4a3470', bottom: '#d98a8f', puff: '#e6b8c0', light: 0.84 },
 ];
+/**
+ * 하늘 그림: 위에서 아래로 번지는 빛깔에, 해가 있는 왼쪽 위의 환한 빛무리와 지평선의 옅은 띠를 얹는다.
+ * 화면 전체에 늘여 깔리는 배경이라 작게 그려도 된다.
+ */
+function skyCanvas(mood: Mood): HTMLCanvasElement {
+  const width = 128;
+  const height = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const c = canvas.getContext('2d');
+  if (!c) return canvas;
+  const shade = c.createLinearGradient(0, 0, 0, height);
+  shade.addColorStop(0, mood.top);
+  shade.addColorStop(0.46, mood.bottom);
+  shade.addColorStop(1, mood.bottom);
+  c.fillStyle = shade;
+  c.fillRect(0, 0, width, height);
+  // 해의 빛무리. 세로로 늘어나 보이므로 가로로 넓혀 그린다.
+  c.save();
+  c.scale(2, 1);
+  const glow = c.createRadialGradient(width * 0.12, height * 0.1, 0, width * 0.12, height * 0.1, height * 0.42);
+  glow.addColorStop(0, 'rgba(255, 250, 235, 0.55)');
+  glow.addColorStop(0.35, 'rgba(255, 244, 220, 0.2)');
+  glow.addColorStop(1, 'rgba(255, 244, 220, 0)');
+  c.fillStyle = glow;
+  c.fillRect(0, 0, width, height);
+  c.restore();
+  // 지평선 둘레의 옅은 띠
+  const haze = c.createLinearGradient(0, height * 0.3, 0, height * 0.62);
+  haze.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  haze.addColorStop(0.55, 'rgba(255, 255, 255, 0.28)');
+  haze.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  c.fillStyle = haze;
+  c.fillRect(0, 0, width, height);
+  // 네 귀퉁이를 조금 어둡게 해서 가운데로 눈이 가게 한다.
+  c.save();
+  c.scale(1, height / width);
+  const corner = c.createRadialGradient(width / 2, width * 0.9, width * 0.35, width / 2, width * 0.9, width * 1.05);
+  corner.addColorStop(0, 'rgba(40, 30, 90, 0)');
+  corner.addColorStop(1, 'rgba(40, 30, 90, 0.16)');
+  c.fillStyle = corner;
+  c.fillRect(0, 0, width, width * 2);
+  c.restore();
+  return canvas;
+}
+
 export function moodOf(stage: number): number {
   const at = (stage - 1) % REGION_SIZE;
   return regionOf(stage) * SKIES + (at < 3 ? 0 : at < 6 ? 1 : 2);
@@ -135,24 +181,29 @@ const KIND_SPARK: Readonly<Record<Kind, string>> = { rock: '#b6abd6', fire: '#ff
 const clock = { value: 0 };
 
 /** 날개를 펄럭이게 하는 재질. 꼭짓점의 wing 값과 마리마다 다른 beat로 움직인다. */
-function flapMaterial(): MeshLambertMaterial {
-  const material = new MeshLambertMaterial({ vertexColors: true });
-  material.onBeforeCompile = (shader) => {
+function flapMaterial(): MeshPhongMaterial {
+  return clay((shader) => {
     shader.uniforms.clock = clock;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float wing;\nattribute float beat;\nuniform float clock;')
+      .replace('#include <common>', '#include <common>\nattribute float wing;\nattribute float beat;\nuniform float clock;\nvarying float vWing;')
+      .replace(
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>
+        float a = (sin(clock * 11.0 + beat) * 0.62 + 0.12) * wing;
+        if (wing != 0.0) objectNormal.xy = vec2(objectNormal.x * cos(a) - objectNormal.y * sin(a), objectNormal.x * sin(a) + objectNormal.y * cos(a));`,
+      )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
+        vWing = wing;
         if (wing != 0.0) {
-          float a = (sin(clock * 11.0 + beat) * 0.62 + 0.12) * wing;
           vec2 hinge = vec2(wing * 0.16, 0.14);
           vec2 arm = transformed.xy - hinge;
           transformed.xy = hinge + vec2(arm.x * cos(a) - arm.y * sin(a), arm.x * sin(a) + arm.y * cos(a));
         }`,
       );
-  };
-  return material;
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vWing;');
+  }, 'flap', '1.0 - abs(vWing)');
 }
 
 const tempMatrix = new Matrix4();
@@ -273,6 +324,7 @@ export class View3d {
   private readonly road: Mesh;
   private readonly roadTexture: CanvasTexture;
   private readonly sun: DirectionalLight;
+  private readonly sky: HemisphereLight;
   private readonly flat = new PlaneGeometry(1, 1);
   /** 하늘섬 화면의 섬들. 지역마다 처음 열 때 만든다. */
   private readonly islePlots: Array<Isle | undefined> = REGIONS.map(() => undefined);
@@ -305,16 +357,16 @@ export class View3d {
     this.renderer = new WebGLRenderer({ canvas: this.canvas, context, antialias: true, alpha: false });
     this.renderer.setPixelRatio(1);
     const scene = this.scene;
-    scene.add(new HemisphereLight('#ffffff', '#b9a9d8', 1.9));
-    scene.add(new AmbientLight('#ffffff', 0.35));
-    this.sun = new DirectionalLight('#fff3d8', 2);
+    this.sky = new HemisphereLight('#ffffff', '#c7a9dc', 1.7);
+    scene.add(this.sky);
+    this.sun = new DirectionalLight('#fff0d4', 3.1);
     this.sun.position.set(-4, 9, 6);
     scene.add(this.sun);
 
-    const solid = new MeshLambertMaterial({ vertexColors: true });
+    const solid = clay();
     const glow = new MeshBasicMaterial({ vertexColors: true });
     const dragon = (kind: Kind | 'leader', max: number, lite = false): Batch => {
-      const geometry = lite && kind !== 'leader' ? liteDragonGeometry(kind) : dragonGeometry(kind);
+      const geometry = bakeShade(lite && kind !== 'leader' ? liteDragonGeometry(kind) : dragonGeometry(kind), 0.5);
       const beats = new Float32Array(max);
       for (let i = 0; i < max; i += 1) beats[i] = i * 1.7;
       geometry.setAttribute('beat', new InstancedBufferAttribute(beats, 1));
@@ -324,12 +376,12 @@ export class View3d {
     this.dragons = { rock: dragon('rock', 16), fire: dragon('fire', 16), bolt: dragon('bolt', 16), leader: dragon('leader', 1) };
     this.lite = { rock: dragon('rock', CROWD[0], true), fire: dragon('fire', CROWD[0], true), bolt: dragon('bolt', CROWD[0], true) };
     this.foes = {
-      cloud: new Batch(scene, cloudGeometry(), solid, 220, true),
-      stone: new Batch(scene, stoneGeometry(), solid, 24, true),
-      egg: new Batch(scene, eggGeometry(), solid, 8, true),
-      gift: new Batch(scene, giftGeometry(), solid, 8, true),
-      ice: new Batch(scene, iceGeometry(), solid, 40, true),
-      twister: new Batch(scene, twisterGeometry(), solid, 80, true),
+      cloud: new Batch(scene, bakeShade(cloudGeometry()), solid, 220, true),
+      stone: new Batch(scene, bakeShade(stoneGeometry()), solid, 24, true),
+      egg: new Batch(scene, bakeShade(eggGeometry()), solid, 8, true),
+      gift: new Batch(scene, bakeShade(giftGeometry()), solid, 8, true),
+      ice: new Batch(scene, bakeShade(iceGeometry()), solid, 40, true),
+      twister: new Batch(scene, bakeShade(twisterGeometry()), solid, 80, true),
       wisp: new Batch(scene, wispGeometry(), glow, 80, true),
     };
     this.twisterFaces = new Batch(scene, twisterFaceGeometry(), solid, 80);
@@ -352,8 +404,8 @@ export class View3d {
       fire: new Batch(scene, shotGeometry.fire(), glow, 120),
       bolt: new Batch(scene, shotGeometry.bolt(), glow, 60),
     };
-    const shade = new MeshBasicMaterial({ color: '#4d5f96', transparent: true, opacity: 0.2, depthWrite: false });
-    this.shadows = new Batch(scene, new CircleGeometry(0.5, 14).rotateX(-Math.PI / 2), shade, 360);
+    const shade = new MeshBasicMaterial({ color: '#3f4a86', map: softShadowTexture(), transparent: true, opacity: 0.34, depthWrite: false });
+    this.shadows = new Batch(scene, new PlaneGeometry(1.15, 1.15).rotateX(-Math.PI / 2), shade, 360);
     this.shadows.mesh.renderOrder = 2;
     this.sparks = new Batch(scene, sparkGeometry(), new MeshBasicMaterial(), 160, true);
     this.rings = new Batch(scene, ringGeometry(), new MeshBasicMaterial(), 40, true);
@@ -362,11 +414,11 @@ export class View3d {
     this.snow = new Batch(scene, sparkGeometry(), new MeshBasicMaterial({ color: '#ffffff', fog: false }), SNOW);
     this.embers = new Batch(scene, sparkGeometry(), new MeshBasicMaterial({ color: '#ffb35c', fog: false }), SNOW);
     this.lavas = new Batch(scene, lavaGeometry(), glow, 10);
-    this.puffs = new Batch(scene, puffGeometry(), solid, 90, true);
-    this.islands = REGIONS.flatMap((_, region) => [0, 1].map((variant) => new Batch(scene, islandGeometry(variant, region), solid, 8)));
+    this.puffs = new Batch(scene, bakeShade(puffGeometry()), solid, 90, true);
+    this.islands = REGIONS.flatMap((_, region) => [0, 1].map((variant) => new Batch(scene, bakeShade(islandGeometry(variant, region), 0.45), solid, 8)));
     // 지역마다 대장과 큰 대장이 차례로 온다.
     this.bosses = [bossGeometry(false), bossGeometry(true), snowBossGeometry(), whaleGeometry(), ashBossGeometry(), turtleGeometry()].map((geometry) => {
-      const mesh = new Mesh(geometry, new MeshLambertMaterial({ vertexColors: true }));
+      const mesh = new Mesh(bakeShade(geometry, 0.55), clay());
       mesh.visible = false;
       scene.add(mesh);
       return mesh;
@@ -424,25 +476,16 @@ export class View3d {
     this.mood = index;
     this.region = Math.floor(index / SKIES);
     const mood = MOODS[index];
-    const canvas = document.createElement('canvas');
-    canvas.width = 4;
-    canvas.height = 256;
-    const c = canvas.getContext('2d');
-    if (c) {
-      const shade = c.createLinearGradient(0, 0, 0, 256);
-      shade.addColorStop(0, mood.top);
-      shade.addColorStop(0.42, mood.bottom);
-      shade.addColorStop(1, mood.bottom);
-      c.fillStyle = shade;
-      c.fillRect(0, 0, 4, 256);
-    }
+    const canvas = skyCanvas(mood);
     const texture = new CanvasTexture(canvas);
     texture.colorSpace = SRGBColorSpace;
     const old = this.scene.background;
     this.scene.background = texture;
     if (old instanceof CanvasTexture) old.dispose();
     this.scene.fog = new Fog(mood.bottom, 42, 92);
-    this.sun.intensity = 2 * mood.light;
+    this.sun.intensity = 3.1 * mood.light;
+    this.sky.groundColor.set(mood.top).lerp(tempColor.set('#c7a9dc'), 0.6);
+    rim.value.set(mood.bottom).lerp(tempColor.set('#ffffff'), 0.35);
   }
 
   /** 새 판을 위해 비운다. */
@@ -864,7 +907,7 @@ export class View3d {
     mesh.scale.setScalar(Math.max(0.001, size));
     mesh.position.set(boss.x, 0.7 + drop + Math.sin(clock.value * 2) * 0.18, state.z - boss.z);
     mesh.rotation.set(-0.3, 0, Math.sin(clock.value * 1.3) * 0.06 + (boss.hp > 0 ? 0 : (1 - this.bossFade) * 3));
-    (mesh.material as MeshLambertMaterial).color.setScalar(1 + this.bossFlash * 0.35);
+    (mesh.material as MeshPhongMaterial).color.setScalar(1 + this.bossFlash * 0.35);
     if (boss.hp > 0) this.shadows.add(boss.x, FLOOR, state.z - boss.z, 4.6);
   }
 

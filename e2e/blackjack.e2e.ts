@@ -42,6 +42,9 @@ it('블랙잭: 칩을 걸고 몇 판을 한다', async ({ page }) => {
     await expect.poll(async () => (await view(page)).round, { timeout: 10_000 }).toBe(round - 1);
     await tapText(page, SCENE.blackjack, `딜하기 · ${(await view(page)).bet}칩`);
     await expect.poll(async () => (await view(page)).round).toBe(round);
+    // 딜러가 A를 보이면 보험을 고르는 차례가 먼저 온다(섞은 카드에 따라). 이 점검은 보험을 들지 않는다.
+    await expect.poll(async () => (await view(page)).busy).toBe(false);
+    if ((await view(page)).phase === 'insurance') await tapText(page, SCENE.blackjack, '안 들기');
     // 사람 차례면 합이 작을 때 한 장 받고 멈춘다.
     for (let step = 0; step < 10; step += 1) {
       const state = await view(page);

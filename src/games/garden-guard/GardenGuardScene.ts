@@ -8,7 +8,7 @@ import { showBanner } from '../../scenes/GameHud';
 import { MiniGameScene, type PauseExtra, type ResultStat } from '../../scenes/MiniGameScene';
 import { noteDayScore, syncScores } from '../../online/online';
 import type { SharedStart, ShareOverride } from '../../share/link';
-import { LOOK, registerGardenTextures, TEX } from './art';
+import { loadGardenArt, LOOK, registerGardenTextures, TEX } from './art';
 import {
   addDailyRun,
   boardDayOf,
@@ -246,7 +246,6 @@ export class GardenGuardScene extends MiniGameScene {
     // Phaser는 값 없이 다시 시작하면 지난번 값을 그대로 넘긴다. "다시 하기"가 준비 화면으로 가도록 비워 둔다.
     this.sys.settings.data = {};
     this.beginMiniGame();
-    registerGardenTextures(this);
     this.phase = 'loading';
     this.lobbyPage = null;
     this.run = null;
@@ -286,10 +285,15 @@ export class GardenGuardScene extends MiniGameScene {
     }
 
     // 다른 곳에서 그사이 저장한 것이 있으면 그것을 읽어 와서 연다.
-    void Promise.all([gardenStore.refresh(), gardenDailyStore.refresh()]).then(() => {
+    // 구운 그림도 함께 받는다. 오늘의 판과 랭킹 쪽은 그림을 쓰지 않으니 기다리지 않는다(인터넷이 없어도 곧바로 열린다).
+    // 받지 못했으면 그림 없이 연다(바탕색과 빈 자리로 보인다). 앱이 설치되어 있으면 그림은 미리 받아 둔 것을 쓴다.
+    const run = mode === 'run' || mode === 'resume' || mode === 'daily';
+    const art = run || !page ? loadGardenArt().catch(() => undefined) : undefined;
+    void Promise.all([gardenStore.refresh(), gardenDailyStore.refresh(), art]).then(() => {
       // 불러오는 사이에 씬을 떠났으면 아무것도 하지 않는다.
       if (!this.sys.isActive() || this.phase !== 'loading') return;
-      if (mode === 'run' || mode === 'resume' || mode === 'daily') this.startRun(mode === 'resume', mode === 'daily');
+      registerGardenTextures(this);
+      if (run) this.startRun(mode === 'resume', mode === 'daily');
       else if (page) this.openPage(page);
       else this.openLobby();
     });
