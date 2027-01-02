@@ -1,5 +1,8 @@
 import { homeScene } from '../../core/home';
-import { fadeToScene } from '../../core/ui';
+import { addText, fadeToScene, PixelButton } from '../../core/ui';
+import { noteDayScore, syncScores } from '../../online/online';
+import { dayIndexOf, dayLabel } from '../solitaire/daily';
+import { addRankPage } from '../solitaire/rank-page';
 import { MiniGameScene, type ResultStat } from '../../scenes/MiniGameScene';
 import { PX_CSS, registerTowerTextures } from './art';
 import { BattleView } from './battle-view';
@@ -9,7 +12,9 @@ import { TOWER_GAME_ID, TOWER_SCENE } from './data';
 import {
   abandon,
   actOf,
+  createDailyRun,
   createRun,
+  dailyScore,
   floorsCleared,
   runScore,
   settleRun,
@@ -40,8 +45,8 @@ export type Overlay = 'deck' | 'upgrade' | 'remove' | 'event';
 
 /** 씬을 시작할 때 넘기는 값. 없으면 준비 화면부터 연다. */
 export interface TowerStart {
-  /** run이면 하던 판(없으면 새 판)의 지금 화면을, codex면 도감을 연다. */
-  mode?: 'run' | 'codex';
+  /** run이면 하던 판(없으면 새 판)의 지금 화면을, codex면 도감을, rank면 오늘의 탑 랭킹을 연다. */
+  mode?: 'run' | 'codex' | 'rank';
   /** 도감에서 연 쪽 */
   codexTab?: CodexTab;
   /** 준비 화면에서 연 쪽(강화, 유물) */
@@ -53,7 +58,14 @@ export interface TowerStart {
   shopPage?: number;
 }
 
-type Phase = 'loading' | 'lobby' | 'codex' | 'run' | 'over';
+type Phase = 'loading' | 'lobby' | 'codex' | 'rank' | 'run' | 'over';
+
+/** 오늘의 탑의 기록 안내 */
+const DAILY_NOTE = {
+  name: '오늘의 탑',
+  offToday: '오늘의 탑 기록은 오늘의 랭킹에만 남아요',
+  offPast: '날이 바뀌어 지난 탑은 기록하지 않아요',
+} as const;
 
 /**
  * 구름 탑 모험: 카드로 싸우며 구름 탑을 오르는 덱 빌딩 게임.
@@ -68,6 +80,8 @@ export class CloudTowerScene extends MiniGameScene {
   /** 하고 있는 판. 자동 점검이 들여다본다. */
   run: RunState | null = null;
   battleView: BattleView | null = null;
+  /** 끝난 판이 오늘의 탑이면 그 날. 결과 화면의 기록 안내에 쓴다. */
+  private dailyDay: number | null = null;
 
   constructor() {
     super(TOWER_SCENE);
@@ -86,12 +100,14 @@ export class CloudTowerScene extends MiniGameScene {
     this.phase = 'loading';
     this.run = null;
     this.battleView = null;
+    this.dailyDay = null;
     this.cameras.main.setBackgroundColor(PX_CSS.dark);
 
     void towerStore.refresh().then(() => {
       if (!this.sys.isActive() || this.phase !== 'loading') return;
       if (data.mode === 'run') this.openRun(data);
       else if (data.mode === 'codex') this.openCodex(data.codexTab ?? 0);
+      else if (data.mode === 'rank') this.openRank();
       else this.openLobby(data.lobbyTab ?? 0);
     });
   }
@@ -114,6 +130,13 @@ export class CloudTowerScene extends MiniGameScene {
         towerStore.set({ ...meta, run });
         this.go();
       },
+      onDaily: () => {
+        const meta = towerStore.data;
+        if (meta.run) return;
+        towerStore.set({ ...meta, run: createDailyRun(dayIndexOf(new Date())) });
+        this.go();
+      },
+      onRank: () => this.scene.restart({ mode: 'rank' } satisfies TowerStart),
       onResume: () => this.go(),
       onGiveUp: () => {
         const run = towerStore.data.run;
@@ -137,6 +160,15 @@ export class CloudTowerScene extends MiniGameScene {
     }, tab);
   }
 
+  /** 오늘의 탑 랭킹: 그날 모두가 오른 같은 탑의 점수를 견준다(솔리테어의 오늘의 랭킹 쪽과 같은 모양). */
+  private openRank(): void {
+    this.phase = 'rank';
+    drawSky(this, 0);
+    new PixelButton(this, { x: 8, y: 8, width: 26, height: 26, icon: 'icon-back', hitPadding: 6, onTap: () => this.scene.restart({} satisfies TowerStart) });
+    addText(this, 42, 21, `${DAILY_NOTE.name} 랭킹`, { size: 16, color: PX_CSS.accent, originY: 0.5 });
+    addRankPage(this, dayIndexOf(new Date()), this.scale.height, TOWER_GAME_ID, DAILY_NOTE.name);
+  }
+
   /** 판의 지금 화면을 연다(씬을 다시 시작한다). */
   private go(extra: Omit<TowerStart, 'mode'> = {}): void {
     this.scene.restart({ mode: 'run', ...extra } satisfies TowerStart);
@@ -145,7 +177,7 @@ export class CloudTowerScene extends MiniGameScene {
   /** 준비 화면에서는 뒤로 가기가 허브로 나가고, 판을 하는 동안에는 일시정지한다. */
   override onBackRequest(): void {
     if (this.phase === 'lobby') fadeToScene(this, homeScene());
-    else if (this.phase === 'codex') this.scene.restart({} satisfies TowerStart);
+    else if (this.phase === 'codex' || this.phase === 'rank') this.scene.restart({} satisfies TowerStart);
     else this.pauseGame();
   }
 
@@ -265,6 +297,25 @@ export class CloudTowerScene extends MiniGameScene {
     const level = difficultyOf(run);
     if (level > 0) stats.unshift(['난이도', DIFFICULTY_TEXT.name(level)]);
     if (settled.unlocked > before) stats.push(['새로 열림', DIFFICULTY_TEXT.name(settled.unlocked)]);
+    if (run.daily !== undefined) {
+      // 오늘의 탑은 최고 기록과 전체 랭킹에 들지 않아서(offRecordNote) 여기서 그날의 랭킹에 올린다.
+      const score = dailyScore(run);
+      this.dailyDay = run.daily;
+      stats.unshift([DAILY_NOTE.name, dayLabel(run.daily)]);
+      stats.push(['물리친 적', `${run.stats.kills}마리`]);
+      if (run.daily === dayIndexOf(new Date())) {
+        noteDayScore(TOWER_GAME_ID, score, run.daily);
+        void syncScores();
+      }
+      this.finishMiniGame(score, stats, 300);
+      return;
+    }
     this.finishMiniGame(runScore(run), stats, 300);
+  }
+
+  /** 오늘의 탑은 같은 탑을 알고 다시 할수록 유리해서 그날의 랭킹에만 남긴다. 한 판으로는 세고 코인도 준다. */
+  protected override offRecordNote(): string | null {
+    if (this.dailyDay === null) return null;
+    return this.dailyDay === dayIndexOf(new Date()) ? DAILY_NOTE.offToday : DAILY_NOTE.offPast;
   }
 }

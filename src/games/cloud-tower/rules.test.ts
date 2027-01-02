@@ -29,8 +29,10 @@ import {
   chooseNode,
   choicesFor,
   coinsFor,
+  createDailyRun,
   createMeta,
   createRun,
+  dailyScore,
   finishNode,
   floorsCleared,
   normalizeMeta,
@@ -647,5 +649,42 @@ describe('난이도', () => {
       return total / 30;
     };
     expect(average(MAX_DIFFICULTY)).toBeLessThan(average(0));
+  });
+});
+
+describe('오늘의 탑', () => {
+  it('같은 날에는 누구에게나 같은 탑이고, 날이 다르면 다르며, 강화와 유물 없이 보통 난이도로 시작한다', () => {
+    const a = createDailyRun(20_500);
+    const b = createDailyRun(20_500);
+    const c = createDailyRun(20_501);
+    expect(a).toEqual(b);
+    expect(a.daily).toBe(20_500);
+    expect(a.rng).not.toEqual(c.rng);
+    expect(a.difficulty).toBe(0);
+    expect(a.relics).toEqual({});
+    expect(a.treasures).toEqual([]);
+    expect(a.maxHp).toBe(createRun({ seed: 1, levels: {} }).maxHp);
+    // 같은 날의 두 판을 똑같이 두면 끝까지 똑같이 흘러간다.
+    autoplay(a);
+    autoplay(b);
+    expect(dailyScore(a)).toBe(dailyScore(b));
+    expect(a.floor).toBe(b.floor);
+  });
+
+  it('점수는 층마다 100점에 물리친 적마다 2점, 꼭대기면 500점과 남은 체력마다 5점', () => {
+    const run = createDailyRun(20_500);
+    run.floor = 6;
+    run.stage = 'map';
+    run.stats.kills = 9;
+    expect(dailyScore(run)).toBe(600 + 18);
+    run.result = 'win';
+    run.hp = 20;
+    expect(dailyScore(run)).toBe(21 * 100 + 18 + 500 + 100);
+  });
+
+  it('저장된 오늘의 탑을 그대로 이어 하고, 날이 망가졌으면 여느 판으로 잇는다', () => {
+    const run = createDailyRun(20_500);
+    expect(normalizeMeta({ ...createMeta(), run: structuredClone(run) }).run?.daily).toBe(20_500);
+    expect(normalizeMeta({ ...createMeta(), run: { ...structuredClone(run), daily: 'x' } }).run?.daily).toBeUndefined();
   });
 });

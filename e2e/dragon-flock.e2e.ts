@@ -131,7 +131,7 @@ it('아기 용 비행대: 4단계를 깬 저장이면 끝없는 비행이 열리
   await openLobby(page);
   await page.waitForTimeout(400);
   expect(await hiddenTexts(page, DRAGON_SCENE), '끝없는 비행이 열린 준비 화면').toEqual([]);
-  await tapText(page, DRAGON_SCENE, '끝없는 비행 최고 7');
+  await tapText(page, DRAGON_SCENE, '끝없는 비행 7');
   await expect.poll(async () => (await look(page)).phase, WAIT).toBe('run');
   await page.evaluate((key) => {
     const scene = window.__pocketArcade?.scene.getScene(key) as unknown as DragonView;

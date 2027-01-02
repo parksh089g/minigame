@@ -22,6 +22,7 @@ import {
   foundCount,
   hasUsefulMove,
   isLegal,
+  freeRecycles,
   isWon,
   nextFoundationMove,
   pickUp,
@@ -42,6 +43,8 @@ export interface SolitaireStart {
   mode?: 'play' | 'rank';
   /** play일 때 오늘의 판인지 */
   daily?: boolean;
+  /** play일 때 세 장씩 넘기는 어려운 판인지. 오늘의 판은 언제나 한 장씩이다. */
+  three?: boolean;
 }
 
 type Phase = 'lobby' | 'rank' | 'play' | 'over';
@@ -70,6 +73,8 @@ const TEXT = {
   title: '솔리테어',
   intro: '같은 무늬끼리 A부터 K까지 모아요.\n언제나 끝까지 풀 수 있는 판이 나와요.',
   fresh: '새 판',
+  three: '세 장씩 넘기기',
+  threeTag: '세 장씩',
   daily: '오늘의 판',
   rank: '오늘의 랭킹',
   undo: '되돌리기',
@@ -162,7 +167,7 @@ export class SolitaireScene extends MiniGameScene {
     this.stuckButtons = [];
     this.drawFelt();
 
-    if (data.mode === 'play') this.startGame(data.daily === true);
+    if (data.mode === 'play') this.startGame(data.daily === true, data.three === true && data.daily !== true);
     else if (data.mode === 'rank') this.openRank();
     else this.openLobby();
   }
@@ -202,7 +207,7 @@ export class SolitaireScene extends MiniGameScene {
   }
 
   protected override retryData(): SolitaireStart {
-    return { mode: 'play', daily: this.daily !== null };
+    return { mode: 'play', daily: this.daily !== null, three: this.board?.drawCount === 3 };
   }
 
   protected override offRecordNote(): string | null {
@@ -270,14 +275,25 @@ export class SolitaireScene extends MiniGameScene {
     const dayBest = dayBestOf(store.data.online.day, today);
     const width = GAME_WIDTH - 16 * 2;
     const footTop = height - 12 - 36 * 3 - 8 * 2;
+    // 새 판은 둘: 한 장씩 넘기는 보통 판과, 세 장씩 넘겨 맨 위 카드만 쓰는 어려운 판(이기면 판 보너스가 두 배)
+    const half = (width - 6) / 2;
     new PixelButton(this, {
       x: 16,
       y: footTop,
-      width,
+      width: half,
       height: 36,
       label: TEXT.fresh,
       style: 'green',
       onTap: () => this.scene.restart({ mode: 'play' } satisfies SolitaireStart),
+    });
+    new PixelButton(this, {
+      x: 16 + half + 6,
+      y: footTop,
+      width: half,
+      height: 36,
+      label: TEXT.three,
+      style: 'yellow',
+      onTap: () => this.scene.restart({ mode: 'play', three: true } satisfies SolitaireStart),
     });
     new PixelButton(this, {
       x: 16,
@@ -317,17 +333,19 @@ export class SolitaireScene extends MiniGameScene {
 
   // ───────── 판 ─────────
 
-  private startGame(daily: boolean): void {
+  private startGame(daily: boolean, three = false): void {
     this.phase = 'play';
     const today = dayIndexOf(new Date());
     this.daily = daily ? today : null;
-    this.board = daily ? dailyDeal(today) : freshDeal();
+    this.board = daily ? dailyDeal(today) : freshDeal(Math.random, three ? 3 : 1);
 
     this.addPauseButton();
     this.scoreText = addText(this, 42, 13, '0점', { size: 14, color: PX_CSS.accent, originY: 0.5 }).setDepth(DEPTH.ui);
     this.timeText = addText(this, 42, 28, '0:00', { size: 9, color: PX_CSS.sub, originY: 0.5 }).setDepth(DEPTH.ui);
     if (daily) {
       addText(this, 74, 28, DAILY_TEXT.name, { size: 9, color: PX_CSS.sky, originY: 0.5 }).setDepth(DEPTH.ui);
+    } else if (three) {
+      addText(this, 74, 28, TEXT.threeTag, { size: 9, color: PX_CSS.accent, originY: 0.5 }).setDepth(DEPTH.ui);
     }
     this.undoButton = new PixelButton(this, {
       x: GAME_WIDTH - 8 - 64,
@@ -647,7 +665,7 @@ export class SolitaireScene extends MiniGameScene {
     this.board = next;
     if (recycled) {
       sfx.whoosh();
-      if (next.recycles > 1) this.popPoints(stockPos().x + CARD_W / 2, ROW_Y + CARD_H + 2, POINTS.recycle);
+      if (next.recycles > freeRecycles(next)) this.popPoints(stockPos().x + CARD_W / 2, ROW_Y + CARD_H + 2, POINTS.recycle);
     } else sfx.flip();
     this.render(true);
     this.afterAction();

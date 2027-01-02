@@ -8,7 +8,11 @@ import {
   BOSS,
   CLOUD_MOVE,
   EDGE,
+  DAILY_NEST_LEVEL,
   ENDLESS,
+  ENDLESS_LEG,
+  ENDLESS_WAVES,
+  endlessRegion,
   FIRE_FAN,
   FIRST_GATE,
   FLY_SPEED,
@@ -16,6 +20,7 @@ import {
   GATE_NUMBERS,
   HATCH_ORDER,
   ICE_WALL,
+  LAVA_LANES,
   KINDS,
   MAX_KIND,
   NEST_STEP,
@@ -30,6 +35,7 @@ import {
   SEGMENT,
   SHIELD,
   SIGHT,
+  STAGE_COINS,
   STAGES,
   START_FLOCK,
   STEER_RATE,
@@ -40,6 +46,7 @@ import {
   WAVE_COUNTER,
   WEAK,
   WEAPON,
+  WISP_MOVE,
   type Flock,
   type FoeKind,
   type Kind,
@@ -203,8 +210,12 @@ export type Phase = 'fly' | 'boss' | 'won' | 'lost';
 export interface RunState {
   stage: number;
   def: StageDef;
-  /** 끝없는 비행인지. 대장 없이 구간이 이어진다. */
+  /** 끝없는 비행인지. 대장 없이 구간이 이어진다. 오늘의 비행도 끝없는 비행의 길을 난다. */
   endless: boolean;
+  /** 오늘의 비행이면 그 날(daily.ts의 dayIndexOf), 아니면 null */
+  daily: number | null;
+  /** 끝없는 비행에서 지역마다 되풀이되는 무리의 차례(data.ts의 ENDLESS_WAVES). 오늘의 비행은 그날마다 섞는다. */
+  plan: readonly (readonly WaveKind[])[];
   /** 용 마을에서 올려 둔 강화 */
   nests: NestLevels;
   phase: Phase;
@@ -316,14 +327,54 @@ export function createRun(stage: number, nests: NestLevels = NO_NESTS): RunState
   return state;
 }
 
-/** 끝없는 비행. 길은 seed로 정해지고, 날아가는 만큼 앞의 구간이 이어서 놓인다. */
-export function createEndless(seed: number, nests: NestLevels = NO_NESTS): RunState {
+/**
+ * 끝없는 비행. 길은 seed로 정해지고, 날아가는 만큼 앞의 구간이 이어서 놓인다.
+ * ENDLESS_LEG 구간마다 다음 지역의 하늘로 넘어가고, 그 지역의 무리(ENDLESS_WAVES)가 나온다.
+ */
+export function createEndless(seed: number, nests: NestLevels = NO_NESTS, plan: readonly (readonly WaveKind[])[] = ENDLESS_WAVES): RunState {
   const state = emptyRun(STAGES.length, ENDLESS, seeded(seed), nests);
   state.endless = true;
+  state.plan = plan;
   state.bossAt = Infinity;
   addSegment(state);
   addSegment(state);
   return state;
+}
+
+/** 모두가 같은 강화로 나는 오늘의 비행의 용 마을. 받는 별사탕만은 내 것을 쓴다(점수와 상관없다). */
+export function dailyNests(candy = 0): NestLevels {
+  return { rock: DAILY_NEST_LEVEL, fire: DAILY_NEST_LEVEL, bolt: DAILY_NEST_LEVEL, hatch: DAILY_NEST_LEVEL, candy };
+}
+
+/**
+ * 오늘의 비행: 그날(day)의 씨앗으로 놓인 끝없는 비행의 길을 누구나 같은 강화로 난다.
+ * 지역마다 무리의 차례도 그날마다 섞여서, 날마다 다른 길이 된다. candy는 내 "받는 별사탕" 둥지의 레벨이다.
+ */
+export function createDaily(day: number, candy = 0): RunState {
+  const seed = daySeed(day);
+  const mix = seeded(seed ^ 0x5bd1e995);
+  const plan = ENDLESS_WAVES.map((waves) => {
+    const list = [...waves];
+    for (let i = list.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(mix() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    return list;
+  });
+  const state = createEndless(seed, dailyNests(candy), plan);
+  state.daily = day;
+  return state;
+}
+
+/** 그날의 씨앗. 게임과 날로만 정해져서(FNV-1a) 같은 날에는 누구에게나 같다. */
+export function daySeed(day: number): number {
+  const text = `dragon-flock:daily:${Math.max(0, Math.floor(day))}`;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
 }
 
 function emptyRun(stage: number, def: StageDef, random: () => number, nests: NestLevels): RunState {
@@ -332,6 +383,8 @@ function emptyRun(stage: number, def: StageDef, random: () => number, nests: Nes
     stage,
     def,
     endless: false,
+    daily: null,
+    plan: ENDLESS_WAVES,
     nests,
     phase: 'fly',
     t: 0,
@@ -360,10 +413,17 @@ function emptyRun(stage: number, def: StageDef, random: () => number, nests: Nes
 /** 마지막 구간 뒤에 한 구간을 잇는다: 관문 하나와 그 뒤의 적들 */
 function addSegment(state: RunState): void {
   const index = state.gates.length;
-  const wave = state.def.waves[index % state.def.waves.length];
+  const wave = state.endless ? endlessWave(state.plan, index) : state.def.waves[index % state.def.waves.length];
   const z = FIRST_GATE + index * SEGMENT;
   state.gates.push({ z, ...makeGates(state.random, index, wave, state.def.power > 0.9), next: wave, passed: false, chosen: null });
   placeWave(state, wave, index, z + WAVE_AHEAD);
+}
+
+/** 끝없는 비행의 index번째 구간의 무리. 지역을 한 바퀴 돌 때마다 차례가 하나씩 밀려서 같은 길이 되풀이되지 않는다. */
+export function endlessWave(plan: readonly (readonly WaveKind[])[], index: number): WaveKind {
+  const waves = plan[endlessRegion(index)];
+  const lap = Math.floor(index / (ENDLESS_LEG * plan.length));
+  return waves[(index % ENDLESS_LEG + lap) % waves.length];
 }
 
 /** 지나온 구간 수. 끝없는 비행의 기록이다. */
@@ -413,6 +473,21 @@ function placeWave(state: RunState, wave: WaveKind, index: number, z: number): v
       iceWall(state, z + 2 + row * 17, tough);
       swarm(z + 8 + row * 17, Math.round((3 + crowd * 0.9) * (0.6 + 0.4 * power)), tough);
     }
+  } else if (wave === 'wisps') {
+    // 도깨비불은 가운데로 몰리지 않고 길 전체에 흩어져 온다. 달려들기 전에 멀리서 잡아야 한다.
+    for (let group = 0; group < 4; group += 1) {
+      const count = Math.round((3 + crowd * 0.75) * (0.6 + 0.4 * power));
+      for (let i = 0; i < count; i += 1) wisp(state, across() * 0.85, z + group * 12 + random() * 8, tough);
+    }
+  } else if (wave === 'lava') {
+    // 용암 분수가 줄마다 빠져나갈 자리를 바꿔 가며 솟고, 사이로 먹구름과 돌섬이 조금 온다.
+    let gap = Math.floor(random() * LAVA_LANES.length);
+    for (let row = 0; row < 6; row += 1) {
+      lavaRow(state, z + 3 + row * 8, gap);
+      gap = (gap + 1 + Math.floor(random() * (LAVA_LANES.length - 1))) % LAVA_LANES.length;
+    }
+    for (let group = 0; group < 2; group += 1) swarm(z + 6 + group * 22, Math.round((4 + crowd * 1.1) * (0.6 + 0.4 * power)), tough);
+    addFoe(state, 'stone', random() < 0.5 ? -2.9 : 2.9, z + 30, tough * 0.8);
   } else if (wave === 'twisters') {
     for (let group = 0; group < 4; group += 1) {
       const count = Math.round((3 + crowd * 0.7) * (0.6 + 0.4 * power));
@@ -458,6 +533,22 @@ function iceWall(state: RunState, z: number, scale: number): void {
 
 function twister(state: RunState, x: number, z: number, scale: number, awake = false): void {
   addFoe(state, 'twister', x, z, scale, awake).home = x;
+}
+
+function wisp(state: RunState, x: number, z: number, scale: number, awake = false): void {
+  addFoe(state, 'wisp', x, z, scale, awake).home = x;
+}
+
+/**
+ * 용암 분수 한 줄: 세 자리 가운데 gap을 뺀 두 곳에서 솟는다. wait이 없으면 길에 놓인 벼락처럼
+ * 비행대가 닿을 때에 맞춰 표시가 뜨고, 있으면(대장이 부른 것) 그 시간 뒤에 솟는다.
+ */
+function lavaRow(state: RunState, z: number, gap: number, wait = Infinity): void {
+  LAVA_LANES.forEach((x, lane) => {
+    if (lane === gap) return;
+    state.strikes.push({ id: state.nextId++, x, z, wait });
+    if (wait !== Infinity) state.events.push({ type: 'warn', x, z });
+  });
 }
 
 /** 알에서 태어나는 용의 수 */
@@ -692,6 +783,19 @@ function moveFoes(state: RunState, dt: number): void {
       foe.z -= TWISTER_MOVE.forward * dt;
       foe.x = (foe.home ?? 0) + Math.sin(state.t * TWISTER_MOVE.rate + foe.id * 2.1) * TWISTER_MOVE.sway;
     }
+    if (foe.kind === 'wisp' && (foe.awake || foe.z < state.z + SIGHT)) {
+      const ahead = foe.z - state.z;
+      if (ahead < WISP_MOVE.reach && ahead > 0) {
+        // 달려든다: 빠르게 다가오며 비행대가 있는 쪽으로 꺾는다. 비켜 날면 지나쳐 간다.
+        foe.z -= WISP_MOVE.dash * dt;
+        const gap = state.x - foe.x;
+        foe.x += Math.sign(gap) * Math.min(Math.abs(gap), WISP_MOVE.turn * dt);
+        foe.home = foe.x;
+      } else if (ahead > 0) {
+        foe.z -= CLOUD_MOVE.forward * 0.5 * dt;
+        foe.x = (foe.home ?? 0) + Math.sin(state.t * WISP_MOVE.rate + foe.id * 1.7) * WISP_MOVE.sway;
+      }
+    }
     const bite = FOE[foe.kind].bite;
     if (bite === 0) continue;
     // 돌섬은 보이는 것보다 조금 너그럽게 부딪힌다.
@@ -776,11 +880,14 @@ function stepBoss(state: RunState, boss: Boss, dt: number): void {
   boss.cloudIn -= dt;
   if (boss.cloudIn <= 0) {
     boss.cloudIn = BOSS.cloudEvery;
-    const frost = regionOf(state.stage) === 1;
-    const count = boss.king && !frost ? 6 : 4;
+    const region = regionOf(state.stage);
+    const frost = region === 1;
+    const ember = region === 2;
+    const count = boss.king && region === 0 ? 6 : 4;
     const scale = bossScale(state);
-    // 서리 하늘의 대장은 회오리도 함께 부른다.
+    // 서리 하늘의 대장은 회오리를, 노을 화산의 대장은 도깨비불을 함께 부른다.
     for (let i = 0; frost && i < 2; i += 1) twister(state, (state.random() * 2 - 1) * 1.6, boss.z - 2 + state.random() * 3, scale, true);
+    for (let i = 0; ember && i < 2; i += 1) wisp(state, (state.random() * 2 - 1) * 2.4, boss.z - 2 + state.random() * 3, scale * 0.8, true);
     for (let i = 0; i < count; i += 1) {
       addFoe(state, 'cloud', (state.random() * 2 - 1) * EDGE, boss.z - 2 + state.random() * 3, scale, true);
     }
@@ -792,6 +899,20 @@ function stepBoss(state: RunState, boss: Boss, dt: number): void {
     if (boss.wallIn <= 0 && boss.z - state.z > BOSS.wallFrom) {
       boss.wallIn = BOSS.wallEvery;
       iceWall(state, boss.z - 2.6, bossScale(state) * 0.55);
+      state.events.push({ type: 'wall', x: boss.x, z: boss.z });
+    }
+  }
+  // 용암 거북은 등의 화산에서 용암을 뿜어, 길에 용암 분수 한 줄을 솟게 한다. 남은 한 자리로 빠져나간다.
+  if (boss.king && regionOf(state.stage) === 2) {
+    boss.wallIn -= dt;
+    if (boss.wallIn <= 0) {
+      boss.wallIn = BOSS.lavaEvery;
+      // 빠져나갈 자리는 지금 있는 곳에서 가장 먼 곳이라, 늘 옆으로 비켜 날아야 한다.
+      let gap = 0;
+      LAVA_LANES.forEach((x, lane) => {
+        if (Math.abs(x - state.x) > Math.abs(LAVA_LANES[gap] - state.x)) gap = lane;
+      });
+      lavaRow(state, state.z + FLY_SPEED * STRIKE.warn, gap, STRIKE.warn);
       state.events.push({ type: 'wall', x: boss.x, z: boss.z });
     }
   }
@@ -833,6 +954,23 @@ export function starsOf(state: RunState): number {
 export function scoreOf(state: RunState): number {
   if (state.phase === 'won') return state.stage * 100;
   return (state.stage - 1) * 100 + Math.floor(progressOf(state) * 99);
+}
+
+/**
+ * 오늘의 비행의 점수: 날아온 거리(m). 구간 수만으로는 같은 점수가 너무 많아서 랭킹이 갈리지 않는다.
+ */
+export function flightScore(state: RunState): number {
+  return Math.max(1, Math.floor(state.z));
+}
+
+/**
+ * 이 판에서 받는 앱의 코인(data.ts의 STAGE_COINS). first는 이 단계를 처음 깼는지다.
+ * 끝없는 비행과 오늘의 비행은 지나온 구간마다 받고 한 판에 받는 끝이 있다.
+ */
+export function coinsOf(state: RunState, first: boolean): number {
+  if (state.endless) return Math.min(STAGE_COINS.flightMax, segmentsOf(state) * STAGE_COINS.flightPer);
+  if (state.phase === 'won') return first ? STAGE_COINS.first(state.stage) : STAGE_COINS.again(state.stage);
+  return Math.floor(progressOf(state) * (STAGE_COINS.lost + 1) * 0.999);
 }
 
 /** 이 판에서 받는 별사탕. first는 이 단계를 처음 깼는지, residents는 하늘섬에 돌아온 주민의 수이고, 못 깬 판도 나아간 만큼 받는다. */

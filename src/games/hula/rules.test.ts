@@ -17,6 +17,13 @@ import {
   type HulaState,
   type Level,
   type Side,
+  addRound,
+  newSeries,
+  readSeries,
+  SERIES_BONUS,
+  SERIES_TARGET,
+  seriesScore,
+  seriesWinner,
 } from './rules';
 
 const S = 0 as Suit;
@@ -272,5 +279,30 @@ describe('혼자 놓인 7과 여러 장 붙이기', () => {
 
   it('컴퓨터는 7과 바로 옆 카드를 함께 등록해 점수를 더 덜어 낸다', () => {
     expect(bestMelds([cardOf(S, 7), cardOf(S, 8), cardOf(C, 2)])).toEqual([[cardOf(S, 7), cardOf(S, 8)]]);
+  });
+});
+
+describe('100점 내기', () => {
+  const result = (winner: 'me' | 'cpu' | null, penalty: number) => ({ winner, how: 'out' as const, left: { me: 0, cpu: 0 }, penalty, shutout: false });
+
+  it('이긴 쪽이 판의 점수를 모으고, 먼저 100점에 닿으면 이긴다', () => {
+    let series = newSeries();
+    series = addRound(series, result('me', 40));
+    series = addRound(series, result('cpu', 0));
+    series = addRound(series, result(null, 0));
+    expect(series).toEqual({ me: 40, cpu: 1, round: 4 });
+    expect(seriesWinner(series)).toBeNull();
+    series = addRound(series, result('me', 60));
+    expect(seriesWinner(series)).toBe('me');
+    expect(seriesScore(series, 'hard')).toBe((100 + SERIES_BONUS) * 3);
+    expect(seriesWinner({ me: 20, cpu: SERIES_TARGET, round: 5 })).toBe('cpu');
+    expect(seriesScore({ me: 20, cpu: SERIES_TARGET, round: 5 }, 'normal')).toBe(40);
+  });
+
+  it('넘겨받은 내기를 믿을 수 있게 읽는다', () => {
+    expect(readSeries({ me: 3, cpu: 4, round: 2 })).toEqual({ me: 3, cpu: 4, round: 2 });
+    expect(readSeries({ me: -1, cpu: 4, round: 2 })).toBeNull();
+    expect(readSeries({ me: 1, cpu: 4, round: 0 })).toBeNull();
+    expect(readSeries(null)).toBeNull();
   });
 });

@@ -3,7 +3,7 @@
  * keen은 다음에 올 것을 보고 관문을 고르고 벼락과 돌섬을 피하고, casual은 큰 수만 보고 고르며 늦게 피하고,
  * idle은 가운데에 가만히 있는다.
  */
-import { EDGE, FLY_SPEED, KINDS, PERK_MAX, RAINBOW, STRIKE, WAVE_COUNTER, WEAPON, type Flock, type NestLevels } from './data';
+import { EDGE, FLY_SPEED, KINDS, PERK_MAX, RAINBOW, STRIKE, WAVE_COUNTER, WEAPON, WISP_MOVE, type Flock, type NestLevels } from './data';
 import { applyGate, canGrow, createEndless, createRun, flockHalfWidth, flockSize, seeded, step, type Gate, type GateRow, type RunState, type Side } from './sim';
 
 export type BotStyle = 'keen' | 'casual' | 'idle';
@@ -67,6 +67,8 @@ export function botTarget(state: RunState, style: BotStyle): number {
       if (foe.kind === 'stone' && ahead < look * 1.6 && Math.abs(foe.x - x) < half * 0.8 + foe.radius + 0.1) cost += 6 + foe.hp * 0.1;
       // 얼음벽은 피할 틈이 없으니 가장 약한 덩이를 노린다.
       if (foe.kind === 'ice' && ahead < 20 && Math.abs(foe.x - x) < half * 0.8 + foe.radius) cost += foe.hp / Math.max(1, foe.max) + (ahead < look ? 1.5 : 0);
+      // 도깨비불은 달려들기 전에 비켜 둔다.
+      if (foe.kind === 'wisp' && ahead < WISP_MOVE.reach + 3 && Math.abs(foe.x - x) < half * 0.8 + foe.radius + 0.3) cost += style === 'keen' ? 2.5 : 1;
       if (foe.kind === 'twister' && ahead < look && Math.abs(foe.x - x) < half * 0.8 + foe.radius + 0.2) cost += 1.5;
       if (foe.kind === 'egg' && ahead < 24) cost += Math.min(3, Math.abs(foe.x - x)) * (style === 'keen' ? 0.9 : 0.3);
       if (foe.kind === 'gift' && ahead < 24 && foe.perk && state.perks[foe.perk] < PERK_MAX) {

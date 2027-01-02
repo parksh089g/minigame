@@ -1,21 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { playEndless, playStage } from './bot';
-import { BOSS, homeCost, KINDS, MAX_KIND, NEST_MAX, NEST_MORE, nestCost, NESTS, NO_NESTS, RAINBOW, RESIDENT_CANDY, RESIDENTS, REGION_SIZE, REGIONS, regionOf, STAGES, WAVE_COUNTER } from './data';
-import { applyGate, canGrow, candyOf, createRun, feedGate, flockSize, progressOf, rainbowReady, scoreOf, segmentsOf, starsOf, step, type Gate, type RunState } from './sim';
+import { BOSS, DAILY_NEST_LEVEL, LAVA_LANES, NEST_MORE_FROST, WEAK, ENDLESS_LEG, ENDLESS_WAVES, endlessRegion, homeCost, KINDS, MAX_KIND, NEST_MAX, NEST_MORE, nestCost, NESTS, NO_NESTS, RAINBOW, RESIDENT_CANDY, RESIDENTS, REGION_SIZE, REGIONS, regionOf, STAGES, WAVE_COUNTER } from './data';
+import { applyGate, canGrow, candyOf, coinsOf, createDaily, createEndless, createRun, endlessWave, feedGate, flightScore, flockSize, progressOf, rainbowReady, scoreOf, segmentsOf, starsOf, step, type Gate, type RunState } from './sim';
 import {
   buyNest,
   canBuy,
+  dailyOn,
   canFix,
   createMeta,
   endlessOpen,
   fixHome,
+  helpResident,
   nestMax,
   normalizeMeta,
   openStage,
   residentsOf,
   villageReady,
+  withDaily,
   withStars,
 } from './store';
+import { botTarget } from './bot';
+import { canHelp, createRequests, normalizeRequests, pickResidents, REQUEST, requestsOn } from './requests';
 
 const stages = STAGES.map((_, i) => i + 1);
 
@@ -159,7 +164,7 @@ describe('서리 하늘', () => {
   it('지역마다 단계가 여덟이고, 마지막 단계에만 큰 대장이 온다', () => {
     expect(STAGES).toHaveLength(REGIONS.length * REGION_SIZE);
     expect(STAGES.map(({ boss }) => boss.king)).toEqual(STAGES.map((_, i) => (i + 1) % REGION_SIZE === 0));
-    expect([1, 8, 9, 16].map(regionOf)).toEqual([0, 0, 1, 1]);
+    expect([1, 8, 9, 16, 17, 24].map(regionOf)).toEqual([0, 0, 1, 1, 2, 2]);
   });
 
   it('얼음벽은 길을 다 막아서, 어디로 가도 부딪히거나 깨야 지나간다', () => {
@@ -247,6 +252,81 @@ describe('서리 하늘', () => {
   });
 });
 
+describe('노을 화산', () => {
+  /** 17단계의 길을 비우고 한 갈래의 용만 남긴다. */
+  const alone = (kind: 'rock' | 'fire' | 'bolt', count: number): RunState => {
+    const run = createRun(17);
+    run.flock = { rock: 0, fire: 0, bolt: 0, [kind]: count };
+    run.gates = [];
+    run.shield = 0;
+    run.foes = [];
+    run.strikes = [];
+    return run;
+  };
+
+  it('도깨비불은 가까워지면 비행대 쪽으로 달려들고, 번개 용에 약하다', () => {
+    const run = alone('fire', 1);
+    run.x = 3;
+    run.foes.push({ id: 999, kind: 'wisp', x: -1, z: run.z + 12, hp: 1e6, max: 1e6, radius: 0.6, awake: true, home: -1 });
+    const start = { x: -1, z: run.z + 12 };
+    for (let i = 0; i < 30; i += 1) step(run, { target: 3 }, 1 / 60);
+    const wisp = run.foes.find((foe) => foe.id === 999);
+    expect(wisp?.x).toBeGreaterThan(start.x + 0.5);
+    // 0.5초 동안 그냥 떠 있을 때보다 훨씬 빨리 다가온다.
+    expect(start.z - (wisp?.z ?? start.z)).toBeGreaterThan(2);
+    expect(WEAK.wisp).toEqual({ kind: 'bolt', times: expect.any(Number) });
+    expect(WAVE_COUNTER.wisps).toBe('bolt');
+  });
+
+  it('용암 분수는 한 줄에 세 자리 가운데 두 곳만 솟아서, 남은 자리로 빠져나갈 수 있다', () => {
+    const run = createRun(19);
+    const rows = new Map<number, number[]>();
+    for (const strike of run.strikes) rows.set(strike.z, [...(rows.get(strike.z) ?? []), strike.x]);
+    const lava = [...rows.values()].filter((xs) => xs.length === 2);
+    expect(lava.length).toBeGreaterThanOrEqual(6);
+    for (const xs of lava) expect(LAVA_LANES.filter((x) => !xs.includes(x))).toHaveLength(1);
+  });
+
+  it('마지막 대장 용암 거북은 용암 분수를 솟게 하고, 지금 자리에서 먼 곳을 비워 둔다', () => {
+    const run = createRun(24);
+    run.foes = [];
+    run.gates = [];
+    run.strikes = [];
+    while (run.phase === 'fly') {
+      run.foes = [];
+      run.strikes = [];
+      run.flock = { rock: 80, fire: 80, bolt: 80 };
+      step(run, { target: -3 }, 1 / 60);
+    }
+    let rows = 0;
+    for (let i = 0; i < 600 && run.phase === 'boss'; i += 1) {
+      if (run.boss) run.boss.hp = run.boss.max;
+      run.flock = { rock: 80, fire: 80, bolt: 80 };
+      step(run, { target: -3 }, 1 / 60);
+      const warned = run.events.filter((event) => event.type === 'warn');
+      if (run.events.some((event) => event.type === 'wall')) {
+        rows += 1;
+        // 왼쪽 끝에 있으니 오른쪽 끝이 비어 있다.
+        expect(warned.map((event) => event.x).sort((a, b) => a - b)).toEqual([LAVA_LANES[0], LAVA_LANES[1]]);
+      }
+    }
+    expect(rows).toBeGreaterThan(0);
+  });
+
+  it('둘째 지역까지 다 깨면 둥지를 10레벨까지 올릴 수 있고, 섬의 집값은 지역마다 오른다', () => {
+    const seven = { rock: 7, fire: 7, bolt: 7, hatch: 7, candy: 7 };
+    const meta = { ...createMeta(), candy: 99_999, nests: seven, stars: STAGES.map((_, i) => (i < REGION_SIZE * 2 - 1 ? 3 : 0)) };
+    expect(canBuy(meta, 'fire')).toBe(false);
+    const after = withStars(meta, REGION_SIZE * 2, 1);
+    expect(nestMax(after)).toBe(NEST_MAX + NEST_MORE + NEST_MORE_FROST);
+    expect(nestMax(after)).toBe(10);
+    expect(canBuy(after, 'fire')).toBe(true);
+    const ten = createRun(1, { rock: 10, fire: 10, bolt: 10, hatch: 10, candy: 10 });
+    expect(flockSize(ten.flock)).toBe(flockSize(createRun(1).flock) + 10);
+    expect(homeCost(REGION_SIZE * 2)).toBeGreaterThan(homeCost(REGION_SIZE * 2 - 1));
+  });
+});
+
 describe('끝없는 비행', () => {
   it('구간이 계속 이어지고, 아무리 잘해도 언젠가는 끝난다', () => {
     const run = playEndless('keen', 1);
@@ -262,6 +342,95 @@ describe('끝없는 비행', () => {
     const full = { rock: NEST_MAX, fire: NEST_MAX, bolt: NEST_MAX, hatch: NEST_MAX, candy: NEST_MAX };
     const total = (nests: typeof full): number => [1, 2, 3].reduce((sum, seed) => sum + segmentsOf(playEndless('casual', seed, 900, nests)), 0);
     expect(total(full)).toBeGreaterThan(total({ ...NO_NESTS }));
+  });
+});
+
+describe('끝없는 비행의 지역', () => {
+  it('몇 구간마다 다음 지역의 하늘로 넘어가고, 그 지역의 무리가 나온다', () => {
+    const waves = Array.from({ length: ENDLESS_LEG * ENDLESS_WAVES.length }, (_, i) => endlessWave(ENDLESS_WAVES, i));
+    expect(waves.slice(0, ENDLESS_LEG).every((wave) => ENDLESS_WAVES[0].includes(wave))).toBe(true);
+    // 서리 하늘에서는 얼음벽과 회오리가 나온다.
+    const frost = waves.slice(ENDLESS_LEG, ENDLESS_LEG * 2);
+    expect(frost).toContain('ice');
+    expect(frost).toContain('twisters');
+    expect([endlessRegion(0), endlessRegion(ENDLESS_LEG), endlessRegion(ENDLESS_LEG * ENDLESS_WAVES.length)]).toEqual([0, 1, 0]);
+    // 실제로 날아도 그 무리가 놓인다.
+    const run = createEndless(7);
+    expect(run.gates.map((row) => row.next)).toEqual(waves.slice(0, run.gates.length));
+  });
+
+  it('잘 날면 서리 하늘에 닿아 얼음벽을 만난다', () => {
+    const run = playEndless('keen', 2);
+    expect(segmentsOf(run)).toBeGreaterThan(ENDLESS_LEG + 1);
+    expect(run.gates.some((row) => row.next === 'ice')).toBe(true);
+  });
+
+  it('지역을 한 바퀴 돌면 무리의 차례가 밀린다', () => {
+    const lap = ENDLESS_LEG * ENDLESS_WAVES.length;
+    expect(endlessWave(ENDLESS_WAVES, lap)).toBe(ENDLESS_WAVES[0][1]);
+    expect(endlessWave(ENDLESS_WAVES, 0)).toBe(ENDLESS_WAVES[0][0]);
+  });
+});
+
+describe('오늘의 비행', () => {
+  it('같은 날에는 누구나 같은 길과 같은 강화로 날고, 날이 바뀌면 길이 바뀐다', () => {
+    const a = createDaily(20_820, 5);
+    const b = createDaily(20_820, 0);
+    const where = (run: RunState): string => JSON.stringify(run.foes.map((foe) => [foe.kind, foe.x, foe.z]));
+    expect(where(a)).toBe(where(b));
+    expect(a.flock).toEqual(b.flock);
+    expect(a.nests.rock).toBe(DAILY_NEST_LEVEL);
+    expect(a.daily).toBe(20_820);
+    expect(where(createDaily(20_821))).not.toBe(where(a));
+  });
+
+  it('같은 손놀림이면 같은 거리에서 끝나고, 점수는 날아온 거리다', () => {
+    const fly = (): RunState => {
+      const run = createDaily(20_820);
+      for (let i = 0; i < 900 * 60 && run.phase === 'fly'; i += 1) step(run, { target: i % 6 === 0 ? botTarget(run, 'keen') : run.x }, 1 / 60);
+      return run;
+    };
+    const first = fly();
+    expect(first.phase).toBe('lost');
+    expect(flightScore(first)).toBe(flightScore(fly()));
+    expect(flightScore(first)).toBe(Math.floor(first.z));
+    // 구간 수보다 훨씬 잘게 갈려서 랭킹에서 순위가 나뉜다.
+    expect(flightScore(first)).toBeGreaterThan(segmentsOf(first) * 50);
+  });
+
+  it('기록은 그날의 가장 먼 거리와 판 수이고, 날이 바뀌면 새로 센다', () => {
+    let meta = withDaily(createMeta(), 100, 420);
+    meta = withDaily(meta, 100, 300);
+    expect(dailyOn(meta, 100)).toEqual({ day: 100, best: 420, plays: 2 });
+    expect(dailyOn(meta, 101)).toEqual({ day: 101, best: 0, plays: 0 });
+    expect(withDaily(meta, 101, 50).daily).toEqual({ day: 101, best: 50, plays: 1 });
+    expect(normalizeMeta(JSON.parse(JSON.stringify(meta))).daily).toEqual(meta.daily);
+    expect(normalizeMeta({ daily: { day: -1, best: 9 } }).daily).toEqual(createMeta().daily);
+  });
+});
+
+describe('코인', () => {
+  it('처음 깬 단계는 단계마다 5코인, 다시 깨면 5~10코인이다', () => {
+    const won = (stage: number): RunState => ({ ...createRun(stage), phase: 'won' });
+    expect(coinsOf(won(16), true)).toBe(80);
+    expect(coinsOf(won(1), false)).toBe(5);
+    expect(coinsOf(won(16), false)).toBeLessThanOrEqual(10);
+    for (const stage of stages) {
+      expect(coinsOf(won(stage), false)).toBeGreaterThanOrEqual(5);
+      expect(coinsOf(won(stage), false)).toBeLessThanOrEqual(10);
+    }
+  });
+
+  it('못 깬 판은 뒤 단계여도 몇 코인뿐이다', () => {
+    const lost = playStage(16, 'idle');
+    expect(lost.phase).toBe('lost');
+    expect(coinsOf(lost, false)).toBeLessThanOrEqual(3);
+    expect(coinsOf(createRun(16), false)).toBe(0);
+  });
+
+  it('끝없는 비행은 구간마다 2코인이고 한 판에 20까지다', () => {
+    const run = playEndless('keen', 1);
+    expect(coinsOf(run, false)).toBe(Math.min(20, segmentsOf(run) * 2));
   });
 });
 
@@ -368,5 +537,55 @@ describe('저장', () => {
     expect(normalizeMeta({ stars: 'x' })).toEqual(createMeta());
     expect(normalizeMeta({ stars: [9, 1.5, 0, 3] }).stars.slice(0, 4)).toEqual([3, 1, 0, 0]);
     expect(normalizeMeta({ stars: [Number.NaN, 2] })).toEqual(createMeta());
+  });
+});
+
+describe('주민의 부탁', () => {
+  const homes = (count: number): number[] => STAGES.map((_, i) => (i < count ? 1 : 0));
+
+  it('날마다 돌아온 주민 가운데 셋이 부탁하고, 같은 날에는 늘 같다', () => {
+    const list = requestsOn(createRequests(), homes(10), 500);
+    expect(list).toHaveLength(REQUEST.perDay);
+    expect(new Set(list.map((item) => item.resident)).size).toBe(REQUEST.perDay);
+    expect(list.every((item) => item.resident < 10 && !item.done && item.candy >= 30)).toBe(true);
+    expect(requestsOn(createRequests(), homes(10), 500)).toEqual(list);
+    const days = new Set([500, 501, 502, 503, 504].map((day) => JSON.stringify(pickResidents(homes(10), day))));
+    expect(days.size).toBeGreaterThan(1);
+    expect(requestsOn(createRequests(), homes(0), 500)).toEqual([]);
+    expect(requestsOn(createRequests(), homes(2), 500)).toHaveLength(2);
+  });
+
+  it('들어주면 별사탕을 내고 코인을 받고, 다 들어주면 덤을 받는다. 같은 부탁은 두 번 들어줄 수 없다', () => {
+    const day = 700;
+    let meta = { ...createMeta(), stars: STAGES.map(() => 1), homes: homes(24), candy: 1000 };
+    const list = requestsOn(meta.requests, meta.homes, day);
+    let coins = 0;
+    list.forEach((ask, index) => {
+      const result = helpResident(meta, day, ask.resident);
+      expect(result.meta.candy).toBe(meta.candy - ask.candy);
+      expect(result.coins).toBe(REQUEST.coins + (index === list.length - 1 ? REQUEST.bonus : 0));
+      expect(result.all).toBe(index === list.length - 1);
+      meta = result.meta;
+      coins += result.coins;
+      expect(helpResident(meta, day, ask.resident).coins).toBe(0);
+    });
+    expect(coins).toBe(REQUEST.coins * REQUEST.perDay + REQUEST.bonus);
+    expect(canHelp(meta.requests, meta.homes, meta.candy, day)).toBe(false);
+    // 다음 날에는 새 부탁이 온다.
+    expect(canHelp(meta.requests, meta.homes, meta.candy, day + 1)).toBe(true);
+    expect(normalizeMeta(JSON.parse(JSON.stringify(meta))).requests).toEqual(meta.requests);
+  });
+
+  it('별사탕이 모자라면 들어줄 수 없고, 그날 주민이 늘어도 그날의 부탁은 바뀌지 않는다', () => {
+    const day = 900;
+    const poor = { ...createMeta(), stars: STAGES.map(() => 1), homes: homes(3), candy: 10 };
+    const ask = requestsOn(poor.requests, poor.homes, day)[0];
+    expect(helpResident(poor, day, ask.resident).coins).toBe(0);
+    const rich = helpResident({ ...poor, candy: 500 }, day, ask.resident).meta;
+    const before = requestsOn(rich.requests, rich.homes, day).map((item) => item.resident);
+    const more = { ...rich, homes: homes(24) };
+    expect(requestsOn(more.requests, more.homes, day).map((item) => item.resident)).toEqual(before);
+    expect(normalizeRequests({ day: 900, residents: [1, 1, 99, -1, 2], done: [2, 5] })).toEqual({ day: 900, residents: [1, 2], done: [2] });
+    expect(normalizeRequests('x')).toEqual(createRequests());
   });
 });

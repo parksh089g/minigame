@@ -82,6 +82,16 @@ describe('업적 목록', () => {
     }
   });
 
+  it('플레이할 수 있는 게임마다 그 게임만 해서 받는 업적이 둘 이상 있다', () => {
+    for (const game of REGISTERED_GAMES.filter((candidate) => candidate.sceneKey !== null)) {
+      const only = stats({ best: { [game.id]: 100000 }, played: { [game.id]: 100000 } });
+      const own = ACHIEVEMENTS.filter(
+        (achievement) => progressOf(achievement, only).complete && !progressOf(achievement, EMPTY).complete,
+      ).filter((achievement) => achievement.measure(stats({ best: { other: 100000 }, played: { other: 100000 } })) === 0);
+      expect(own.length, game.id).toBeGreaterThanOrEqual(game.id === 'duel' ? 1 : 2);
+    }
+  });
+
   it('모두 모으기의 목표는 살 수 있는 꾸미기의 수와 같다', () => {
     const paid = CATALOG.filter((item) => item.price > 0).length;
     expect(must('collect-all').goal).toBe(paid);

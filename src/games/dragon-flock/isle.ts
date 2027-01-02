@@ -9,9 +9,11 @@ import { reducedMotion } from '../../core/motion-guard';
 import { sfx } from '../../core/sfx';
 import { addText, PixelButton } from '../../core/ui';
 import { floatText, showBanner } from '../../scenes/GameHud';
-import { homeCost, REGION_SIZE, REGIONS, RESIDENT_CANDY, RESIDENTS } from './data';
+import { homeCost, REGION_SIZE, REGIONS, RESIDENTS } from './data';
 import type { Isle, IsleLayout } from './isle3d';
 import { canFix, clearedCount, dragonStore, fixHome, residentsOf } from './store';
+import { dayIndexOf } from './daily';
+import { canHelp, requestsOn } from './requests';
 
 /** 한 쪽의 섬들이 놓이는 자리. 아래 왼쪽이 그 지역의 첫 단계이고, 지그재그로 올라간다. */
 export function isleLayout(height: number): IsleLayout {
@@ -39,6 +41,7 @@ export function buildIsle(
   depth: number,
   keep: <T extends { destroy(): void }>(item: T) => T,
   onChange: () => void,
+  onRequests: () => void,
 ): void {
   const { height } = scene.scale;
   const layout = isleLayout(height);
@@ -62,6 +65,19 @@ export function buildIsle(
   );
   const summary = keep(
     addText(scene, GAME_WIDTH / 2, 66, '', { size: FONT_SIZE.small, color: THEME_CSS.inkDeep, originX: 0.5, stroke: THEME_CSS.white }).setDepth(depth),
+  );
+  // 주민이 돌아오면 소개 글 자리에 그날의 부탁을 여는 버튼을 둔다.
+  const today = dayIndexOf(new Date());
+  const asks = keep(
+    new PixelButton(scene, {
+      x: GAME_WIDTH / 2 - 62,
+      y: 66,
+      width: 124,
+      height: 22,
+      label: '',
+      hitPadding: 4,
+      onTap: onRequests,
+    }).setDepth(depth),
   );
   const bounds = new Phaser.Geom.Rectangle(0, 72, GAME_WIDTH, height - 72);
 
@@ -129,7 +145,11 @@ export function buildIsle(
   const draw = (): void => {
     const now = dragonStore.data;
     const folk = residentsOf(now);
-    summary.setText(folk > 0 ? `주민 ${folk}명, 판마다 별사탕 +${folk * RESIDENT_CANDY}` : '집을 고치면 주민이 돌아와요');
+    summary.setText(folk > 0 ? '' : '집을 고치면 주민이 돌아와요');
+    const list = requestsOn(now.requests, now.homes, today);
+    asks.setVisible(folk > 0);
+    asks.setLabel(`주민의 부탁 ${list.filter((item) => item.done).length}/${list.length}`);
+    asks.setStyle(canHelp(now.requests, now.homes, now.candy, today) ? 'pink' : 'neutral');
     plots.forEach(({ label, button }, k) => {
       const i = start + k;
       const revived = i < cleared && !waiting.has(i);
