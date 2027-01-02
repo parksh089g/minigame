@@ -1,4 +1,4 @@
-"""영웅 열 명과 주민 여섯. 앞(-y)을 보고 선다. 키는 4.4쯤이고 머리가 크다."""
+"""영웅 열셋과 주민 여섯. 앞(-y)을 보고 선다. 키는 4.4쯤이고 머리가 크다."""
 import math
 
 from kit import *
@@ -423,7 +423,112 @@ def mir(g):
         rod((*a, 0.13), (*b, 0.13), 0.014, star, d, sides=5)
 
 
-HEROES = dict(haram=haram, maru=maru, nari=nari, dodam=dodam, yeoul=yeoul, chorong=chorong, sora=sora, bau=bau, danbi=danbi, mir=mir)
+def hangyeol(g):
+    """낡은 갑옷에 성문 모양 방패를 든 성문지기"""
+    plate = metal('#8f9db4', '#48536a')
+    coat = cloth('#2f6a73', '#163a42')
+    torso(g, coat, cloth('#d9c48a', '#8a7340'), '#3d4656', boots=metal('#6d7a90', '#39425a'), long=0.3, broad=1.18)
+    face(g, mouth='firm', brow='#8d919e')
+    hair = hair_mat('#a9adb9', '#666b7c')
+    ball((0, -0.5, HEAD - 0.66), (0.44, 0.34, 0.34), hair, g, 0.12, 4, freq=2.4)
+    for s in (-1, 1):
+        ball((s * 0.18, -0.84, HEAD - 0.34), (0.2, 0.09, 0.07), hair, g, 0.06, 3, rot=(0, s * 16, 0))
+    # 투구와 볏
+    shell((0, 0.04, HEAD + 0.1), (1.0, 0.95, 0.98), lambda x, y, z: z > 0.3 or (y > 0 and z > -0.5) or (abs(x) > 0.82 and z > -0.5), plate, g, 0.07)
+    lathe([(0.95, HEAD + 0.34), (1.05, HEAD + 0.37), (1.03, HEAD + 0.52), (0.93, HEAD + 0.55)], brass(), (0, 0.02, 0), g, 40)
+    plume = cloth('#c4543f', '#74281e')
+    tube([(0, -0.35, HEAD + 1.0), (0, 0.05, HEAD + 1.38), (0, 0.55, HEAD + 1.25), (0, 0.95, HEAD + 0.7)], 0.2, plume, g, [0.5, 1.1, 1.0, 0.2])
+    for s in (-1, 1):
+        ball((s * 0.74, 0, 2.05), (0.4, 0.38, 0.32), plate, g)
+    shell((0, 0, 1.62), (0.74, 0.72, 0.72), lambda x, y, z: z > -0.55 and y < 0.4, plate, g, 0.05)
+    arm(g, -1, (-0.95, -0.72, 1.55), coat, broad=1.18, glove=plate)
+    arm(g, 1, (1.1, -0.4, 1.5), coat, broad=1.18, glove=plate)
+    # 성문 방패: 위가 둥근 나무 문에 쇠띠
+    s = group((-1.02, -1.02, 1.3), 10, g)
+    gate = wood('#8a5b3a', '#43291a')
+    for k in range(5):
+        x = (k - 2) * 0.33
+        tall = 1.95 + 0.42 * math.cos(x * 1.5)
+        box((0.31, 0.15, tall), (x, 0, -1.0), gate, s, 0.03)
+    for z in (-0.72, 0.1, 0.78):
+        box((1.72, 0.2, 0.15), (0, -0.01, z), metal('#5c6478', '#2c3242'), s, 0.03)
+    for x in (-0.66, 0, 0.66):
+        for z in (-0.64, 0.18, 0.86):
+            ball((x, -0.13, z), 0.06, brass(), s, detail=2)
+    # 창
+    rod((1.2, -0.5, 0.05), (1.2, -0.5, 4.0), 0.06, wood('#9c6f47', '#53351f'), g)
+    rod((1.2, -0.5, 3.95), (1.2, -0.5, 4.65), 0.2, metal('#c3cbd8', '#6b7488'), g, 0.01, 4)
+    lathe([(0.07, 3.85), (0.15, 3.92), (0.07, 4.0)], brass(), (1.2, -0.5, 0), g, 16)
+
+
+def gaon(g):
+    """챙 넓은 모자에 갈고리 밧줄을 감은 보물 사냥꾼"""
+    coat = leather('#8f6238', '#4a2e18')
+    torso(g, coat, cloth('#dccfa8', '#978a62'), '#55604a', long=0.15)
+    face(g, woman=True, brow='#2c1d18')
+    hair = long_hair(g, '#33221f', '#130b0a', -0.6, 0.36)
+    tube([(-0.62, 0.3, HEAD - 0.35), (-0.9, 0.1, HEAD - 0.95), (-0.72, -0.25, HEAD - 1.5)], 0.18, hair, g, [1, 1, 0.25])
+    hat = cloth('#6a5b3c', '#372e1c')
+    lathe([(0.92, HEAD + 0.38), (1.5, HEAD + 0.34), (1.56, HEAD + 0.42), (1.0, HEAD + 0.52)], hat, (0, 0.02, 0), g, 48)
+    lathe([(0.96, HEAD + 0.44), (0.9, HEAD + 0.95), (0.55, HEAD + 1.16), (0, HEAD + 1.1)], hat, (0, 0.02, 0), g, 40)
+    lathe([(0.96, HEAD + 0.5), (1.01, HEAD + 0.53), (0.97, HEAD + 0.7), (0.92, HEAD + 0.71)], cloth('#3fa39a', '#1d5a56'), (0, 0.02, 0), g, 40)
+    lathe([(0.34, 2.2), (0.66, 2.12), (0.6, 2.42), (0.36, 2.5)], cloth('#3fa39a', '#1d5a56'), (0, 0, 0), g, 32)
+    arm(g, 1, (1.1, -0.5, 1.85), coat, glove=leather('#4f3524', '#24170f'))
+    arm(g, -1, (-0.9, -0.45, 1.3), coat, glove=leather('#4f3524', '#24170f'))
+    rope = mat('rope', '#dcc48c', 0.95, 'cloth', '#8a7146', 5, 0.3)
+    for k in range(4):
+        ring = lathe([(0.4, -0.05), (0.47, 0), (0.4, 0.05), (0.33, 0), (0.4, -0.05)], rope, (-1.05 + k * 0.03, -0.72 - k * 0.07, 1.1), g, 28)
+        ring.rotation_euler = (math.radians(82), 0, math.radians(8 * k))
+    # 세 갈래 갈고리
+    steel = metal('#b6bfcd', '#566074')
+    at = Vector((1.25, -0.62, 3.15))
+    tube([(1.12, -0.55, 1.5), (1.2, -0.58, 2.1), (1.25, -0.62, 2.7)], 0.05, rope, g)
+    rod(at - Vector((0, 0, 0.5)), at + Vector((0, 0, 0.45)), 0.08, steel, g)
+    for a in (-90, 30, 150):
+        d = Vector((math.cos(math.radians(a)), math.sin(math.radians(a)) * 0.6, 0))
+        tube([at + Vector((0, 0, 0.4)), at + d * 0.45 + Vector((0, 0, 0.7)), at + d * 0.78 + Vector((0, 0, 0.35)), at + d * 0.8 + Vector((0, 0, -0.1))], 0.08, steel, g, [1, 1, 0.9, 0.1])
+    ball((0.45, -0.66, 1.3), (0.16, 0.1, 0.2), leather('#5b3c27', '#2a1a10'), g)
+
+
+def saeron(g):
+    """외알 안경을 쓰고 큰 회중시계를 든 시계공"""
+    coat = cloth('#7a5a94', '#3c2a50')
+    torso(g, coat, brass(), '#3f3a4c', long=0.35)
+    face(g, brow='#8a5a30')
+    hair = hair_mat('#c58a4a', '#6f4620')
+    shell((0, 0.05, HEAD + 0.05), (0.95, 0.91, 0.94), lambda x, y, z: (y > -0.05 and z > -0.55) or z > 0.5, hair, g, 0.08, 0.2)
+    for x, r in ((-0.4, 30), (-0.1, 8), (0.22, -18), (0.5, -36)):
+        ball((x, -0.6, HEAD + 0.56), (0.27, 0.22, 0.2), hair, g, 0.08, rot=(0, r, 0))
+    # 챙 모자 대신 머리에 올린 확대경
+    lathe([(0.95, HEAD + 0.52), (1.0, HEAD + 0.55), (0.95, HEAD + 0.68), (0.9, HEAD + 0.68)], leather('#5b3c27', '#2a1a10'), (0, 0.04, 0), g, 40)
+    for s, r in ((-1, 0.2), (1, 0.27)):
+        rim = lathe([(r - 0.05, 0), (r + 0.05, 0), (r + 0.05, 0.2), (r - 0.05, 0.2), (r - 0.05, 0)], brass(), (s * 0.34, -0.84, HEAD + 0.66), g, 28)
+        rim.rotation_euler = (math.radians(66), 0, math.radians(s * 14))
+        ball((s * 0.34, -0.88, HEAD + 0.69), (r, 0.07, r), mat('lens', '#8fe0c8', 0.03, 'plain', coat=1, glow=0.4), g, rot=(-22, 0, s * 14))
+    shell((0, 0, 1.5), (0.68, 0.66, 0.9), lambda x, y, z: y < -0.5 and -0.6 < z < 0.6, cloth('#e6d9b8', '#a5946a'), g, 0.04)
+    arm(g, 1, (1.0, -0.7, 1.6), coat)
+    arm(g, -1, (-0.95, -0.4, 1.4), coat)
+    # 회중시계
+    d = group((1.16, -1.0, 1.72), 0, g)
+    d.rotation_euler = (math.radians(80), 0, math.radians(-8))
+    lathe([(0, -0.1), (0.66, -0.1), (0.76, 0), (0.74, 0.12), (0.62, 0.15), (0.6, 0.08), (0, 0.08)], brass(), (0, 0, 0), d, 48)
+    lathe([(0, 0.09), (0.6, 0.09), (0.6, 0.1), (0, 0.1)], mat('dial', '#fbf3dc', 0.5, 'plain', glow=0.25), (0, 0, 0), d, 48)
+    ink = mat('ink', '#2c2436', 0.5, 'plain')
+    for k in range(12):
+        a = k / 12 * math.tau
+        box((0.04, 0.12, 0.02), (math.cos(a) * 0.49, math.sin(a) * 0.49, 0.1), ink, d, 0, (0, 0, math.degrees(a) + 90))
+    rod((0, 0, 0.13), (0.0, 0.42, 0.13), 0.03, ink, d)
+    rod((0, 0, 0.13), (0.26, 0.1, 0.13), 0.035, ink, d)
+    lathe([(0.1, -0.06), (0.16, 0), (0.1, 0.06)], brass(), (0, 0.84, 0), d, 20)
+    # 태엽 열쇠 지팡이
+    rod((-1.05, -0.5, 0.05), (-1.05, -0.5, 2.6), 0.055, wood('#6d4a34', '#33211a'), g)
+    for s in (-1, 1):
+        ring = lathe([(0.13, -0.06), (0.25, -0.06), (0.25, 0.06), (0.13, 0.06), (0.13, -0.06)], brass(), (-1.05 + s * 0.25, -0.5, 2.85), g, 28)
+        ring.rotation_euler = (math.radians(90), 0, 0)
+    ball((-1.05, -0.5, 2.7), 0.13, brass(), g, detail=3)
+
+
+HEROES = dict(haram=haram, maru=maru, nari=nari, dodam=dodam, yeoul=yeoul, chorong=chorong, sora=sora, bau=bau, danbi=danbi, mir=mir, hangyeol=hangyeol, gaon=gaon, saeron=saeron)
 
 FOLK_LOOK = [
     ('#a8433c', '#d9a86c', '#4f4136'), ('#3f6c96', '#d8ccb4', '#4a4450'), ('#c8962e', '#4f8a78', '#57463a'),

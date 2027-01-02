@@ -25,7 +25,7 @@ import {
   type DailyState,
 } from './daily';
 import { createOnline, normalizeOnline, withoutGame, withWeekScore, type OnlineState } from '../online/profile';
-import { rankWeekOf } from '../online/protocol';
+import { hasOwnWeekScore, rankWeekOf } from '../online/protocol';
 import { createVolume, normalizeVolume, type VolumeState } from './volume';
 import {
   createCosmetics,
@@ -363,7 +363,7 @@ export function applyPlayResult(
     daily: dailyState,
     weekly,
     // 이번 주 랭킹에 올릴 기록. 닉네임을 정하기 전이어도 적어 둔다.
-    online: ranked ? withWeekScore(base.online, gameId, score, rankWeekOf(now)) : base.online,
+    online: ranked && !hasOwnWeekScore(gameId) ? withWeekScore(base.online, gameId, score, rankWeekOf(now)) : base.online,
     updatedAt: now,
   };
 

@@ -11,7 +11,7 @@ export const HERO_SIZE = { width: 48, height: 54, foot: 5 } as const;
 
 export const heroTexture = (scene: Scene, id: HeroId): string => paint(scene, `fh-hero:${id}`, HERO_SIZE.width, HERO_SIZE.height, (ctx) => stamp(ctx, `hero-${id}`), 2);
 
-export const isBoss = (id: BeastId): boolean => id === 'turtle' || id === 'queen' || id === 'drake';
+export const isBoss = (id: BeastId): boolean => id === 'turtle' || id === 'queen' || id === 'drake' || id === 'kraken';
 export const beastSize = (id: BeastId): { width: number; height: number; foot: number } => (isBoss(id) ? { width: 108, height: 84, foot: 9 } : { width: 54, height: 50, foot: 6 });
 
 export function beastTexture(scene: Scene, id: BeastId): string {
@@ -27,6 +27,7 @@ const MIST: Readonly<Record<MistLook, readonly [string, string, string]>> = {
   1: ['#4a3f86', '#6f66b4', '#5f8fc4'],
   2: ['#5b3f86', '#9a63ac', '#4f9fae'],
   3: ['#4b3358', '#8a4e68', '#b8705c'],
+  4: ['#2f4a72', '#4f86a0', '#3f8f92'],
   night: ['#2f2a5e', '#514a92', '#5b7a86'],
 };
 
@@ -64,7 +65,7 @@ export function seaTexture(scene: Scene, width: number, height: number, sea: Sea
 
 /** 싸움터: 바다마다 다른 바닷가와, 밤의 마을 바닷가 */
 export function fieldTexture(scene: Scene, width: number, height: number, look: MistLook): string {
-  return backdrop(scene, look === 'night' ? 'field-4' : `field-${look}`, width, height, look);
+  return backdrop(scene, `field-${look}`, width, height, look);
 }
 
 export type HexLook = 'home' | 'cleared' | 'open' | 'dim' | 'far';
