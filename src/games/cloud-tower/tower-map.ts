@@ -11,6 +11,7 @@ import { GAME_WIDTH } from '../../config';
 import { sfx } from '../../core/sfx';
 import { addTapZone, addText, PixelButton } from '../../core/ui';
 import { enemyTexture, nodeTexture, PX, PX_CSS, TEX } from './art';
+import { hasPart, PART } from './baked';
 import { drawSky, drawTopBar, MARGIN, TOP_BAR, WIDTH, pxPanel } from './bits';
 import { ENCOUNTERS, ENEMIES, FLOORS_PER_ACT, NODE_BLURBS, NODE_NAMES, type NodeKind } from './data';
 import { discardPotion, potionsOf } from './potions';
@@ -21,6 +22,8 @@ import { MAP_TEXT } from './text';
 
 /** 탑의 몸통이 차지하는 가로 범위 */
 const TOWER = { left: 26, right: GAME_WIDTH - 26 } as const;
+/** 밤빛을 받은 돌벽의 빛깔(구운 돌벽에 곱한다) */
+const WALL_TINT = 0xa4a8d4;
 /** 줄마다의 높이: 고를 층은 크게, 토끼가 선 층은 그다음, 나머지는 남는 만큼 나눈다. */
 const ROW = { next: 76, current: 46, least: 16, most: 40 } as const;
 /** 탑의 색 */
@@ -78,15 +81,19 @@ export function buildMap(scene: Phaser.Scene, run: RunState, hooks: ScreenHooks 
 
   // 탑의 몸통과 지붕
   const g = scene.add.graphics();
-  g.fillStyle(LOOK.wallEdge, 1);
-  g.fillRoundedRect(TOWER.left - 2, topOfTower - 2, TOWER.right - TOWER.left + 4, towerBottom - topOfTower + 6, 3);
-  g.fillStyle(LOOK.wall, 1);
-  g.fillRoundedRect(TOWER.left, topOfTower, TOWER.right - TOWER.left, towerBottom - topOfTower + 2, 2);
-  // 지붕 꼭대기의 깃발
-  g.fillStyle(PX.yellow, 1);
-  g.fillTriangle(GAME_WIDTH / 2, topOfTower - 16, GAME_WIDTH / 2 + 14, topOfTower - 11, GAME_WIDTH / 2, topOfTower - 6);
-  g.lineStyle(2, LOOK.ledge, 1);
-  g.lineBetween(GAME_WIDTH / 2, topOfTower - 17, GAME_WIDTH / 2, topOfTower);
+  const stone = hasPart(scene, PART.wall);
+  if (stone) drawStoneTower(scene, topOfTower, towerBottom);
+  else {
+    g.fillStyle(LOOK.wallEdge, 1);
+    g.fillRoundedRect(TOWER.left - 2, topOfTower - 2, TOWER.right - TOWER.left + 4, towerBottom - topOfTower + 6, 3);
+    g.fillStyle(LOOK.wall, 1);
+    g.fillRoundedRect(TOWER.left, topOfTower, TOWER.right - TOWER.left, towerBottom - topOfTower + 2, 2);
+    // 지붕 꼭대기의 깃발
+    g.fillStyle(PX.yellow, 1);
+    g.fillTriangle(GAME_WIDTH / 2, topOfTower - 16, GAME_WIDTH / 2 + 14, topOfTower - 11, GAME_WIDTH / 2, topOfTower - 6);
+    g.lineStyle(2, LOOK.ledge, 1);
+    g.lineBetween(GAME_WIDTH / 2, topOfTower - 17, GAME_WIDTH / 2, topOfTower);
+  }
 
   for (const band of bands) drawBand(scene, g, run, band, { next, current, actStart, act });
 
@@ -203,25 +210,39 @@ function drawBand(
   const { position, top, height } = band;
   const middle = top + height / 2;
   const floor = at.actStart + position;
+  const stone = hasPart(scene, PART.wall);
   // 층 사이의 턱
-  g.fillStyle(LOOK.ledge, 1);
-  g.fillRoundedRect(TOWER.left - 6, top + height - 3, TOWER.right - TOWER.left + 12, 5, 0);
+  if (stone) {
+    scene.add.tileSprite(GAME_WIDTH / 2, top + height - 1, TOWER.right - TOWER.left + 12, 10, PART.ledge).setDepth(0.5).setTint(WALL_TINT);
+  } else {
+    g.fillStyle(LOOK.ledge, 1);
+    g.fillRoundedRect(TOWER.left - 6, top + height - 3, TOWER.right - TOWER.left + 12, 5, 0);
+  }
   if (position === 0) {
     // 입구: 아치 문
-    g.fillStyle(LOOK.wallEdge, 1);
-    g.fillRoundedRect(GAME_WIDTH / 2 - 12, top + Math.max(2, height - 26), 24, Math.min(24, height - 4), { tl: 12, tr: 12, bl: 0, br: 0 });
-    addText(scene, TOWER.right - 8, middle, MAP_TEXT.entrance, { size: 9, color: PX_CSS.faint, originX: 1, originY: 0.5 });
+    const doorTall = Math.min(26, height - 4);
+    if (stone) scene.add.image(GAME_WIDTH / 2, top + height - 4, PART.door).setOrigin(0.5, 1).setDisplaySize(doorTall * 0.97, doorTall);
+    else {
+      g.fillStyle(LOOK.wallEdge, 1);
+      g.fillRoundedRect(GAME_WIDTH / 2 - 12, top + Math.max(2, height - 26), 24, Math.min(24, height - 4), { tl: 12, tr: 12, bl: 0, br: 0 });
+    }
+    addText(scene, TOWER.right - 8, middle, MAP_TEXT.entrance, { size: 9, color: stone ? PX_CSS.text : PX_CSS.faint, originX: 1, originY: 0.5, ...(stone ? { stroke: PX_CSS.dark } : {}) });
     return;
   }
   const label = addText(scene, TOWER.left + 6, middle, `${floor}층`, {
     size: 9,
-    color: position === at.next ? PX_CSS.accent : PX_CSS.faint,
+    color: position === at.next ? PX_CSS.accent : stone ? PX_CSS.text : PX_CSS.faint,
     originY: 0.5,
+    // 돌벽 위에서도 읽히게 테두리를 두른다.
+    ...(stone ? { stroke: PX_CSS.dark } : {}),
   });
   if (position < at.next) {
-    // 지나온 층: 고른 일의 아이콘과 별
-    g.fillStyle(LOOK.done, 0.45);
-    g.fillRect(TOWER.left + 2, top + 2, TOWER.right - TOWER.left - 4, height - 5);
+    // 지나온 층: 불이 켜진 듯 밝히고 고른 일의 아이콘을 둔다.
+    if (stone) scene.add.rectangle(TOWER.left + 2, top + 1, TOWER.right - TOWER.left - 4, height - 4, 0xffd88a, 0.22).setOrigin(0);
+    else {
+      g.fillStyle(LOOK.done, 0.45);
+      g.fillRect(TOWER.left + 2, top + 2, TOWER.right - TOWER.left - 4, height - 5);
+    }
     label.setDepth(1);
     const kind = run.path[floor - 1];
     if (kind && position !== at.current) {
@@ -239,7 +260,13 @@ function drawBand(
     const size = Math.min(height, 40);
     scene.add.image(GAME_WIDTH / 2, middle - 1, enemyTexture(boss.look)).setDisplaySize(size, size);
     scene.add.image(GAME_WIDTH / 2 + size / 2 + 6, middle, nodeTexture('boss')).setScale(0.55);
-    addText(scene, TOWER.right - 8, middle, boss.name, { size: 9, color: PX_CSS.bad, originX: 1, originY: 0.5 });
+    addText(scene, TOWER.right - 8, middle, boss.name, { size: 9, color: PX_CSS.bad, originX: 1, originY: 0.5, ...(stone ? { stroke: PX_CSS.dark } : {}) });
+    return;
+  }
+  if (stone) {
+    const scale = Math.min(1, (height - 6) / 16);
+    for (const x of [GAME_WIDTH / 2 - 30, GAME_WIDTH / 2, GAME_WIDTH / 2 + 30]) scene.add.image(x, middle, PART.window).setScale(scale);
+    scene.add.image(TOWER.right - 26, middle + 1, PART.puff).setScale(Math.min(0.9, (height - 2) / 16)).setAlpha(0.95);
     return;
   }
   const windowSize = Math.min(10, height - 8);
@@ -275,6 +302,8 @@ function drawDoors(scene: Phaser.Scene, choices: readonly NodeKind[], band: Band
     const g = scene.add.graphics();
     const color = index % LOOK.door.length;
     let picked = false;
+    const stone = hasPart(scene, PART.door);
+    const door = stone ? scene.add.image(x + width / 2, floorY, PART.door).setOrigin(0.5, 1) : null;
     const icon = scene.add.image(x + width / 2, floorY - doorHeight + 22, nodeTexture(kind));
     const name = addText(scene, x + width / 2, floorY - 12, NODE_NAMES[kind], {
       size: 10,
@@ -288,6 +317,18 @@ function drawDoors(scene: Phaser.Scene, choices: readonly NodeKind[], band: Band
       g.clear();
       const y = floorY - doorHeight - lift;
       const radius = { tl: width / 2, tr: width / 2, bl: 4, br: 4 };
+      if (door) {
+        // 돌 아치 문: 고르면 문틀이 빛나고 문이 살짝 떠오른다. 강한 적과 대장의 문은 붉게 물든다.
+        if (picked) {
+          g.fillStyle(PX.yellow, 0.85);
+          g.fillRoundedRect(x - 3, y - 3, width + 6, doorHeight + 4 + lift, { ...radius, tl: width / 2 + 3, tr: width / 2 + 3 });
+        }
+        door.setDisplaySize(width + 8, doorHeight + 6).setY(floorY + 2 - lift);
+        door.setTint(kind === 'boss' ? 0xd8a8e8 : kind === 'elite' ? 0xffb0b0 : 0xffffff);
+        icon.setY(floorY - doorHeight + 22 - lift);
+        name.setY(floorY - 12 - lift);
+        return;
+      }
       g.fillStyle(picked ? LOOK.doorEdge[color] : LOOK.wallEdge, 1);
       g.fillRoundedRect(x - 2, y - 2, width + 4, doorHeight + 2 + lift, { ...radius, tl: width / 2 + 2, tr: width / 2 + 2 });
       g.fillStyle(kind === 'boss' ? PX.plum : kind === 'elite' ? PX.red : LOOK.door[color], 1);
@@ -307,4 +348,25 @@ function drawDoors(scene: Phaser.Scene, choices: readonly NodeKind[], band: Band
       },
     };
   });
+}
+
+/** 돌을 쌓은 탑: 돌벽을 되풀이해 깔고, 양옆을 그늘지게 해서 둥근 탑처럼 보이게 한 뒤 뾰족 지붕을 얹는다. */
+function drawStoneTower(scene: Phaser.Scene, top: number, bottom: number): void {
+  const width = TOWER.right - TOWER.left;
+  scene.add.tileSprite(TOWER.left, top, width, bottom - top + 2, PART.wall).setOrigin(0).setTint(WALL_TINT);
+  const shade = scene.add.graphics();
+  const steps = 8;
+  for (let i = 0; i < steps; i += 1) {
+    const alpha = 0.34 * (1 - i / steps) ** 1.6;
+    const band = width / 2 / steps;
+    shade.fillStyle(0x1a1c44, alpha);
+    shade.fillRect(TOWER.left + i * band, top, band + 0.5, bottom - top + 2);
+    shade.fillStyle(0x1a1c44, alpha * 1.3);
+    shade.fillRect(TOWER.right - (i + 1) * band, top, band + 0.5, bottom - top + 2);
+  }
+  // 지붕은 위쪽 줄에 닿지 않을 만큼만 높다. 자리가 모자라면 납작하게 눌러 얹는다.
+  const roofWidth = width + 20;
+  const roofHeight = Math.max(18, Math.min((roofWidth / 200) * 70, top + 1 - TOP_BAR));
+  // 벽(깊이 0)보다 뒤에 두어 벽 위 가장자리가 지붕 밑동을 덮고, 위쪽 줄의 글자도 가리지 않는다.
+  scene.add.image(GAME_WIDTH / 2, top + 5, PART.roof).setOrigin(0.5, 1).setDisplaySize(roofWidth, roofHeight).setDepth(-1);
 }
