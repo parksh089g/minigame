@@ -544,34 +544,6 @@ const ARTS: Record<string, Art> = {
       stroke(c, 'M9 7v3.2l2.2 1.3', INK, 1.2);
     },
   },
-  /** 곰 */
-  'sc-staff-bear': {
-    ...HEAD_SIZE,
-    draw(c) {
-      oval(c, 6.5, 7, 4.6, 4.6, '#b98a62');
-      oval(c, 21.5, 7, 4.6, 4.6, '#b98a62');
-      oval(c, 6.5, 7, 2.2, 2.2, '#f2c9a5');
-      oval(c, 21.5, 7, 2.2, 2.2, '#f2c9a5');
-      oval(c, 14, 16, 11.5, 10.5, '#c99a70');
-      oval(c, 14, 19.5, 5.2, 4, '#f6dcc0');
-      face(c, 9.3, 18.7, 14.5);
-      oval(c, 14, 18, 1.7, 1.2, INK);
-      stroke(c, 'M14 19v1.6', INK, 0.9);
-    },
-  },
-  /** 토끼 */
-  'sc-staff-rabbit': {
-    ...HEAD_SIZE,
-    draw(c) {
-      oval(c, 9, 7.5, 3, 7, '#ffd9e2', -0.16);
-      oval(c, 19, 7.5, 3, 7, '#ffd9e2', 0.16);
-      oval(c, 9, 7.5, 1.3, 4.8, '#ff9fb5', -0.16);
-      oval(c, 19, 7.5, 1.3, 4.8, '#ff9fb5', 0.16);
-      oval(c, 14, 18.5, 10.5, 8.8, '#ffd9e2');
-      face(c, 9.6, 18.4, 17.5);
-      oval(c, 14, 20.2, 1.3, 1, '#ff7fa3');
-    },
-  },
   /** 개구리 */
   'sc-staff-frog': {
     ...HEAD_SIZE,
@@ -586,18 +558,6 @@ const ARTS: Record<string, Art> = {
       stroke(c, 'M9.5 19q4.5 3.2 9 0', INK, 1.1);
       oval(c, 6.5, 19, 1.9, 1.2, '#ffb3c4');
       oval(c, 21.5, 19, 1.9, 1.2, '#ffb3c4');
-    },
-  },
-  /** 펭귄 */
-  'sc-staff-penguin': {
-    ...HEAD_SIZE,
-    draw(c) {
-      oval(c, 14, 15.5, 11, 11.5, '#566699');
-      oval(c, 10, 16.5, 5, 6, WHITE);
-      oval(c, 18, 16.5, 5, 6, WHITE);
-      oval(c, 14, 20.5, 6.5, 5, WHITE);
-      face(c, 10, 18, 15.5);
-      fill(c, 'M11.3 18.6h5.4L14 21.8z', '#ffb14a');
     },
   },
   /** 여우 */

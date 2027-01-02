@@ -13,6 +13,7 @@ import {
   type CosmeticItem,
   type CosmeticSlot,
 } from '../core/shop';
+import { clampPage, layoutPages, pageOfIndex } from '../core/paging';
 import { store } from '../core/store';
 import {
   addBackdrop,
@@ -22,6 +23,9 @@ import {
   drawPanel,
   fadeIn,
   fadeToScene,
+  onSwipe,
+  Pager,
+  PAGER_HEIGHT,
   PixelButton,
 } from '../core/ui';
 
@@ -64,6 +68,11 @@ export class ShopScene extends Phaser.Scene {
   private rowObjects: Phaser.GameObjects.GameObject[] = [];
   private rowsDirty = false;
   private cellHeight: number = CELL_HEIGHT.min;
+  /** 한 쪽에 놓는 줄의 수. 모든 탭이 같다. */
+  private rowsPerPage = 1;
+  /** 지금 탭에서 보고 있는 쪽(0부터) */
+  private page = 0;
+  private pager!: Pager;
   /** 한 번 눌러서 살지 묻고 있는 꾸미기 */
   private armedId: string | null = null;
   /** 묻는 것과 미리 보기를 끝내는 타이머 */
@@ -108,14 +117,23 @@ export class ShopScene extends Phaser.Scene {
     this.tabs = tabs as Record<CosmeticSlot, PixelButton>;
 
     this.hint = addText(this, MARGIN + 2, HINT_TOP, '', { color: THEME_CSS.sub });
-    // 가장 많은 탭(캐릭터)이 한 화면에 다 들어가도록 칸의 높이를 정한다.
+    // 가장 많은 탭이 다 들어가면 한 쪽에 모두 놓고, 넘치면 칸을 가장 낮게 해서 들어가는 줄만큼씩 쪽으로 나눈다.
+    // 칸의 높이는 한 쪽에 놓는 줄이 자리를 채우도록 정하고, 모든 탭이 같은 높이를 쓴다.
     const rowCount = Math.ceil(Math.max(...SLOTS.map((slot) => itemsIn(slot).length)) / COLUMNS);
     const room = this.scale.height - GRID_TOP - NOTICE_SPACE;
+    const layout = layoutPages(rowCount, room + CELL_GAP, CELL_HEIGHT.min + CELL_GAP, PAGER_HEIGHT);
+    this.rowsPerPage = Math.min(rowCount, layout.perPage);
+    const usable = room - (layout.pages > 1 ? PAGER_HEIGHT : 0);
     this.cellHeight = Phaser.Math.Clamp(
-      Math.floor((room - CELL_GAP * (rowCount - 1)) / rowCount) - 3,
+      Math.floor((usable - CELL_GAP * (this.rowsPerPage - 1)) / this.rowsPerPage) - (layout.pages > 1 ? 0 : 3),
       CELL_HEIGHT.min,
       CELL_HEIGHT.max,
     );
+    const gridBottom = GRID_TOP + this.rowsPerPage * (this.cellHeight + CELL_GAP) - CELL_GAP;
+    this.pager = new Pager(this, GAME_WIDTH / 2, gridBottom + 2, (page) => this.showPage(page));
+    onSwipe(this, new Phaser.Geom.Rectangle(0, GRID_TOP, GAME_WIDTH, gridBottom - GRID_TOP), (direction) => {
+      if (this.showPage(this.page + direction)) sfx.click();
+    });
     this.notice = addText(this, GAME_WIDTH / 2, this.noticeTop(this.slot), '', {
       originX: 0.5,
       align: 'center',
@@ -136,6 +154,9 @@ export class ShopScene extends Phaser.Scene {
 
   private showSlot(slot: CosmeticSlot, announce = true): void {
     this.slot = slot;
+    // 탭을 열면 쓰고 있는 꾸미기가 있는 쪽을 보여 준다.
+    const equipped = itemsIn(slot).findIndex((item) => isEquipped(store.data.cosmetics, item.id));
+    this.page = pageOfIndex(Math.max(0, equipped), this.perPage());
     this.disarm();
     for (const key of SLOTS) this.tabs[key].setStyle(key === slot ? 'pink' : 'neutral');
     this.hint.setText(SLOT_INFO[slot].hint);
@@ -144,10 +165,35 @@ export class ShopScene extends Phaser.Scene {
     this.rowsDirty = true;
   }
 
-  /** 안내 문구의 자리. 그 탭의 마지막 줄 바로 아래라서, 줄이 적은 탭에서도 물건 곁에 뜬다. */
+  /** 한 쪽에 놓는 꾸미기의 수 */
+  private perPage(): number {
+    return this.rowsPerPage * COLUMNS;
+  }
+
+  /** 그 탭의 쪽 수 */
+  private pagesOf(slot: CosmeticSlot): number {
+    return Math.max(1, Math.ceil(itemsIn(slot).length / this.perPage()));
+  }
+
+  /** 지금 탭의 다른 쪽으로 넘긴다. 실제로 넘어갔으면 true. */
+  private showPage(page: number): boolean {
+    const next = clampPage(page, this.pagesOf(this.slot));
+    if (next === this.page) return false;
+    this.page = next;
+    this.disarm();
+    this.setNotice('');
+    this.rowsDirty = true;
+    return true;
+  }
+
+  /**
+   * 안내 문구의 자리. 쪽이 하나뿐인 탭에서는 마지막 줄 바로 아래라서 줄이 적은 탭에서도 물건 곁에 뜨고,
+   * 쪽을 나눈 탭에서는 쪽 넘김 줄 아래에 뜬다.
+   */
   private noticeTop(slot: CosmeticSlot): number {
-    const rows = Math.ceil(itemsIn(slot).length / COLUMNS);
-    return GRID_TOP + rows * (this.cellHeight + CELL_GAP) + 2;
+    const rows = Math.min(this.rowsPerPage, Math.ceil(itemsIn(slot).length / COLUMNS));
+    const below = GRID_TOP + rows * (this.cellHeight + CELL_GAP) + 2;
+    return this.pagesOf(slot) > 1 ? below + PAGER_HEIGHT : below;
   }
 
   private setNotice(text: string, color: string = THEME_CSS.sub): void {
@@ -177,7 +223,11 @@ export class ShopScene extends Phaser.Scene {
   private buildRows(): void {
     for (const object of this.rowObjects) object.destroy();
     this.rowObjects = [];
-    itemsIn(this.slot).forEach((item, index) => {
+    const pages = this.pagesOf(this.slot);
+    this.page = clampPage(this.page, pages);
+    this.pager.set(pages, this.page);
+    const perPage = this.perPage();
+    itemsIn(this.slot).slice(this.page * perPage, (this.page + 1) * perPage).forEach((item, index) => {
       const column = index % COLUMNS;
       const row = Math.floor(index / COLUMNS);
       this.addCell(

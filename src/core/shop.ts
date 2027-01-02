@@ -33,7 +33,7 @@ export interface CosmeticItem {
 
 /**
  * 살 수 있는 것 전부. 자리마다 첫 번째가 기본(무료)이다.
- * 상점은 한 자리에 여섯 개까지 한 화면에 놓는다(가장 짧은 화면 기준). 더 늘리려면 상점에 쪽 넘기기가 있어야 한다.
+ * 상점은 한 화면에 들어가는 만큼 놓고, 넘치면 쪽으로 나눠 넘겨 본다. 나중에 넣은 것일수록 뒤에 적고 값도 비싸다.
  */
 export const CATALOG: readonly CosmeticItem[] = [
   // id는 픽셀 디자인 시절에 정한 것이라 이름과 다를 수 있다(backdrop-night는 지금 크림색이다).
@@ -43,6 +43,10 @@ export const CATALOG: readonly CosmeticItem[] = [
   { id: 'backdrop-galaxy', slot: 'backdrop', name: '라벤더 별밤', price: 180 },
   { id: 'backdrop-ocean', slot: 'backdrop', name: '하늘 구름', price: 260 },
   { id: 'backdrop-blossom', slot: 'backdrop', name: '벚꽃 길', price: 360 },
+  { id: 'backdrop-mintstar', slot: 'backdrop', name: '민트 별빛', price: 420 },
+  { id: 'backdrop-autumn', slot: 'backdrop', name: '단풍 바람', price: 480 },
+  { id: 'backdrop-cotton', slot: 'backdrop', name: '솜사탕 구름', price: 540 },
+  { id: 'backdrop-lemon', slot: 'backdrop', name: '레몬 물방울', price: 600 },
 
   { id: 'runner-sprout', slot: 'runner', name: '새싹이', price: 0 },
   { id: 'runner-drop', slot: 'runner', name: '물방울', price: 40 },
@@ -50,6 +54,10 @@ export const CATALOG: readonly CosmeticItem[] = [
   { id: 'runner-chick', slot: 'runner', name: '병아리', price: 100 },
   { id: 'runner-dog', slot: 'runner', name: '강아지', price: 140 },
   { id: 'runner-ghost', slot: 'runner', name: '꼬마 유령', price: 180 },
+  { id: 'runner-cat', slot: 'runner', name: '고양이', price: 240 },
+  { id: 'runner-rabbit', slot: 'runner', name: '토끼', price: 300 },
+  { id: 'runner-bear', slot: 'runner', name: '곰돌이', price: 360 },
+  { id: 'runner-penguin', slot: 'runner', name: '펭귄', price: 420 },
 
   { id: 'cardback-blue', slot: 'cardBack', name: '하늘 마름모', price: 0 },
   { id: 'cardback-green', slot: 'cardBack', name: '풀빛 물방울', price: 40 },
@@ -57,6 +65,10 @@ export const CATALOG: readonly CosmeticItem[] = [
   { id: 'cardback-gold', slot: 'cardBack', name: '황금 줄무늬', price: 180 },
   { id: 'cardback-lavender', slot: 'cardBack', name: '라벤더 물방울', price: 260 },
   { id: 'cardback-peach', slot: 'cardBack', name: '복숭아 바둑판', price: 360 },
+  { id: 'cardback-mint', slot: 'cardBack', name: '민트 줄무늬', price: 420 },
+  { id: 'cardback-berry', slot: 'cardBack', name: '딸기 하트', price: 480 },
+  { id: 'cardback-night', slot: 'cardBack', name: '밤하늘 별', price: 540 },
+  { id: 'cardback-cocoa', slot: 'cardBack', name: '코코아 마름모', price: 600 },
 
   { id: 'orb-blue', slot: 'orb', name: '하늘 구슬', price: 0 },
   { id: 'orb-green', slot: 'orb', name: '풀빛 구슬', price: 40 },
@@ -64,6 +76,10 @@ export const CATALOG: readonly CosmeticItem[] = [
   { id: 'orb-moon', slot: 'orb', name: '달빛 구슬', price: 180 },
   { id: 'orb-grape', slot: 'orb', name: '포도 구슬', price: 260 },
   { id: 'orb-ocean', slot: 'orb', name: '바다 구슬', price: 360 },
+  { id: 'orb-peach', slot: 'orb', name: '복숭아 구슬', price: 420 },
+  { id: 'orb-mint', slot: 'orb', name: '민트 구슬', price: 480 },
+  { id: 'orb-cotton', slot: 'orb', name: '솜사탕 구슬', price: 540 },
+  { id: 'orb-night', slot: 'orb', name: '밤하늘 구슬', price: 600 },
 ];
 
 /** 세이브에 남기는 꾸미기 상태 */

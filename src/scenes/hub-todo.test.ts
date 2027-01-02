@@ -6,7 +6,7 @@ import { LANTERN_GAME_ID } from '../games/lantern-keeper/data';
 import { AWAY, COMPANY_GAME_ID } from '../games/sprout-company/data';
 import { createGoals } from '../games/sprout-company/goals';
 import { createCompany } from '../games/sprout-company/rules';
-import { AWAY_SECONDS } from '../games/fog-harbor/data';
+import { AWAY_SECONDS, FOG_GAME_ID } from '../games/fog-harbor/data';
 import { joinFirst } from '../games/fog-harbor/heroes';
 import { createVillage } from '../games/fog-harbor/rules';
 import { createMeta as createTowerMeta, createRun as createTowerRun } from '../games/cloud-tower/run';
@@ -133,6 +133,10 @@ describe('큰 게임 주간 미션', () => {
     // 회사는 출시 한 번이 한 판이다.
     expect(weeklyTodo(COMPANY_GAME_ID, week(big(COMPANY_GAME_ID, 7)), weekly({ [COMPANY_GAME_ID]: 2 }))).toEqual({
       text: '주간 출시 2/7',
+    });
+    // 등대마을은 공사 하나가 한 판이다.
+    expect(weeklyTodo(FOG_GAME_ID, week(big(FOG_GAME_ID, 6)), weekly({ [FOG_GAME_ID]: 4 }))).toEqual({
+      text: '주간 공사 4/6',
     });
   });
 
