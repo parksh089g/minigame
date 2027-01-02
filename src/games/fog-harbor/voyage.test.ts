@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BACK_MOST, bossOf, FRONT_MOST, HEROES, HERO, HUNT, SEAS, TILES, TOWN_SKILL } from './hero-data';
-import { canStar, createVoyage, farthestSea, huntsLeft, join, levelCap, levelCost, partyPower, raiseStar, toggleParty, townSkill } from './heroes';
+import { canStar, createVoyage, farthestSea, huntsLeft, join, levelCap, levelCost, noGear, partyPower, raiseStar, toggleParty, townSkill } from './heroes';
 import { play, REGULAR } from './bot';
 import { BUILDINGS, RESOURCES, TOP_LEVEL } from './data';
 import { advance, build, createVillage, goalOf, housing, madePerMinute, normalizeVillage, setWorkers, usedPerMinute, type Village } from './rules';
@@ -157,7 +157,7 @@ describe('영웅', () => {
     expect(raiseStar(voyage, 'haram')).toBe(true);
     expect(raiseStar(voyage, 'haram')).toBe(true);
     expect(voyage.heroes.haram).toMatchObject({ star: 3, shards: 1 });
-    expect(canStar({ level: 1, star: 3, shards: 999 })).toBe(false);
+    expect(canStar({ level: 1, star: 3, shards: 999, gear: noGear() })).toBe(false);
   });
 });
 
@@ -202,7 +202,7 @@ describe('저장된 탐험', () => {
     const voyage = normalizeVillage(saved)?.voyage;
     expect(voyage?.cleared).toEqual(['1:6:1']);
     expect(voyage?.party).toEqual(['maru']);
-    expect(voyage?.heroes.nari).toEqual({ level: levelCap(1), star: 3, shards: 0 });
+    expect(voyage?.heroes.nari).toEqual({ level: levelCap(1), star: 3, shards: 0, gear: noGear() });
     expect(voyage?.hunts.won).toBe(HUNT.aDay);
   });
 });
@@ -216,17 +216,19 @@ describe('탐험의 빠르기', () => {
     expect(boss('hand')).toBeLessThan(auto);
   });
 
-  it('두 번째 바다는 한 주, 세 번째 바다는 세 주 안에 지난다', () => {
-    const { cleared } = play({ ...REGULAR, voyage: 'hand' }, 21);
+  it('두 번째 바다는 한 주, 세 번째 바다는 세 주, 네 번째 바다는 여섯 주 안에 지난다', () => {
+    const { cleared } = play({ ...REGULAR, voyage: 'hand' }, 42);
     const days = SEAS.map(({ id }) => (cleared.find((tile) => tile.id === bossOf(id))?.hours ?? Infinity) / 24);
     expect(days[1]).toBeGreaterThan(3);
     expect(days[1]).toBeLessThan(7);
     expect(days[2]).toBeGreaterThan(8);
     expect(days[2]).toBeLessThan(21);
+    expect(days[3]).toBeGreaterThan(28);
+    expect(days[3]).toBeLessThan(42);
   });
 
   it('탐험을 하지 않아도 갈 곳이 막히지 않는다', () => {
     expect(nextTile(createVillage(T))).toBeNull();
-    expect(play({ ...REGULAR, voyage: 'none' }, 21).reached).toHaveLength(TOP_LEVEL);
+    expect(play({ ...REGULAR, voyage: 'none' }, 60).reached).toHaveLength(TOP_LEVEL);
   });
 });

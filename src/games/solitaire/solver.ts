@@ -17,6 +17,7 @@ import {
   isWon,
   type Board,
   type Card,
+  type DrawCount,
   type Move,
   type Pile,
 } from './rules';
@@ -119,15 +120,18 @@ export function solve(start: Board, budget = 30_000): SolveResult {
 /** 한 판을 고를 때 풀어 볼 판의 수와, 판 하나마다 살펴볼 수. 대개 첫째나 둘째 판에서 1ms 안에 풀린다. */
 const PICK_TRIES = 24;
 const PICK_BUDGET = 4_000;
+/** 세 장씩 판은 풀리는 판이 드물어서 더 많이 섞어 본다. */
+const PICK_TRIES_THREE = 60;
 
 /**
  * 씨앗 글(seed)에서 꼭 풀리는 판을 하나 고른다. seed:0, seed:1, … 차례로 섞어 보고 처음 풀리는 판을 쓴다.
  * 같은 씨앗이면 언제나 같은 판이다. 정해진 만큼 해 봐도 못 찾으면 마지막에 섞은 판을 쓴다.
  */
-export function pickSolvableDeal(seed: string, makeRandom: (seed: string) => () => number): Board {
-  let board = deal(makeRandom(`${seed}:0`));
-  for (let attempt = 0; attempt < PICK_TRIES; attempt += 1) {
-    board = deal(makeRandom(`${seed}:${attempt}`));
+export function pickSolvableDeal(seed: string, makeRandom: (seed: string) => () => number, drawCount: DrawCount = 1): Board {
+  let board = deal(makeRandom(`${seed}:0`), drawCount);
+  const tries = drawCount === 3 ? PICK_TRIES_THREE : PICK_TRIES;
+  for (let attempt = 0; attempt < tries; attempt += 1) {
+    board = deal(makeRandom(`${seed}:${attempt}`), drawCount);
     if (solve(board, PICK_BUDGET) === 'solved') return board;
   }
   return board;

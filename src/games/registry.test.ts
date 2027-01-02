@@ -254,13 +254,13 @@ describe('주간 미션', () => {
     }
   });
 
-  it('세 큰 게임은 "이번 주의 게임" 대신 큰 게임 미션으로 열두 주 안에 한 번씩 나온다', () => {
-    const bigGames = [COMPANY_GAME_ID, GARDEN_GAME_ID, LANTERN_GAME_ID].sort();
+  it('여섯 큰 게임은 "이번 주의 게임" 대신 큰 게임 미션으로 스물네 주 안에 한 번씩 나온다', () => {
+    const bigGames = [COMPANY_GAME_ID, GARDEN_GAME_ID, LANTERN_GAME_ID, TOWER_GAME_ID, DRAGON_GAME_ID, FOG_GAME_ID].sort();
     const big = weeklyGames().filter((game) => game.big);
     expect(big.map((game) => game.id).sort()).toEqual(bigGames);
     for (const game of big) expect(game.quick, game.id).toBe(false);
     const counted = new Set<string>();
-    for (let week = 0; week < 12; week += 1) {
+    for (let week = 0; week < 24; week += 1) {
       const context = thisWeek(createWeekly(), new Date(2026, 10, 16 + week * 7, 12));
       for (const mission of context?.missions ?? []) {
         if (mission.kind === 'big') counted.add(mission.counts?.[0] ?? '');

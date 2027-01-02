@@ -155,8 +155,9 @@ export function weeklyTodo(gameId: string, week: WeekContext | null, weekly: Wee
   if (!mission || !state) return null;
   const { current, goal, complete } = missionProgress(mission, state);
   if (complete) return null;
-  // 회사는 출시 한 번을 한 판으로 센다.
-  return { text: gameId === COMPANY_GAME_ID ? `주간 출시 ${current}/${goal}` : `주간 ${current}/${goal}판` };
+  // 회사는 출시 한 번을, 등대마을은 공사 하나를 한 판으로 센다.
+  const unit = gameId === COMPANY_GAME_ID ? '출시 ' : gameId === FOG_GAME_ID ? '공사 ' : '';
+  return { text: unit ? `주간 ${unit}${current}/${goal}` : `주간 ${current}/${goal}판` };
 }
 
 /** 할 일을 셈하는 데 쓰는 허브 세이브의 것 */

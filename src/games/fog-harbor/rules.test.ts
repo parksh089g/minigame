@@ -319,8 +319,8 @@ describe('글', () => {
 });
 
 describe('걸리는 날수', () => {
-  it('첫날 한 시간이면 등대 5레벨, 하루 네 번 들르면 사흘 안팎에 10레벨, 두 주 안에 15레벨이다', () => {
-    const { reached, darkVisits } = play(REGULAR, 20);
+  it('첫날 한 시간이면 등대 5레벨, 하루 네 번 들르면 사흘 안팎에 10레벨, 두 주 안에 15레벨, 다섯 주 안팎에 20레벨이다', () => {
+    const { reached, darkVisits } = play(REGULAR, 42);
     expect(reached[1] * 60).toBeLessThan(4);
     expect(reached[4]).toBeLessThan(1.1);
     expect(reached[4]).toBeGreaterThan(0.4);
@@ -328,6 +328,8 @@ describe('걸리는 날수', () => {
     expect(reached[9] / 24).toBeLessThan(4.5);
     expect(reached[14] / 24).toBeGreaterThan(7);
     expect(reached[14] / 24).toBeLessThan(14);
+    expect(reached[19] / 24).toBeGreaterThan(24);
+    expect(reached[19] / 24).toBeLessThan(40);
     expect(darkVisits).toBe(0);
   });
 

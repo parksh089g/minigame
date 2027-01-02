@@ -39,6 +39,13 @@ import {
   topDiscard,
   type HulaState,
   type Level,
+  addRound,
+  newSeries,
+  readSeries,
+  SERIES_TARGET,
+  seriesScore,
+  seriesWinner,
+  type Series,
 } from './rules';
 import { hulaStore } from './store';
 import { drawBackdrop, pxBox, PxButton } from './ui';
@@ -48,6 +55,8 @@ import { hulaVersus, readHulaView, type HulaMove, type HulaStep, type HulaView }
 /** 씬을 열 때 넘기는 값. level이 있으면 준비 화면을 건너뛰고 바로 그 난이도로 시작한다(결과 화면의 "다시 하기"). */
 export interface HulaStart {
   level?: Level;
+  /** 이어 하는 내기. level과 함께 넘기면 그 내기의 다음 판을 연다. */
+  series?: Series;
   /** 친구와 하기. menu는 온라인 방을 만들거나 들어가는 화면, local은 한 폰으로 번갈아 하기다. */
   friends?: 'menu' | 'local';
   /** 들어갈 온라인 방. view가 있으면 그것부터 그리고(방을 막 만들었거나 들어왔을 때), 없으면 서버에 물어본다. */
@@ -86,6 +95,8 @@ export class HulaScene extends MiniGameScene {
 
   private mode: Mode = 'lobby';
   private level: Level = 'normal';
+  /** 목표 점수까지 여러 판을 이어 하는 내기. 한 판만 할 때는 null. 자동 점검이 들여다본다. */
+  series: Series | null = null;
   /** 하고 있는 판. 자동 점검이 들여다본다. */
   state: HulaState | null = null;
   /** 내가 고른 손패 */
@@ -153,6 +164,7 @@ export class HulaScene extends MiniGameScene {
     drawBackdrop(this);
     this.layer = [];
     this.state = null;
+    this.series = null;
     this.selected = [];
     this.fresh = new Set();
     this.drawn = null;
@@ -178,7 +190,7 @@ export class HulaScene extends MiniGameScene {
     if (data.room) this.connectRoom(data.room.code, data.room.token, data.room.view ?? null);
     else if (data.friends === 'menu') this.openFriends();
     else if (data.friends === 'local') this.startLocal();
-    else if (data.level && LEVELS.includes(data.level)) this.startRound(data.level);
+    else if (data.level && LEVELS.includes(data.level)) this.startRound(data.level, readSeries(data.series));
     else this.openLobby();
   }
 
@@ -207,6 +219,29 @@ export class HulaScene extends MiniGameScene {
 
     const rowsTop = fanTop + 64;
     addText(this, MARGIN, rowsTop, '상대 고르기', { size: 12, color: PX_CSS.text });
+    // 한 판만 할지, 목표 점수까지 여러 판을 이어 하는 내기로 할지
+    const modes: [string, boolean][] = [
+      ['한 판', false],
+      [`${SERIES_TARGET}점 내기`, true],
+    ];
+    const modeWidth = 62;
+    modes.forEach(([label, on], index) => {
+      const x = MARGIN + WIDTH - (modes.length - index) * (modeWidth + 4) + 4;
+      new PxButton(this, {
+        x,
+        y: rowsTop - 4,
+        width: modeWidth,
+        height: 20,
+        label,
+        size: 10,
+        style: record.series === on ? 'gold' : undefined,
+        onTap: () => {
+          if (record.series === on) return;
+          hulaStore.set({ ...hulaStore.data, series: on });
+          this.scene.restart({} satisfies HulaStart);
+        },
+      });
+    });
     const rowHeight = 50;
     LEVELS.forEach((level, i) => {
       const y = rowsTop + 18 + i * (rowHeight + 6);
@@ -261,7 +296,7 @@ export class HulaScene extends MiniGameScene {
       '같은 숫자 3장, 같은 무늬로 이어진 3장을 모아 내요',
       '7은 한 장만으로도 낼 수 있어요',
       '손을 먼저 다 비우면 이겨요',
-      '한 번도 안 내다가 한 차례에 다 내면 훌라(점수 두 배)',
+      record.series ? `내기: 이긴 판의 점수를 모아 먼저 ${SERIES_TARGET}점이면 이겨요` : '한 번도 안 내다가 한 차례에 다 내면 훌라(점수 두 배)',
     ];
     const room = height - rulesTop - 10;
     const box = this.add.graphics();
@@ -282,6 +317,7 @@ export class HulaScene extends MiniGameScene {
   override onBackRequest(): void {
     if (this.mode === 'lobby') this.leave();
     else if (this.mode === 'friends') this.scene.restart({} satisfies HulaStart);
+    else if (this.mode === 'over' && !this.match && this.series && this.state?.phase === 'over') this.scene.restart({} satisfies HulaStart);
     else if (this.mode === 'room' || (this.mode === 'over' && this.match)) this.exitFriends();
     else this.pauseGame();
   }
@@ -303,6 +339,7 @@ export class HulaScene extends MiniGameScene {
     if (this.match?.kind === 'local') return null;
     if (this.match?.awayUntil != null) return '친구가 자리를 비워서, 지금 나가면 내가 이긴 판이 돼요';
     if (this.match) return '지금 나가면 진 판으로 치고 방이 닫혀요';
+    if (this.series) return '지금 나가면 진 판으로 치고 내기도 끝나요';
     return '지금 나가면 진 판으로 쳐요';
   }
 
@@ -337,15 +374,20 @@ export class HulaScene extends MiniGameScene {
     };
   }
 
-  private startRound(level: Level): void {
+  private startRound(level: Level, series: Series | null = null): void {
     this.mode = 'round';
     this.level = level;
     this.playing = true;
+    // 내기의 다음 판이면 그것을 잇고, 아니면 고른 방식에 따라 새 내기를 열거나 한 판만 한다.
+    this.series = series ?? (hulaStore.data.series ? newSeries() : null);
     const first = Math.random() < 0.5 ? 'me' : 'cpu';
     this.state = newRound(Math.random, first);
     // 판을 나눠 준 순간부터는 끝나기 전에 떠나면 진 판이다.
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.forfeit());
-    this.buildRound(`컴퓨터 · ${LEVEL_NAME[level]}`);
+    const sub = this.series
+      ? `${LEVEL_NAME[level]} · ${this.series.round}판째 · 나 ${this.series.me} : ${this.series.cpu} 컴퓨터`
+      : `컴퓨터 · ${LEVEL_NAME[level]}`;
+    this.buildRound(sub);
     this.render();
     if (this.state.turn === 'cpu') this.time.delayedCall(700, () => this.cpuTurn());
   }
@@ -1582,6 +1624,43 @@ export class HulaScene extends MiniGameScene {
 
   // ───────── 판의 끝 ─────────
 
+  /**
+   * 내기의 한 판이 끝났다: 이긴 쪽이 그 판의 점수를 가져간다. 누군가 목표에 닿으면 내기를 마치고 결과 화면을,
+   * 아니면 모은 점수와 "다음 판" 버튼을 보여 준다. 기록(최고 기록, 코인)은 내기를 마칠 때 한 번만 남긴다.
+   */
+  private endSeriesRound(result: NonNullable<HulaState['result']>, won: boolean | null, below: number): void {
+    const series = addRound(this.series!, result);
+    this.series = series;
+    const winner = seriesWinner(series);
+    this.subLabel?.setText(`${LEVEL_NAME[this.level]} · 나 ${series.me} : ${series.cpu} 컴퓨터`);
+    const gained = result.winner === null ? 0 : Math.max(1, result.penalty);
+    const line = `내기  나 ${series.me} : ${series.cpu} 컴퓨터 · ${SERIES_TARGET}점 먼저`;
+    addText(this, GAME_WIDTH / 2, below + 8, line, { size: 10, color: PX_CSS.accent, originX: 0.5 }).setDepth(21);
+    if (winner === null) {
+      this.say(won === null ? '비겨서 점수 없이 다음 판이에요' : won ? `${gained}점을 가져왔어요` : `컴퓨터가 ${gained}점을 가져갔어요`, won === false);
+      new PxButton(this, {
+        x: GAME_WIDTH / 2 - 70,
+        y: below + 26,
+        width: 140,
+        height: 30,
+        label: `다음 판 (${series.round}판째)`,
+        size: 12,
+        style: 'gold',
+        onTap: () => this.scene.restart({ level: this.level, series } satisfies HulaStart),
+      }).setDepth(22);
+      return;
+    }
+    const mine = winner === 'me';
+    this.say(mine ? '내기를 이겼어요!' : '컴퓨터가 내기를 이겼어요', !mine);
+    if (mine) sfx.fanfare();
+    const stats: ResultStat[] = [
+      ['내기', `${mine ? '승리' : '패배'} · ${LEVEL_NAME[this.level]}`],
+      ['모은 점수', `나 ${series.me} · 컴퓨터 ${series.cpu}`],
+      ['한 판 수', `${series.round - 1}판`],
+    ];
+    this.finishMiniGame(seriesScore(series, this.level), stats, 2400);
+  }
+
   private endRound(): void {
     const state = this.state;
     const result = state?.result;
@@ -1625,11 +1704,15 @@ export class HulaScene extends MiniGameScene {
       color: PX_CSS.text,
       originX: 0.5,
     }).setDepth(21);
-    this.say(won ? `${score}점을 얻었어요` : '다음 판엔 이겨 봐요', !won);
     if (won) {
       sfx.gold();
       vibrate([20, 40, 20]);
     }
+    if (this.series) {
+      this.endSeriesRound(result, won, boxTop + boxHeight);
+      return;
+    }
+    this.say(won ? `${score}점을 얻었어요` : '다음 판엔 이겨 봐요', !won);
 
     const r = record.records[this.level];
     const outcome = won === null ? '비김' : won ? (result.how === 'hula' ? '승리 (훌라)' : '승리') : '패배';

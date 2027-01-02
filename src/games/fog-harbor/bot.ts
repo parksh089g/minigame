@@ -5,7 +5,7 @@
 import { rankDayOf, rankDayStart } from '../../online/protocol';
 import { CRATE, JOBS, RESEARCHES, RESOURCES, TOP_LEVEL, type Lamp } from './data';
 import { finishByHand, finishFight, startFight } from './battle';
-import { bossOf, SEAS, TILES } from './hero-data';
+import { bossOf, GEARS, RELICS, SEAS, TILES } from './hero-data';
 import { canStar, levelCost, raiseStar } from './heroes';
 import { finishWave, guardOf, heldSoFar, nightPhase, settleNights, waveSetup, type NightReport } from './night';
 import { startStudy, studyBlock, studyCost } from './research';
@@ -32,7 +32,7 @@ import {
   lacking,
   type Village,
 } from './rules';
-import { clearTile, huntOf, isFight, setupFor, tileState, train, teamPower, trainBlock, winHunt } from './voyage';
+import { canForge, clearTile, forge, huntOf, isFight, raiseRelic, setupFor, tileState, train, teamPower, trainBlock, winHunt } from './voyage';
 
 export interface BotPlan {
   firstMinutes: number;
@@ -117,6 +117,12 @@ export function play(plan: BotPlan, days: number, start = Date.parse('2027-01-04
       if (trainBlock(village, weakest) || Object.keys(lacking(village, both)).length > 0) break;
       train(village, weakest);
     }
+    if (canForge(voyage)) {
+      const slots = voyage.party.flatMap((id) => GEARS.map((slot) => ({ id, slot, level: voyage.heroes[id].gear[slot] })));
+      slots.sort((a, b) => a.level - b.level).forEach(({ id, slot }) => forge(village, id, slot));
+    }
+    // 공사를 앞당기고 남는 별조개로 유물을 닦는다.
+    if (plan.careful && village.levels.light >= 15) [...RELICS].sort((a, b) => voyage.relics[a] - voyage.relics[b]).some((id) => raiseRelic(village, id));
     const finish = plan.voyage === 'hand' ? finishByHand : finishFight;
     const open = TILES.filter((tile) => tileState(village, tile) === 'open').sort((a, b) => (isFight(a) ? a.need : 0) - (isFight(b) ? b.need : 0));
     const tile = open[0];

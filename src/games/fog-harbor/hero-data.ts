@@ -7,7 +7,7 @@ import { BUILDING, RATE_GROWTH, SLOTS, type Cost, type JobId } from './data';
 
 // ───────── 영웅 ─────────
 
-export const HEROES = ['haram', 'maru', 'nari', 'dodam', 'yeoul', 'chorong', 'sora', 'bau', 'danbi', 'mir'] as const;
+export const HEROES = ['haram', 'maru', 'nari', 'dodam', 'yeoul', 'chorong', 'sora', 'bau', 'danbi', 'mir', 'hangyeol', 'gaon', 'saeron'] as const;
 export type HeroId = (typeof HEROES)[number];
 
 /** 방패는 앞줄에, 작살과 등불은 뒷줄에 선다. */
@@ -43,7 +43,13 @@ export type SkillEffect =
   /** 가장 약해진 적부터 shots번 쏜다 */
   | { kind: 'volley'; amount: number; shots: number }
   /** 쓰러진 아군 하나를 체력 share만큼으로 일으킨다. 없으면 아군 모두를 amount만큼 낫게 한다 */
-  | { kind: 'wake'; share: number; amount: number };
+  | { kind: 'wake'; share: number; amount: number }
+  /** 자기에게 보호막을 두르고 seconds 동안 적의 공격을 끌어오며, 받은 공격의 back만큼을 때린 적에게 되돌려준다 */
+  | { kind: 'mirror'; amount: number; seconds: number; back: number }
+  /** 맨 앞의 적을 세게 치고, seconds 동안 그 적이 rate배로 아프게 한다 */
+  | { kind: 'snare'; amount: number; seconds: number; rate: number }
+  /** 다른 아군의 기술을 seconds만큼 앞당기고 모두를 조금 낫게 한다 */
+  | { kind: 'rewind'; seconds: number; amount: number };
 
 export interface HeroDef {
   name: string;
@@ -125,6 +131,27 @@ export const HERO: Readonly<Record<HeroId, HeroDef>> = {
     skill: { name: '길잡이 별', about: '쓰러진 친구를 일으키거나 모두를 낫게 해요', cool: 12, first: 7, effect: { kind: 'wake', share: 0.5, amount: 4 } },
     town: 'lumber',
   },
+  hangyeol: {
+    name: '한결',
+    job: '성문지기',
+    role: 'shield',
+    skill: { name: '성문 버티기', about: '공격을 혼자 받고, 받은 만큼 되돌려줘요', cool: 11, first: 4, effect: { kind: 'mirror', amount: 10, seconds: 4, back: 0.6 } },
+    town: 'wall',
+  },
+  gaon: {
+    name: '가온',
+    job: '보물 사냥꾼',
+    role: 'harpoon',
+    skill: { name: '갈고리 밧줄', about: '맨 앞의 적을 묶어서 더 아프게 해요', cool: 9, first: 5, effect: { kind: 'snare', amount: 4, seconds: 5, rate: 1.4 } },
+    town: 'quarry',
+  },
+  saeron: {
+    name: '새론',
+    job: '시계공',
+    role: 'lantern',
+    skill: { name: '태엽 감기', about: '친구들의 기술이 빨리 차고 모두가 나아요', cool: 12, first: 5, effect: { kind: 'rewind', seconds: 3, amount: 2.6 } },
+    town: 'fisher',
+  },
 };
 
 /** 선착장을 지으면 바로 함께하는 영웅. 나머지는 안개 속에서 만난다. */
@@ -154,6 +181,51 @@ export const TOWN_SKILL = { base: 0.05, level: 0.005, star: 0.05, most: 0.3 } as
 /** 안개를 걷은 칸마다 모두가 더 만드는 비율 */
 export const TILE_BOOST = 0.01;
 
+// ───────── 장비 ─────────
+
+/** 영웅마다 세 칸. 연장은 공격, 겉옷은 체력, 부적은 기술을 세게 한다. */
+export const GEARS = ['tool', 'coat', 'charm'] as const;
+export type GearId = (typeof GEARS)[number];
+
+export const GEAR: Readonly<Record<GearId, { name: string; about: string; each: number }>> = {
+  tool: { name: '연장', about: '공격', each: 0.06 },
+  coat: { name: '겉옷', about: '체력', each: 0.06 },
+  charm: { name: '부적', about: '기술의 세기', each: 0.12 },
+};
+/** 연장 칸에는 역할마다 쓰는 것의 이름을 적는다. */
+export const TOOL_NAME: Readonly<Record<Role, string>> = { shield: '방패', harpoon: '작살', lantern: '등불' };
+
+/** 세 번째 바다를 지나면 벼릴 수 있다. 첫 칸이 1단계로 벼리는 값이고, 자원은 GEAR_WORTH 레벨의 건물을 따라 곱해진다. */
+export const GEAR_IRON = [3, 5, 8, 12, 17] as const;
+export const GEAR_WORTH = [14, 15, 16, 17, 18] as const;
+export const GEAR_COST: Cost = { fish: 4, oil: 4 };
+export const GEAR_TOP = GEAR_IRON.length;
+/** 기술이 전투의 힘에서 차지하는 몫. 부적의 힘을 셀 때 쓴다. */
+export const CHARM_WORTH = 0.2;
+
+// ───────── 유물 ─────────
+
+export const RELICS = ['lens', 'bell', 'spark', 'clock', 'map', 'key', 'pouch', 'crown'] as const;
+export type RelicId = (typeof RELICS)[number];
+
+/**
+ * 유물은 찾으면 1단계이고, 별조개로 닦아서 단계를 올린다. each는 한 단계마다의 크기다.
+ * about의 #에는 단계만큼 커진 수가 들어간다. sea가 있으면 그 바다의 안개를 모두 걷었을 때 찾고, 없으면 네 번째 바다의 칸에서 찾는다.
+ */
+export const RELIC: Readonly<Record<RelicId, { name: string; about: string; each: number; sea?: SeaId }>> = {
+  lens: { name: '오래된 렌즈', about: '등대가 기름을 #% 덜 써요', each: 0.03, sea: 1 },
+  bell: { name: '산호 종', about: '주민이 #% 덜 앓아요', each: 0.1, sea: 2 },
+  spark: { name: '꺼지지 않는 불씨', about: '영웅의 힘이 #% 세져요', each: 0.02, sea: 3 },
+  clock: { name: '다시 가는 시계', about: '공사가 #% 빨리 끝나요', each: 0.02 },
+  map: { name: '안개 이전의 지도', about: '모두가 #% 더 만들어요', each: 0.03 },
+  key: { name: '왕궁의 열쇠', about: '방벽이 #% 더 단단해요', each: 0.06 },
+  pouch: { name: '마르지 않는 주머니', about: '의뢰마다 별조개를 #개 더 받아요', each: 1 },
+  crown: { name: '가라앉은 왕관', about: '영웅의 힘이 #% 세져요', each: 0.03, sea: 4 },
+};
+/** 한 단계 올리는 데 드는 별조개. 첫 칸이 1단계에서 2단계로 갈 때다. */
+export const RELIC_SHELLS = [10, 20, 35, 55] as const;
+export const RELIC_TOP = RELIC_SHELLS.length + 1;
+
 // ───────── 전투 ─────────
 
 export const FIGHT = {
@@ -167,7 +239,7 @@ export const FIGHT = {
   stun: 1.5,
 } as const;
 
-export const BEASTS = ['crab', 'jelly', 'gull', 'puffer', 'squid', 'turtle', 'hermit', 'eel', 'ray', 'queen', 'lizard', 'moth', 'boulder', 'drake'] as const;
+export const BEASTS = ['crab', 'jelly', 'gull', 'puffer', 'squid', 'turtle', 'hermit', 'eel', 'ray', 'queen', 'lizard', 'moth', 'boulder', 'drake', 'sentry', 'angler', 'wisp', 'kraken'] as const;
 export type BeastId = (typeof BEASTS)[number];
 
 /** 적이 힘을 모았다가 치는 큰 공격. smash는 맨 앞의 하나를, wave는 모두를 친다. */
@@ -207,6 +279,10 @@ export const BEAST: Readonly<Record<BeastId, BeastDef>> = {
   moth: { name: '재 나방', row: 'back', hp: 180, attack: 14, every: 1.2, sneaky: true },
   boulder: { name: '용암 바위', row: 'front', hp: 540, attack: 13, every: 2, big: { name: '굴러 부딪기', kind: 'smash', amount: 6, first: 7, every: 10, wind: 2.4 } },
   drake: { name: '불꽃 도롱뇽', row: 'front', hp: 1450, attack: 25, every: 1.7, big: { name: '불꽃 숨', kind: 'wave', amount: 1.9, first: 5.5, every: 8, wind: 2.2 } },
+  sentry: { name: '잠긴 파수꾼', row: 'front', hp: 560, attack: 13, every: 1.9, big: { name: '돌창 내려치기', kind: 'smash', amount: 5.5, first: 6.5, every: 9.5, wind: 2.3 } },
+  angler: { name: '초롱아귀', row: 'front', hp: 380, attack: 15, every: 1.6, big: { name: '눈부신 초롱', kind: 'wave', amount: 2.2, first: 7, every: 10, wind: 2.2 } },
+  wisp: { name: '푸른 도깨비불', row: 'back', hp: 190, attack: 14, every: 1.2, sneaky: true },
+  kraken: { name: '종탑의 큰 문어', row: 'front', hp: 1550, attack: 24, every: 1.6, big: { name: '여덟 팔 휘두르기', kind: 'wave', amount: 2, first: 5.5, every: 8, wind: 2.2 } },
 };
 
 // ───────── 안개 지도 ─────────
@@ -215,6 +291,10 @@ export interface Reward {
   goods?: Cost;
   shells?: number;
   shards?: { hero: HeroId; count: number };
+  /** 장비를 벼리는 무쇠 */
+  iron?: number;
+  /** 찾은 유물 */
+  relic?: RelicId;
 }
 
 export interface StoryChoice {
@@ -228,9 +308,10 @@ export type TileContent =
   | { kind: 'battle' | 'boss'; beasts: readonly BeastId[]; need: number; reward: Reward }
   | { kind: 'chest'; reward: Reward }
   | { kind: 'friend'; hero: HeroId; story: string }
+  | { kind: 'relic'; relic: RelicId; story: string }
   | { kind: 'story'; title: string; text: string; choices: readonly [StoryChoice, StoryChoice] };
 
-export type SeaId = 1 | 2 | 3;
+export type SeaId = 1 | 2 | 3 | 4;
 
 export type TileDef = TileContent & {
   id: string;
@@ -247,6 +328,7 @@ export const SEAS = [
   { id: 1, name: '등대섬 앞바다', light: [8, 7, 6, 5, 4, 3, 3], won: '안개 거북이 길을 비켜 주었어요' },
   { id: 2, name: '안개 산호 바다', light: [11, 10, 10, 9, 9, 8, 8], won: '해파리 여왕이 보랏빛 등을 켜 주었어요' },
   { id: 3, name: '불꽃 바위 섬', light: [15, 14, 13, 13, 12, 12, 11], won: '불꽃 도롱뇽이 안개를 불어 날려 주었어요' },
+  { id: 4, name: '물에 잠긴 도시', light: [20, 19, 18, 18, 17, 17, 16], won: '큰 문어가 종탑을 놓아주자 도시에 종이 울렸어요' },
 ] as const satisfies readonly { id: SeaId; name: string; light: readonly number[]; won: string }[];
 
 export const bossOf = (sea: SeaId): string => `${sea}:0:0`;
@@ -257,6 +339,7 @@ const sea =
 const at = sea(1);
 const coral = sea(2);
 const ember = sea(3);
+const city = sea(4);
 const shards = (hero: HeroId, count: number): Reward['shards'] => ({ hero, count });
 
 /** 그 등대 레벨의 일터를 다 채우고 적힌 만큼(분) 만드는 양 */
@@ -415,7 +498,51 @@ export const TILES: readonly TileDef[] = [
   ember(1, -0.5, { kind: 'battle', beasts: ['boulder', 'boulder', 'eel', 'ray', 'jelly'], need: 31000, reward: { goods: goods(14, { fish: 28, stone: 28 }), shards: shards('danbi', 10) } }),
   ember(1, 1.5, { kind: 'battle', beasts: ['hermit', 'lizard', 'moth', 'moth', 'moth'], need: 30500, reward: { goods: goods(14, { wood: 28, oil: 28 }), shards: shards('sora', 10) } }),
   ember(1, -1.5, { kind: 'chest', reward: { goods: goods(14, { fish: 30, stone: 30 }), shells: 8 } }),
-  ember(0, 0, { kind: 'boss', beasts: ['drake', 'moth', 'eel', 'moth'], need: 42000, reward: { goods: goods(15, { wood: 60, fish: 60, stone: 60 }), shells: 25, shards: shards('mir', 20) } }),
+  ember(0, 0, { kind: 'boss', beasts: ['drake', 'moth', 'eel', 'moth'], need: 42000, reward: { goods: goods(15, { wood: 60, fish: 60, stone: 60 }), shells: 25, iron: 12, shards: shards('mir', 20) } }),
+
+  // ── 물에 잠긴 도시 ──
+  city(6, 0, { kind: 'home' }),
+  city(6, 1, { kind: 'battle', beasts: ['sentry', 'wisp', 'jelly'], need: 48000, reward: { goods: goods(16, { wood: 24, stone: 24 }), iron: 8, shards: shards('danbi', 10) } }),
+  city(6, -1, {
+    kind: 'story',
+    title: '지붕 위의 선착장',
+    text: '물 위로 지붕만 남은 집들이 늘어서 있어요. 배를 댈 곳을 하나 골라요.',
+    choices: [
+      { label: '대장간 지붕에 대기', result: '굴뚝 밑에 무쇠가 쌓여 있었어요', reward: { iron: 10 } },
+      { label: '빵집 지붕에 대기', result: '처마 밑에 별조개가 줄지어 있었어요', reward: { shells: 10 } },
+    ],
+  }),
+  city(5, -0.5, { kind: 'battle', beasts: ['angler', 'lizard', 'wisp'], need: 54000, reward: { goods: goods(17, { fish: 24, stone: 24 }), iron: 8, shards: shards('mir', 10) } }),
+  city(5, 0.5, { kind: 'battle', beasts: ['sentry', 'eel', 'moth', 'jelly'], need: 58000, reward: { goods: goods(17, { wood: 24, stone: 24 }), iron: 9, shards: shards('bau', 10) } }),
+  city(5, 1.5, { kind: 'relic', relic: 'clock', story: '물에 잠긴 시계방에서 째깍 소리가 나요. 먼지를 닦자 멈춰 있던 바늘이 다시 움직여요.' }),
+  city(5, -1.5, { kind: 'chest', reward: { goods: goods(17, { oil: 50 }), shells: 8, iron: 6 } }),
+  city(4, 0, { kind: 'friend', hero: 'hangyeol', story: '무너진 성문 앞에 성문지기 한결이 서 있어요. 모두가 떠난 뒤에도 문을 지키고 있었대요.' }),
+  city(4, -1, { kind: 'battle', beasts: ['sentry', 'angler', 'ray', 'wisp'], need: 66000, reward: { goods: goods(17, { wood: 28, stone: 28 }), iron: 10, shards: shards('sora', 10) } }),
+  city(4, 1, { kind: 'battle', beasts: ['angler', 'boulder', 'eel'], need: 69000, reward: { goods: goods(17, { fish: 28, stone: 28 }), iron: 10, shards: shards('haram', 10) } }),
+  city(4, 2, { kind: 'relic', relic: 'pouch', story: '분수대 바닥에 조개껍데기를 엮은 주머니가 있어요. 꺼내도 꺼내도 안에서 달그락 소리가 나요.' }),
+  city(4, -2, { kind: 'battle', beasts: ['angler', 'hermit', 'wisp', 'wisp'], need: 72000, reward: { goods: goods(17, { wood: 32, oil: 28 }), shells: 8, iron: 10 } }),
+  city(3, 1.5, { kind: 'friend', hero: 'gaon', story: '기울어진 금고 위에서 보물 사냥꾼 가온이 밧줄을 흔들어요. 보물보다 나갈 길을 찾고 있었대요.' }),
+  city(3, -0.5, { kind: 'battle', beasts: ['sentry', 'sentry', 'squid', 'wisp'], need: 82000, reward: { goods: goods(18, { wood: 28, stone: 28 }), iron: 12, shards: shards('hangyeol', 11) } }),
+  city(3, 0.5, { kind: 'battle', beasts: ['angler', 'lizard', 'eel', 'moth', 'jelly'], need: 85000, reward: { goods: goods(18, { fish: 28, stone: 28 }), iron: 12, shards: shards('danbi', 11) } }),
+  city(3, -1.5, { kind: 'relic', relic: 'map', story: '도서관 꼭대기 층은 아직 젖지 않았어요. 안개가 오기 전의 바다를 그린 지도가 펼쳐져 있어요.' }),
+  city(2, -1, { kind: 'friend', hero: 'saeron', story: '종탑의 톱니바퀴 사이에서 시계공 새론이 고개를 내밀어요. 종이 울리면 안개가 걷힌다고 믿고 있대요.' }),
+  city(2, 0, { kind: 'battle', beasts: ['sentry', 'angler', 'squid', 'wisp', 'wisp'], need: 98000, reward: { goods: goods(18, { wood: 32, stone: 32 }), iron: 14, shards: shards('gaon', 11) } }),
+  city(2, 1, {
+    kind: 'story',
+    title: '잠긴 금고',
+    text: '가온의 지도에 있던 금고예요. 물이 새어 들어와서 한 칸만 열 수 있어요.',
+    choices: [
+      { label: '무거운 칸 열기', result: '반듯한 무쇠 막대가 가득했어요', reward: { iron: 20 } },
+      { label: '반짝이는 칸 열기', result: '별조개를 한 아름 안고 나왔어요', reward: { shells: 20 } },
+    ],
+  }),
+  city(2, 2, { kind: 'battle', beasts: ['boulder', 'sentry', 'eel', 'ray', 'wisp'], need: 102000, reward: { goods: goods(18, { wood: 36, oil: 32 }), shells: 10, iron: 14 } }),
+  city(2, -2, { kind: 'battle', beasts: ['angler', 'angler', 'moth', 'wisp', 'jelly'], need: 100000, reward: { goods: goods(18, { fish: 36, stone: 30 }), iron: 14, shards: shards('hangyeol', 11) } }),
+  city(1, 0.5, { kind: 'battle', beasts: ['sentry', 'angler', 'eel', 'eel', 'wisp'], need: 122000, reward: { goods: goods(19, { wood: 36, stone: 36 }), iron: 16, shards: shards('saeron', 12) } }),
+  city(1, -0.5, { kind: 'battle', beasts: ['sentry', 'sentry', 'squid', 'ray', 'wisp'], need: 126000, reward: { goods: goods(19, { fish: 36, stone: 36 }), iron: 16, shards: shards('gaon', 12) } }),
+  city(1, -1.5, { kind: 'relic', relic: 'key', story: '왕궁 문 앞 모래에 커다란 열쇠가 꽂혀 있어요. 손에 쥐니 돌담이 나지막이 울려요.' }),
+  city(1, 1.5, { kind: 'chest', reward: { goods: goods(19, { oil: 40, stone: 30 }), shells: 15, iron: 14 } }),
+  city(0, 0, { kind: 'boss', beasts: ['kraken', 'wisp', 'angler', 'wisp'], need: 170000, reward: { goods: goods(20, { wood: 90, fish: 90, stone: 90 }), shells: 40, iron: 40, shards: shards('saeron', 20) } }),
 ];
 
 /** 떠도는 안개 짐승: 날마다 이만큼 겨룰 수 있다. 세기는 지금까지 이긴 가장 센 칸을 따른다. */
@@ -425,6 +552,8 @@ export const HUNT = {
   shards: 3,
   /** 받는 자원: 그 일터를 다 채우고 이만큼(분) 만드는 양 */
   minutes: 6,
+  /** 장비를 벼릴 수 있게 되면 함께 얻는 무쇠 */
+  iron: 4,
   /** 지금까지 이긴 가장 먼 바다의 무리가 온다 */
   packs: {
     1: [
@@ -445,6 +574,12 @@ export const HUNT = {
       ['lizard', 'lizard', 'moth'],
       ['boulder', 'eel', 'ray'],
     ],
+    4: [
+      ['sentry', 'wisp', 'jelly'],
+      ['angler', 'wisp', 'eel'],
+      ['sentry', 'moth', 'wisp'],
+      ['angler', 'lizard', 'ray'],
+    ],
   } as Readonly<Record<SeaId, readonly (readonly BeastId[])[]>>,
 } as const;
 
@@ -464,5 +599,10 @@ export const NIGHT_PACKS: Readonly<Record<SeaId, readonly (readonly BeastId[])[]
     ['lizard', 'moth', 'moth'],
     ['boulder', 'lizard', 'eel', 'moth'],
     ['boulder', 'boulder', 'squid', 'moth', 'ray'],
+  ],
+  4: [
+    ['sentry', 'wisp', 'wisp'],
+    ['angler', 'sentry', 'eel', 'wisp'],
+    ['sentry', 'angler', 'squid', 'wisp', 'ray'],
   ],
 };

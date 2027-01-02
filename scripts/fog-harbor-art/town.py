@@ -1,4 +1,4 @@
-"""마을의 건물 아홉과 등대. 레벨 묶음(tier 1~5)마다 모습이 자란다."""
+"""마을의 건물 아홉과 등대. 레벨 묶음(tier 1~6)마다 모습이 자란다."""
 import math
 import sys
 
@@ -29,13 +29,38 @@ NAVY = ('#3f5a8c', '#1f2f52')
 RUST = ('#c26a43', '#743422')
 
 
+def plaza(reach=3.1, deep=2.2):
+    """여섯째 단계의 바닥: 둥글게 깐 포석"""
+    items = []
+    for r, n in ((1.0, 22), (0.84, 19), (0.68, 15)):
+        for k in range(n):
+            a = (k + r) / n * math.tau
+            x, y = math.cos(a) * (reach + 0.55) * r, math.sin(a) * (deep + 0.5) * r
+            if y < 0.9:
+                items.append(((0.62, 0.42, 0.1), (x, y + 0.15, 0.03), Matrix.Rotation(math.atan2(math.cos(a) * deep, -math.sin(a) * reach), 3, 'Z')))
+    boxes(items, stone('#c9bfae', '#82786c'), None, 0.04)
+
+
+def garland(a, b, sag=0.7):
+    """두 기둥 사이에 늘어뜨린 꼬마 등불"""
+    a, b = Vector(a), Vector(b)
+    points = [a.lerp(b, k / 8) - Vector((0, 0, sag * (1 - (k / 4 - 1) ** 2))) for k in range(9)]
+    tube(points, 0.022, timber())
+    for k, p in enumerate(points[1:-1]):
+        color = ('#ffcf5a', '#ff8f7a', '#8fe6d0')[k % 3]
+        ball(p - Vector((0, 0, 0.13)), 0.12, mat('bulb' + color, color, 0.4, 'plain', glow=4), detail=2)
+
+
 def finery(t, spots, flag_at=None):
-    """다 자란 건물의 치레: 깃발과 등불"""
+    """다 자란 건물의 치레: 깃발과 등불, 여섯째 단계에는 포석과 꼬마 등불"""
     if t >= 4 and flag_at:
-        flag(flag_at, None, 1.1, '#d9a53c' if t == 4 else '#c8503f')
+        flag(flag_at, None, 1.1 if t < 6 else 1.5, {4: '#d9a53c', 5: '#c8503f', 6: '#3f8f9a'}[t])
     if t >= 5:
         for x, y in spots:
-            lantern_post((x, y, 0), None, 1.35)
+            lantern_post((x, y, 0), None, 1.35 if t < 6 else 1.9)
+    if t >= 6:
+        (ax, ay), (bx, by) = spots
+        garland((ax, ay, 1.9), (bx, by, 1.9))
 
 
 def hut(t):
@@ -300,7 +325,7 @@ def bench(t):
 def wall(t):
     """섬 북쪽 바닷가를 막는 돌담"""
     rocky = stone('#a3a0ac', '#5f5d72')
-    tall = (1.1, 1.5, 1.8, 2.2, 2.4)[t - 1]
+    tall = (1.1, 1.5, 1.8, 2.2, 2.4, 2.6)[t - 1]
     half = 2.9 if t >= 3 else 3.5
     items = []
     row, z = 0, 0.0
@@ -352,11 +377,14 @@ def wall(t):
             lamp(x, -0.3, h + 0.9, (1, 0.5, 0.18), 45, 0.3)
     if t >= 4:
         for s in (-1, 1):
-            banner = mat('banner' + str(t), '#9a3f45' if t == 4 else '#4d4fa0', 0.85, 'cloth', sheen=0.3)
+            banner = mat('banner' + str(t), {4: '#9a3f45', 5: '#4d4fa0', 6: '#2f7f8a'}[t], 0.85, 'cloth', sheen=0.3)
             sheet([(s * 1.5 - 0.35, 0.05, tall - 0.1), (s * 1.5 + 0.35, 0.05, tall - 0.1), (s * 1.5 + 0.35, 0.0, 0.75), (s * 1.5, 0.0, 0.5), (s * 1.5 - 0.35, 0.0, 0.75)], banner)
             ball((s * 1.5, -0.02, tall * 0.55), (0.15, 0.04, 0.15), mat('brass', '#d9a441', 0.3, 'plain', metal=1), detail=2)
     if t >= 5:
-        flag((0, 0.6, tall + 0.1), None, 1.5, '#c8503f')
+        flag((0, 0.6, tall + 0.1), None, 1.5, '#c8503f' if t == 5 else '#3f8f9a')
+    if t >= 6:
+        garland((-2.2, 0.2, tall + 0.6), (-0.1, 0.2, tall + 0.6), 0.45)
+        garland((0.1, 0.2, tall + 0.6), (2.2, 0.2, tall + 0.6), 0.45)
 
 
 def light(t, lit=True):
@@ -380,7 +408,7 @@ def light(t, lit=True):
     # 몸통: 아래는 쌓은 돌, 위는 회칠한 띠
     bands = min(4, t) + 2
     white = mat('lime', '#ece4d4', 0.85, 'noise', '#b7a98f', 1.8, 0.4)
-    red = mat('band' + str(t), '#b4453c' if t < 5 else '#4a4f9a', 0.75, 'noise', '#7a2b28' if t < 5 else '#2b2f63', 2, 0.35)
+    red = mat('band' + str(t), {5: '#4a4f9a', 6: '#2f7f8a'}.get(t, '#b4453c'), 0.75, 'noise', {5: '#2b2f63', 6: '#154a54'}.get(t, '#7a2b28'), 2, 0.35)
     radius = lambda z: base + (neck - base) * ((z - floor) / (shaft - floor)) ** 0.8
     steps = bands * 2
     for k in range(steps):
@@ -432,6 +460,16 @@ def light(t, lit=True):
     lathe([(0.95, shaft + 1.75), (0.98, shaft + 1.82), (0.7, shaft + 2.15), (0.3, shaft + 2.5), (0.07, shaft + 2.68)], cap, (0, 0.2, 0), sides=32)
     ball((0, 0.2, shaft + 2.78), 0.13, mat('brass', '#d9a441', 0.3, 'plain', metal=1), detail=2)
     rod((0, 0.2, shaft + 2.8), (0, 0.2, shaft + 3.25), 0.025, iron)
+    if t >= 6:
+        # 띠마다 두른 금빛 테와 난간의 등
+        gilt = mat('gilt', '#d8a53e', 0.28, 'noise', '#8f6420', 4, 0.15, metal=0.9)
+        for k in range(1, steps):
+            z = floor + (shaft - floor) * k / steps
+            lathe([(radius(z), z - 0.07), (radius(z) + 0.08, z - 0.05), (radius(z) + 0.08, z + 0.05), (radius(z), z + 0.07)], gilt, (0, 0.2, 0), sides=64)
+        for k in range(8):
+            a = math.radians(-170 + k * 160 / 7)
+            ball((math.cos(a) * rail, 0.2 + math.sin(a) * rail, shaft + 0.75), 0.12, mat('bulbr', '#ffcf5a', 0.4, 'plain', glow=5), detail=2)
+        garland((-1.25, -2.3, 1.7), (1.25, -2.3, 1.7), 0.5)
     # 딸린 집
     if t >= 2:
         gable(None, (2.35, 0.3, 0.1), 1.9, 2.1, 1.35, 1.05, plaster(), tiles(*RED), -32, door=(0, 0.6, 1.0), windows=[('left', 0, 0.9)], base=0.25, chimney=(0.4, 0.4, 0.2) if t >= 4 else None)
@@ -441,7 +479,7 @@ def light(t, lit=True):
         flowers((x, y, 0.2), None, '#e7859b' if x < 0 else '#f0c552', 4, 0.2)
     if t >= 4:
         for s in (-1, 1):
-            lantern_post((s * 1.25, -2.3, 0.1), None, 1.3)
+            lantern_post((s * 1.25, -2.3, 0.1), None, 1.3 if t < 6 else 1.65)
 
 
 BUILDINGS = dict(hut=hut, lumber=lumber, fisher=fisher, oil=oil, quarry=quarry, herb=herb, dock=dock, bench=bench, wall=wall)
@@ -464,5 +502,7 @@ def bake(name, tier, folder, density=5, samples=96):
         render(f'{folder}/{name}-{tier}.png', TOWER[0], TOWER[1], density, samples)
     else:
         stage(HOUSE, name != 'dock')
+        if tier >= 6 and name not in ('dock', 'wall'):
+            plaza()
         BUILDINGS[name](tier)
         render(f'{folder}/{name}-{tier}.png', HOUSE[0], HOUSE[1], density, samples)
