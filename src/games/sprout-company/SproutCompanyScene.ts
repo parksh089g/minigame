@@ -20,7 +20,24 @@ import { makeShareImage } from '../../share/card';
 import { displayHost, shareFileName, shareNotice, shareTitle, shareUrl } from '../../share/link';
 import { sendShare } from '../../share/send';
 import { getGame, thisWeek } from '../registry';
-import { COMPUTER_SIZE, computerTexture, departmentLook, registerCompanyTextures, SC, TASK_COLORS, taskTexture } from './art';
+import { COMPUTER_SIZE, computerTexture, computerTier, departmentLook, registerCompanyTextures, SC, TASK_COLORS, taskTexture } from './art';
+import {
+  DESK_ART,
+  deskTexture,
+  FIGURE_SIZE,
+  figureTexture,
+  loadOfficeArt,
+  loadRoom,
+  PC_SIZE,
+  pcTexture,
+  PROP_SIZE,
+  propTexture,
+  roomReady,
+  roomTexture,
+  sheetsReady,
+  type PatternBrush,
+  type PropName,
+} from './office-art';
 import { addPlainRect, addRoundRect, circle, Pill, ring, roundRect, roundStroke } from './shapes';
 import {
   AWAY,
@@ -226,6 +243,13 @@ const SAVE_EVERY = 10;
 const MAX_STEP = 0.5;
 
 /** 사무실마다 다른 벽과 바닥의 색 */
+/** 구운 그림을 기다리는 가장 긴 시간(밀리초) */
+const ART_WAIT = 2500;
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** 구운 방에서 벽이 바닥과 만나는 줄: 첫 줄 칸의 위에서 이만큼 아래 */
+const WALL_BASE = 14;
+
 const ROOM_COLORS = [
   { wall: 0xfff0c9, floor: 0xf6dcb5 },
   { wall: 0xe3f2ff, floor: 0xcfe2f2 },
@@ -304,6 +328,8 @@ interface DeskView {
   /** 지금 그려 둔 모습. 달라졌을 때만 다시 그린다. */
   shown: string;
   level: number;
+  /** 구운 그림(office-art.ts)으로 그렸는지 */
+  baked: boolean;
 }
 
 /** 직원이 앉은 책상에만 다는 것들 */
@@ -384,7 +410,7 @@ const GEAR_TEXTURES: Partial<Record<EquipmentId, string>> = {
  * 꾸미기의 무늬를 네모 안에 그린다. 바탕색은 이미 칠해져 있고, 여기서는 그 위의 무늬만 그린다.
  * 그리는 것은 모두 네모 안에 들어간다.
  */
-function paintPattern(graphics: Graphics, def: DecorDef, x: number, y: number, width: number, height: number): void {
+function paintPattern(graphics: PatternBrush, def: DecorDef, x: number, y: number, width: number, height: number): void {
   if (def.pattern === 'plain' || width <= 0 || height <= 0) return;
   graphics.fillStyle(def.mark, 1);
   const right = x + width;
@@ -560,6 +586,10 @@ export class SproutCompanyScene extends Phaser.Scene implements BackAware, Refit
    * 화면을 닫았다 열어도 같은 모양이면 다시 쓰도록, create에서 비우지 않는다.
    */
   private roomTexture: string | null = null;
+  /** 받고 있는 구운 그림(사무실 단계와 꾸밈) */
+  private artWanted = '';
+  /** 지금 방을 구운 그림으로 그렸는지 */
+  private baked = false;
   private inboxTop = 0;
 
   constructor() {
@@ -643,11 +673,16 @@ export class SproutCompanyScene extends Phaser.Scene implements BackAware, Refit
     // 다른 곳에서 그사이 저장한 것이 있으면 그것을 읽어 와서 연다. 이제부터는 이 곳이 회사를 맡는다.
     const token = (this.opened += 1);
     // 읽지 못해도 가진 것으로 연다.
-    void companyStore.refresh().catch(() => undefined).then(() => {
-      if (token !== this.opened || !this.sys.isActive()) return;
-      companyStore.claim();
-      this.open();
-    });
+    // 구운 그림도 함께 받는다. 받지 못하거나 늦으면 납작한 그림으로 먼저 열고, 그림이 오면 방을 다시 그린다(bakedArt).
+    void companyStore
+      .refresh()
+      .catch(() => undefined)
+      .then(() => Promise.race([loadOfficeArt(companyStore.data?.office ?? 0).catch(() => undefined), wait(ART_WAIT)]))
+      .then(() => {
+        if (token !== this.opened || !this.sys.isActive()) return;
+        companyStore.claim();
+        this.open();
+      });
   }
 
   onBackRequest(): void {
@@ -1297,6 +1332,58 @@ export class SproutCompanyScene extends Phaser.Scene implements BackAware, Refit
     const blockWidth = columns * tileWidth + (columns - 1) * TILE_GAP;
     const blockLeft = MARGIN + Math.round((INNER - blockWidth) / 2);
 
+    const decorated = wall !== null || floor !== null;
+    this.baked = this.bakedArt(decorated);
+    if (this.baked) this.buildBakedRoom(roomHeight, blockTop, blockLeft, wall, floor);
+    else this.buildFlatRoom(roomHeight, blockTop, blockHeight, blockLeft, colors, wall, floor);
+
+    for (let index = 0; index < count; index += 1) {
+      const row = Math.floor(index / columns);
+      const inRow = Math.min(columns, count - row * columns);
+      const rowLeft = blockLeft + Math.round(((columns - inRow) * (tileWidth + TILE_GAP)) / 2);
+      const x = rowLeft + (index % columns) * (tileWidth + TILE_GAP);
+      const y = blockTop + row * (tileHeight + TILE_GAP);
+      this.desks.push(this.buildDesk(index, x, y, tileWidth, tileHeight));
+    }
+  }
+
+  /**
+   * 구운 그림을 쓸지. 모음이나 이 사무실의 방을 아직 받지 못했으면 받기 시작하고, 받으면 방을 다시 그린다.
+   * 받는 동안과 받지 못했을 때는 납작한 그림으로 그린다.
+   */
+  private bakedArt(decorated: boolean): boolean {
+    const office = this.state.office;
+    if (sheetsReady() && roomReady(office, decorated)) return true;
+    const wanted = `${office}|${decorated}`;
+    if (this.artWanted !== wanted) {
+      this.artWanted = wanted;
+      const token = this.opened;
+      void Promise.all([loadOfficeArt(office), loadRoom(office, decorated)]).then(
+        () => {
+          if (token !== this.opened || !this.built || !this.sys.isActive()) return;
+          if (sheetsReady() && roomReady(this.state.office, decorated)) this.buildRoom();
+        },
+        () => {
+          // 받지 못했으면 다음에 방을 그릴 때 다시 받는다.
+          if (this.artWanted === wanted) this.artWanted = '';
+        },
+      );
+    }
+    return false;
+  }
+
+  /** 납작한 방: 벽과 바닥을 색과 무늬로 칠하고 창과 화분을 그린다. 구운 그림을 받지 못했을 때 쓴다. */
+  private buildFlatRoom(
+    roomHeight: number,
+    blockTop: number,
+    blockHeight: number,
+    blockLeft: number,
+    colors: (typeof ROOM_COLORS)[number],
+    wall: DecorDef | null,
+    floor: DecorDef | null,
+  ): void {
+    const state = this.state;
+    const room = this.room;
     const floorTop = blockTop + blockHeight - 30;
     const wallColor = wall?.color ?? colors.wall;
     const floorColor = floor?.color ?? colors.floor;
@@ -1335,14 +1422,65 @@ export class SproutCompanyScene extends Phaser.Scene implements BackAware, Refit
         room.add(this.add.image(MARGIN + sideSpace / 2, floorY, SC.coffee).setOrigin(0.5, 1));
       }
     }
+  }
 
-    for (let index = 0; index < count; index += 1) {
-      const row = Math.floor(index / columns);
-      const inRow = Math.min(columns, count - row * columns);
-      const rowLeft = blockLeft + Math.round(((columns - inRow) * (tileWidth + TILE_GAP)) / 2);
-      const x = rowLeft + (index % columns) * (tileWidth + TILE_GAP);
-      const y = blockTop + row * (tileHeight + TILE_GAP);
-      this.desks.push(this.buildDesk(index, x, y, tileWidth, tileHeight));
+  /** 입체로 구운 방: 벽은 첫 줄 책상 뒤에서 바닥과 만나고, 창과 시계나 칠판을 벽에, 화분과 커피 머신을 양옆 바닥에 둔다. */
+  private buildBakedRoom(roomHeight: number, blockTop: number, blockLeft: number, wall: DecorDef | null, floor: DecorDef | null): void {
+    const state = this.state;
+    const room = this.room;
+    const line = Phaser.Math.Clamp(blockTop + WALL_BASE, ROOM_TOP + 12, ROOM_TOP + 240) - ROOM_TOP;
+    const key = ['sc-room3', state.office, roomHeight, line, wall ? state.decor.wall : '', floor ? state.decor.floor : ''].join(':');
+    if (this.roomTexture !== null && this.roomTexture !== key && this.textures.exists(this.roomTexture)) {
+      this.textures.remove(this.roomTexture);
+    }
+    this.roomTexture = key;
+    // 방 아래의 두께는 그림자 색의 띠로 낸다.
+    room.add(
+      this.add
+        .image(MARGIN, ROOM_TOP, bakedPanel(this, INNER, roomHeight - 3, { fill: THEME.shadow, shadow: THEME.shadow, radius: 12, depth: 3 }))
+        .setOrigin(0, 0),
+    );
+    roomTexture(this, key, { office: state.office, width: INNER, height: roomHeight - 3, line, radius: 12, wall, floor, pattern: paintPattern });
+    room.add(this.add.image(MARGIN, ROOM_TOP, key).setOrigin(0, 0));
+
+    const wallSpace = blockTop - ROOM_TOP;
+    if (wallSpace >= 40) {
+      // 벽의 가운데 높이에 건다. 벽이 넓으면 조금 크게 건다.
+      const middle = ROOM_TOP + wallSpace / 2 + 1;
+      const fit = (name: PropName, space: number): number => Math.min(1.4, (space - 12) / PROP_SIZE[name].height);
+      const hang = (name: PropName, side: -1 | 1, space: number): void => {
+        const size = PROP_SIZE[name];
+        const scale = fit(name, space);
+        if (scale < 0.7) return;
+        const width = size.width * scale;
+        const x = side < 0 ? MARGIN + 8 + width / 2 : MARGIN + INNER - 10 - width / 2;
+        room.add(this.add.image(x, middle, propTexture(this, name)).setDisplaySize(width, size.height * scale));
+      };
+      hang(state.office >= 3 ? 'window-city' : 'window', -1, wallSpace);
+      if (state.office >= 2) hang('board', 1, wallSpace);
+      else hang('clock', 1, Math.min(wallSpace, 40));
+      room.add(
+        addText(this, W / 2, ROOM_TOP + 14, OFFICES[state.office].name, {
+          color: THEME_CSS.sub,
+          originX: 0.5,
+        }),
+      );
+    }
+    const sideSpace = blockLeft - MARGIN;
+    if (sideSpace >= 26) {
+      const floorY = this.roomBottom - 9;
+      const stand = (name: PropName, x: number): void => {
+        const size = PROP_SIZE[name];
+        const scale = Math.min(1.2, (sideSpace + 4) / size.width);
+        room.add(
+          this.add
+            .image(x, floorY, propTexture(this, name))
+            .setOrigin(0.5, (size.height - size.foot) / size.height)
+            .setDisplaySize(size.width * scale, size.height * scale),
+        );
+      };
+      stand('plant', MARGIN + INNER - sideSpace / 2);
+      if (equipmentLevel(state, 'coffee') > 0) stand('coffee', MARGIN + sideSpace / 2);
     }
   }
 
@@ -1380,6 +1518,7 @@ export class SproutCompanyScene extends Phaser.Scene implements BackAware, Refit
       pressed: false,
       shown: '',
       level: -1,
+      baked: this.baked,
     };
     room.add([frame, border]);
 
@@ -1402,18 +1541,34 @@ export class SproutCompanyScene extends Phaser.Scene implements BackAware, Refit
       );
     } else {
       const def = staffDef(desk.staff);
-      // 친구는 책상 뒤에 앉아서 윗몸만 보인다.
-      const tall = def.look ? Math.min(38, height - 28) : Math.min(28, height - 34);
-      view.bodyY = deskTop + (def.look ? 7 : 2);
-      view.body = this.add
-        .image(x + (narrow ? 16 : 22), view.bodyY, staffTexture(desk.staff))
-        .setOrigin(0.5, 1)
-        .setDisplaySize(def.look ? (tall * 62) / 66 : tall, tall);
-      const table = this.add.image(x, deskTop, tableTexture(this, width, compact ? 14 : 16)).setOrigin(0, 0);
-      view.computer = this.add
-        .image(x + width - (narrow ? 14 : 20), deskTop + 1, computerTexture(0))
-        .setOrigin(0.5, 1)
-        .setDisplaySize(COMPUTER_SIZE.width * view.gearScale, COMPUTER_SIZE.height * view.gearScale);
+      let table: Phaser.GameObjects.Image;
+      if (view.baked) {
+        // 입체로 구운 친구가 책상 뒤 의자에 앉아 있다. 몸의 아래쪽은 책상 윗면에 가린다.
+        const scale = Math.min(narrow ? 0.78 : 0.95, (height - 28) / 40);
+        view.bodyY = deskTop + 4;
+        view.body = this.add
+          .image(x + (narrow ? 19 : 23), view.bodyY, figureTexture(this, desk.staff, 'idle'))
+          .setOrigin(0.5, (FIGURE_SIZE.height - FIGURE_SIZE.foot) / FIGURE_SIZE.height)
+          .setDisplaySize(FIGURE_SIZE.width * scale, FIGURE_SIZE.height * scale);
+        table = this.add.image(x, deskTop - DESK_ART.top, deskTexture(this, state.office, narrow)).setOrigin(0, 0);
+        view.computer = this.add
+          .image(x + width - (narrow ? 13 : 18), deskTop + 3, pcTexture(this, -1))
+          .setOrigin(0.5, (PC_SIZE.height - PC_SIZE.foot) / PC_SIZE.height)
+          .setDisplaySize(PC_SIZE.width * view.gearScale, PC_SIZE.height * view.gearScale);
+      } else {
+        // 친구는 책상 뒤에 앉아서 윗몸만 보인다.
+        const tall = def.look ? Math.min(38, height - 28) : Math.min(28, height - 34);
+        view.bodyY = deskTop + (def.look ? 7 : 2);
+        view.body = this.add
+          .image(x + (narrow ? 16 : 22), view.bodyY, staffTexture(desk.staff))
+          .setOrigin(0.5, 1)
+          .setDisplaySize(def.look ? (tall * 62) / 66 : tall, tall);
+        table = this.add.image(x, deskTop, tableTexture(this, width, compact ? 14 : 16)).setOrigin(0, 0);
+        view.computer = this.add
+          .image(x + width - (narrow ? 14 : 20), deskTop + 1, computerTexture(0))
+          .setOrigin(0.5, 1)
+          .setDisplaySize(COMPUTER_SIZE.width * view.gearScale, COMPUTER_SIZE.height * view.gearScale);
+      }
       // 진행 막대와 기운 막대는 같은 자리, 같은 길이다. 막대의 바탕은 늘 그 길이이고 채움만 늘었다 줄었다 한다.
       const inset = narrow ? 9 : 15;
       const left = x + inset;
@@ -1491,7 +1646,8 @@ export class SproutCompanyScene extends Phaser.Scene implements BackAware, Refit
   }
 
   private drawEmptyDesk(view: DeskView): void {
-    view.frame.setTint(THEME.white).setAlpha(view.pressed ? 0.7 : 0.4);
+    // 구운 방에서는 바닥이 비쳐 보이게 칸을 더 옅게 깐다.
+    view.frame.setTint(THEME.white).setAlpha((view.pressed ? 0.7 : 0.4) * (view.baked ? 0.7 : 1));
     view.border.setTint(THEME.faint).setAlpha(0.5).setVisible(true);
   }
 
@@ -1516,7 +1672,8 @@ export class SproutCompanyScene extends Phaser.Scene implements BackAware, Refit
 
     if (signature !== view.shown) {
       view.shown = signature;
-      view.frame.setTint(view.pressed ? THEME.dim : THEME.white).setAlpha(task ? 0.55 : calling ? 0.95 : 0.4);
+      const alpha = task ? 0.55 : calling ? 0.95 : 0.4;
+      view.frame.setTint(view.pressed ? THEME.dim : THEME.white).setAlpha(view.baked && !calling ? alpha * 0.5 : alpha);
       const border = stuck ? THEME.coral : cheered ? THEME.gold : match ? TASK_COLORS[card.kind].deep : calling ? THEME.pink : null;
       view.border.setVisible(border !== null);
       if (border !== null) view.border.setTint(border);
@@ -1542,7 +1699,9 @@ export class SproutCompanyScene extends Phaser.Scene implements BackAware, Refit
           .setAngle(0);
       }
       work.tag.setText(timesText(fit)).setVisible(match);
-      if (view.body && staffDef(desk.staff).look) view.body.setTexture(staffTexture(desk.staff, cheered ? 'cheer' : 'idle'));
+      const pose = cheered ? 'cheer' : 'idle';
+      if (view.body && view.baked) view.body.setTexture(figureTexture(this, desk.staff, pose));
+      else if (view.body && staffDef(desk.staff).look) view.body.setTexture(staffTexture(desk.staff, pose));
       // 쉬러 간 친구는 자리가 흐려지고 쉬는 그림이 뜬다.
       view.body?.setAlpha(resting ? 0.35 : 1);
       work.nap.setVisible(resting);
@@ -1566,9 +1725,13 @@ export class SproutCompanyScene extends Phaser.Scene implements BackAware, Refit
     const level = equipmentLevel(state, 'computer', view.index);
     if (level !== view.level && view.computer) {
       view.level = level;
-      view.computer
-        .setTexture(computerTexture(level))
-        .setDisplaySize(COMPUTER_SIZE.width * view.gearScale, COMPUTER_SIZE.height * view.gearScale);
+      if (view.baked) {
+        view.computer.setTexture(pcTexture(this, computerTier(level))).setDisplaySize(PC_SIZE.width * view.gearScale, PC_SIZE.height * view.gearScale);
+      } else {
+        view.computer
+          .setTexture(computerTexture(level))
+          .setDisplaySize(COMPUTER_SIZE.width * view.gearScale, COMPUTER_SIZE.height * view.gearScale);
+      }
     }
 
     if (task) {
@@ -3646,6 +3809,11 @@ export class SproutCompanyScene extends Phaser.Scene implements BackAware, Refit
 
   /** 친구의 얼굴을 (x, y)를 가운데로 size 높이로 그린다. */
   private portrait(x: number, y: number, id: StaffId, size: number): Phaser.GameObjects.Image {
+    if (sheetsReady()) {
+      // 구운 친구는 그림 둘레에 빈자리가 있어서 조금 크게 놓는다.
+      const tall = size * 1.2;
+      return this.add.image(x, y + size * 0.04, figureTexture(this, id, 'idle')).setDisplaySize((tall * FIGURE_SIZE.width) / FIGURE_SIZE.height, tall);
+    }
     const def = staffDef(id);
     const image = this.add.image(x, y, staffTexture(id));
     return def.look ? image.setDisplaySize((size * 62) / 66, size) : image.setDisplaySize(size * 0.8, size * 0.8);

@@ -74,9 +74,15 @@ export function departmentLook(id: DepartmentId): { face: number; deep: number; 
 /** 컴퓨터는 레벨이 오르면 모습이 바뀐다. */
 const COMPUTER_TIERS = [1, 5, 10, 15] as const;
 export function computerTexture(level: number): string {
+  const tier = computerTier(level);
+  return tier < 0 ? 'sc-notebook' : `sc-computer-${tier}`;
+}
+
+/** 컴퓨터 레벨의 모습 묶음: -1은 노트북, 0부터는 COMPUTER_TIERS의 차례 */
+export function computerTier(level: number): number {
   let tier = -1;
   for (const from of COMPUTER_TIERS) if (level >= from) tier += 1;
-  return tier < 0 ? 'sc-notebook' : `sc-computer-${tier}`;
+  return tier;
 }
 
 export const SC = {
