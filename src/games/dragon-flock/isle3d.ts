@@ -45,7 +45,7 @@ const PLOT_WIDTH = 3.9;
 const REVIVE_TIME = 1.3;
 const BUILD_TIME = 0.5;
 
-const ROOFS = ['#ff8f8f', '#6fc3ff', '#ffb35c', '#8a6bd1', '#ff7a5c', '#5fa8e8', '#ff9fc4', '#4fb39a', '#7fb2ff', '#ff8f8f', '#5fc4d6', '#9a86e0', '#ffa65c', '#ff9fc4', '#6fc08a', '#5a8fe0'] as const;
+const ROOFS = ['#ff8f8f', '#6fc3ff', '#ffb35c', '#8a6bd1', '#ff7a5c', '#5fa8e8', '#ff9fc4', '#4fb39a', '#7fb2ff', '#ff8f8f', '#5fc4d6', '#9a86e0', '#ffa65c', '#ff9fc4', '#6fc08a', '#5a8fe0', '#e0705c', '#6fae7a', '#ff8fb0', '#d9a05c', '#c98a52', '#4f8fd6', '#8f97c9', '#ff7a3c'] as const;
 
 const ball = (detail = 9): SphereGeometry => new SphereGeometry(1, detail, Math.max(6, Math.round(detail * 0.7)));
 
@@ -94,8 +94,60 @@ function snowLandGeometry(index: number): BufferGeometry {
   return merge(parts);
 }
 
+/** 노을 화산의 섬: 붉은 바위 위의 따뜻한 모래땅에 온천, 야자수, 선인장, 작은 화산 같은 것을 하나씩 놓는다. */
+function emberLandGeometry(index: number): BufferGeometry {
+  const parts = [
+    part(new CylinderGeometry(1.75, 1, 0.8, 10), '#8a5a4f', { at: [0, -0.45, 0] }),
+    part(new ConeGeometry(1, 1, 9), '#6e4340', { at: [0, -1.2, 0], turn: [Math.PI, 0, 0], scale: [1, 0.8, 1] }),
+    part(ball(14), ['#e8b07a', '#d9b88a', '#f0b89a', '#ecc58f', '#d9a27a', '#e6bc8a', '#dcb98f', '#e8a87a'][index], { scale: [1.9, 0.32, 1.9] }),
+    part(ball(8), '#f6d2a2', { at: [0.75, 0.14, 0.85], scale: [0.62, 0.2, 0.5] }),
+    part(new BoxGeometry(0.16, 0.7, 0.1), '#ff8a3d', { at: [-0.9, -0.5, 1.45], turn: [0.3, 0, -0.1] }),
+  ];
+  const palm = (x: number, z: number, s: number): void => {
+    parts.push(part(new CylinderGeometry(0.07, 0.11, 1.3, 5), '#a9774f', { at: [x, 0.7 * s, z], turn: [0, 0, 0.12], scale: s }));
+    for (let i = 0; i < 5; i += 1) {
+      const a = (i / 5) * Math.PI * 2;
+      parts.push(part(ball(6), '#5fbf86', { at: [x + Math.cos(a) * 0.3 * s + 0.08, 1.38 * s, z + Math.sin(a) * 0.3 * s], turn: [Math.sin(a) * 0.5, a, Math.cos(a) * 0.5], scale: [0.4 * s, 0.07 * s, 0.15 * s] }));
+    }
+  };
+  const cactus = (x: number, z: number, s: number): void => {
+    parts.push(
+      part(new CylinderGeometry(0.13, 0.15, 0.7, 7), '#7cc47a', { at: [x, 0.5 * s, z], scale: s }),
+      part(new CylinderGeometry(0.07, 0.08, 0.3, 6), '#7cc47a', { at: [x + 0.18 * s, 0.6 * s, z], turn: [0, 0, -0.9], scale: s }),
+      part(ball(5), '#ff9fc4', { at: [x, 0.88 * s, z], scale: 0.08 * s }),
+    );
+  };
+  const pool = (color: string): void => {
+    parts.push(part(ball(12), color, { at: [0.9, 0.2, 0.75], scale: [0.72, 0.12, 0.52] }));
+  };
+  palm(-1.2, 0.3, index % 2 === 0 ? 0.9 : 0.8);
+  if (index === 0) {
+    // 따끈한 돌 더미
+    for (const [x, z, r] of [[1.05, 0.5, 0.22], [1.35, 0.3, 0.17], [1.2, 0.78, 0.15]] as const) parts.push(part(ball(6), '#b08a78', { at: [x, 0.36, z], scale: [r, r * 0.7, r] }));
+  } else if (index === 1) pool('#8fd7e8');
+  else if (index === 2) pool('#ffb8d2');
+  else if (index === 3 || index === 4) {
+    cactus(1.15, 0.2, 1);
+    cactus(0.7, 0.9, 0.7);
+  } else if (index === 5) {
+    for (const [x, z, c] of [[1.0, 0.4, '#4f8fd6'], [1.3, 0.75, '#8fe0c0'], [0.75, 0.95, '#ffd45c']] as const) {
+      parts.push(part(ball(6), c, { at: [x, 0.34, z], scale: [0.14, 0.11, 0.14] }), part(ball(5), '#fff3a8', { at: [x, 0.42, z], scale: 0.05 }));
+    }
+  } else if (index === 6) pool('#7fc6f5');
+  else {
+    // 아기 용의 작은 화산과 알 둥지
+    parts.push(
+      part(new ConeGeometry(0.55, 0.8, 9), '#9c6656', { at: [1.1, 0.55, 0.3] }),
+      part(new CylinderGeometry(0.16, 0.2, 0.08, 8), '#ff7a2e', { at: [1.1, 0.96, 0.3] }),
+      part(ball(7), '#fff0b8', { at: [0.55, 0.38, 0.95], scale: [0.14, 0.18, 0.14] }),
+    );
+  }
+  return merge(parts);
+}
+
 /** 섬의 땅. 여덟 섬이 조금씩 다르게 나무, 꽃, 연못, 눈을 놓는다. */
 function landGeometry(index: number): BufferGeometry {
+  if (index >= REGION_SIZE * 2) return emberLandGeometry(index - REGION_SIZE * 2);
   if (index >= REGION_SIZE) return snowLandGeometry(index - REGION_SIZE);
   const snow = index === 5;
   const grass = snow ? '#eef6ff' : ['#92d67c', '#8ed6a0', '#b6dc7a', '#86cf86', '#d9b45f', '#eef6ff', '#a4dd8c', '#7fc8a4'][index];
@@ -176,7 +228,7 @@ function ruinGeometry(index: number): BufferGeometry {
 }
 
 type Ears = 'long' | 'none' | 'point' | 'round' | 'curl' | 'antler';
-const FOLK: ReadonlyArray<{ body: string; belly: string; ears: Ears; nose: string; beak?: boolean; mask?: string; ear?: string; spout?: boolean }> = [
+const FOLK: ReadonlyArray<{ body: string; belly: string; ears: Ears; nose: string; beak?: boolean; mask?: string; ear?: string; spout?: boolean; trunk?: boolean }> = [
   { body: '#fff1e6', belly: '#ffffff', ears: 'long', nose: '#ff8fa3' },
   { body: '#ffe27a', belly: '#fff6c9', ears: 'none', nose: '#ff9a3c', beak: true },
   { body: '#f3c79a', belly: '#fff3e2', ears: 'point', nose: '#ff8fa3' },
@@ -193,11 +245,20 @@ const FOLK: ReadonlyArray<{ body: string; belly: string; ears: Ears; nose: strin
   { body: '#ffe0b0', belly: '#ffffff', ears: 'curl', nose: '#4a3545' },
   { body: '#ffffff', belly: '#f4f0ea', ears: 'round', nose: '#4a3545', mask: '#4a4458', ear: '#4a4458' },
   { body: '#5f8fd6', belly: '#eaf4ff', ears: 'none', nose: '#3d5f9c', spout: true },
+  // 노을 화산
+  { body: '#8fd07a', belly: '#e9f5c9', ears: 'none', nose: '#4a3545' },
+  { body: '#9ccf8a', belly: '#f3e3b5', ears: 'none', nose: '#4a3545', mask: '#8a5a4f' },
+  { body: '#ff9fc4', belly: '#ffe0ec', ears: 'none', nose: '#4a3545', beak: true },
+  { body: '#e0b27a', belly: '#fff0d6', ears: 'round', nose: '#4a3545' },
+  { body: '#d9b07a', belly: '#fff0dc', ears: 'round', nose: '#4a3545', mask: '#8a6242', ear: '#8a6242' },
+  { body: '#4f8fd6', belly: '#8fe0c0', ears: 'point', nose: '#ffb03c', beak: true },
+  { body: '#a9b1c9', belly: '#e6e9f2', ears: 'round', nose: '#8f97b0', ear: '#c3c9dc', trunk: true },
+  { body: '#ff9a6b', belly: '#ffe3c2', ears: 'point', nose: '#4a3545', ear: '#ffd45c' },
 ];
 
 /** 주민. 카메라 쪽(+z)을 본다. 발이 0 높이에 있다. */
 function folkGeometry(index: number): BufferGeometry {
-  const { body, belly, ears, nose, beak, mask, ear = body, spout } = FOLK[index];
+  const { body, belly, ears, nose, beak, mask, ear = body, spout, trunk } = FOLK[index];
   const parts = [
     part(ball(10), body, { at: [0, 0.32, 0], scale: [0.3, 0.34, 0.27] }),
     part(ball(8), belly, { at: [0, 0.28, 0.1], scale: [0.21, 0.25, 0.2] }),
@@ -205,7 +266,9 @@ function folkGeometry(index: number): BufferGeometry {
     part(ball(7), belly, { at: [0, 0.73, 0.24], scale: [0.2, 0.14, 0.14] }),
     beak
       ? part(new ConeGeometry(0.1, 0.2, 6), nose, { at: [0, 0.76, 0.42], turn: [Math.PI / 2, 0, 0] })
-      : part(ball(6), nose, { at: [0, 0.79, 0.37], scale: [0.055, 0.04, 0.04] }),
+      : trunk
+        ? part(new CylinderGeometry(0.06, 0.09, 0.42, 7), nose, { at: [0, 0.62, 0.42], turn: [0.5, 0, 0] })
+        : part(ball(6), nose, { at: [0, 0.79, 0.37], scale: [0.055, 0.04, 0.04] }),
   ];
   for (const side of [1, -1]) {
     if (mask) parts.push(part(ball(7), mask, { at: [side * 0.15, 0.87, 0.25], scale: [0.13, 0.1, 0.1] }));
@@ -216,8 +279,8 @@ function folkGeometry(index: number): BufferGeometry {
       part(ball(6), body, { at: [side * 0.3, 0.36, 0.06], scale: [0.08, 0.15, 0.08] }),
     );
     if (ears === 'long') parts.push(part(ball(7), body, { at: [side * 0.15, 1.28, 0], turn: [0, 0, side * -0.16], scale: [0.09, 0.3, 0.07] }));
-    else if (ears === 'point') parts.push(part(new ConeGeometry(0.13, 0.28, 4), body, { at: [side * 0.22, 1.17, 0], turn: [0, 0, side * -0.25] }));
-    else if (ears === 'round') parts.push(part(ball(7), ear, { at: [side * 0.27, 1.1, 0], scale: [0.12, 0.12, 0.08] }));
+    else if (ears === 'point') parts.push(part(new ConeGeometry(0.13, 0.28, 4), ear, { at: [side * 0.22, 1.17, 0], turn: [0, 0, side * -0.25] }));
+    else if (ears === 'round') parts.push(part(ball(7), ear, { at: [side * (trunk ? 0.4 : 0.27), trunk ? 0.9 : 1.1, 0], scale: trunk ? [0.22, 0.26, 0.06] : [0.12, 0.12, 0.08] }));
     else if (ears === 'antler') {
       parts.push(
         part(ball(6), body, { at: [side * 0.36, 1.02, 0], turn: [0, 0, side * -0.5], scale: [0.14, 0.07, 0.05] }),

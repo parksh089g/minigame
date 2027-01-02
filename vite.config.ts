@@ -65,6 +65,8 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         // /api/ 는 서버(worker/)가 답한다. 오프라인용으로 받아 둔 첫 화면을 대신 돌려주면 안 된다.
         navigateFallbackDenylist: [/^\/api\//],
+        // 알림을 눌렀을 때 앱으로 돌아가게 하는 작은 조각(public/notify-sw.js)
+        importScripts: ['notify-sw.js'],
       },
     }),
   ],

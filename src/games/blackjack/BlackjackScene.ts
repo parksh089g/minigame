@@ -117,6 +117,8 @@ export class BlackjackScene extends MiniGameScene {
   private wins = 0;
   private blackjacks = 0;
   private peak = START_CHIPS;
+  /** "기록하고 끝내기"로 끝냈으면 true. 최고 기록에 넣지 않는다. */
+  private endedEarly = false;
 
   private dealerY = 0;
   private playerY = 0;
@@ -161,6 +163,7 @@ export class BlackjackScene extends MiniGameScene {
     this.wins = 0;
     this.blackjacks = 0;
     this.peak = START_CHIPS;
+    this.endedEarly = false;
     this.shown = new Map();
     this.chipButtons = [];
     this.actionButtons = new Map();
@@ -942,6 +945,11 @@ export class BlackjackScene extends MiniGameScene {
     );
   }
 
+  /** 끝까지 하지 않고 "기록하고 끝내기"로 끝낸 판은 한 판으로 세고 코인은 주지만 최고 기록에는 남기지 않는다. */
+  protected override offRecordNote(): string | null {
+    return this.endedEarly ? `${ROUNDS}판을 다 해야 최고 기록에 남아요` : null;
+  }
+
   protected override canFinishEarly(): boolean {
     return !this.versus && this.playing && this.table.round > 0;
   }
@@ -1175,8 +1183,12 @@ export class BlackjackScene extends MiniGameScene {
     return { title, lines: [line, how], bright: local ? winner !== null : won === true, lost: !local && won === false, won };
   }
 
-  /** 기록하고 끝내기: 지금 가진 칩이 점수다. 판 위에 걸려 있던 칩은 돌려받지 못한다. */
+  /**
+   * 기록하고 끝내기: 지금 가진 칩이 점수다. 판 위에 걸려 있던 칩은 돌려받지 못한다.
+   * 이긴 판에서 바로 끝내면 운이 좋았던 판만 골라 남길 수 있으므로, ROUNDS판을 다 하지 않은 판은 최고 기록과 랭킹에 넣지 않는다.
+   */
   protected override finishEarly(): void {
+    this.endedEarly = true;
     this.showBetting(false);
     this.showActions(false);
     this.showInsurance(false);

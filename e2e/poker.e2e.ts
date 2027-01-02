@@ -139,3 +139,13 @@ it('포커: 처음 하면 규칙 안내서가 뜨고, 모든 쪽의 글이 보�
   }
   await expect.poll(() => page.evaluate((key) => window.__pocketArcade?.scene.isActive(key) ?? false, SCENE.poker)).toBe(true);
 });
+
+it('포커: 10판을 다 하기 전에 기록하고 끝내면 최고 기록에 넣지 않는다', async ({ page }) => {
+  await openApp(page);
+  await startScene(page, SCENE.poker, { solo: true });
+  await tapText(page, SCENE.poker, '딜하기 · 첫 판 시작');
+  await page.waitForTimeout(500);
+  await page.evaluate((key) => (window.__pocketArcade?.scene.getScene(key) as unknown as { finishFromPause(): void }).finishFromPause(), SCENE.poker);
+  await page.waitForFunction(() => window.__pocketArcade?.scene.isActive('Result') ?? false, undefined, { timeout: 10_000 });
+  await expect.poll(() => textPoint(page, 'Result', '10판을 다 해야 최고 기록에 남아요')).not.toBeNull();
+});

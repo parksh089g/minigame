@@ -156,3 +156,26 @@ it('구름 탑 모험: 연 난이도를 준비 화면에서 고르면 그 난이
   await tapText(page, TOWER_SCENE, START);
   await expect.poll(async () => ((await runOf(page)) as { difficulty?: number } | null)?.difficulty, WAIT).toBe(2);
 });
+
+it('구름 탑 모험 오늘의 탑: 강화 없이 그날의 탑을 오르고, 끝나면 오늘의 랭킹에만 남으며, 랭킹 쪽이 열린다', async ({ page }) => {
+  await openApp(page);
+  await startScene(page, TOWER_SCENE);
+  expect(await hiddenTexts(page, TOWER_SCENE), '준비 화면').toEqual([]);
+  await tapText(page, TOWER_SCENE, '오늘의 탑');
+  await expect.poll(async () => (await runOf(page))?.stage, WAIT).toBe('map');
+  const daily = await page.evaluate((key) => (window.__pocketArcade?.scene.getScene(key) as unknown as { run: { daily?: number } }).run.daily, TOWER_SCENE);
+  expect(typeof daily).toBe('number');
+
+  // 준비 화면으로 돌아가면 오늘의 탑을 이어 하거나 포기할 수 있다. 포기하면 결과 화면에 오늘의 랭킹 안내가 뜬다.
+  await startScene(page, TOWER_SCENE);
+  await expect.poll(() => textPoint(page, TOWER_SCENE, '오늘의 탑 이어하기 (1층)'), WAIT).not.toBeNull();
+  await tapText(page, TOWER_SCENE, '포기');
+  await tapText(page, TOWER_SCENE, '포기');
+  await page.waitForFunction(() => window.__pocketArcade?.scene.isActive('Result') ?? false, undefined, WAIT);
+  await expect.poll(() => textPoint(page, 'Result', '오늘의 탑 기록은 오늘의 랭킹에만 남아요'), WAIT).not.toBeNull();
+
+  await startScene(page, TOWER_SCENE);
+  await tapText(page, TOWER_SCENE, '랭킹');
+  await expect.poll(() => textPoint(page, TOWER_SCENE, '오늘의 탑 랭킹'), WAIT).not.toBeNull();
+  expect(await hiddenTexts(page, TOWER_SCENE), '랭킹 쪽').toEqual([]);
+});

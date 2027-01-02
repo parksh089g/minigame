@@ -326,6 +326,114 @@ const CHARACTERS: Record<CharacterKind, (c: Ctx, pose: Pose) => void> = {
     }
     c.restore();
   },
+
+  cat(c, pose) {
+    const body = '#ffd3b0';
+    const deep = '#f3b68a';
+    const stripe = '#f0a878';
+    feet(c, pose, deep);
+    c.save();
+    c.translate(0, bounce(pose));
+    // 살랑이는 꼬리는 기쁠수록 높이 든다.
+    strokePath(c, pose === 'cheer' || pose === 'jump' ? 'M16 78c-12-4-14-18-6-26' : 'M16 82c-12 0-16-10-10-18', deep, 7);
+    cheerArms(c, pose, body);
+    // 뾰족한 두 귀
+    softPath(c, 'M16 50L18 18L42 34Z', body, 4);
+    softPath(c, 'M84 50L82 18L58 34Z', body, 4);
+    softPath(c, 'M22 38L23 26L33 33Z', '#ffb3c4', 2);
+    softPath(c, 'M78 38L77 26L67 33Z', '#ffb3c4', 2);
+    oval(c, 50, 64, 39, 33, body);
+    // 이마의 줄무늬
+    strokePath(c, 'M44 33v7M50 32v9M56 33v7', stripe, 3);
+    oval(c, 30, 50, 9, 5, '#ffe6d2', -0.42);
+    const x = faceX(pose);
+    face(c, x, 60, { gap: 30, eye: 4.4, mood: moodOf(pose), noMouth: true });
+    // 세모 코와 w 입, 양쪽 수염
+    softPath(c, `M${x - 3.500} 66h7l-3.500 4z`, '#ff8fa6', 1.500);
+    if (pose === 'jump' || pose === 'cheer') oval(c, x, 75, 4, 4.500, INK);
+    else strokePath(c, `M${x - 6} 72q3 3.500 6 0q3 3.500 6 0`, INK, 1.800);
+    strokePath(c, `M${x - 14} 68l-12-2M${x - 14} 72l-12 2M${x + 14} 68l12-2M${x + 14} 72l12 2`, stripe, 1.600);
+    c.restore();
+  },
+
+  rabbit(c, pose) {
+    const body = '#ffe6ee';
+    const deep = '#f6c6d4';
+    const inner = '#ffb0c6';
+    feet(c, pose, deep, 10, 5.500);
+    c.save();
+    c.translate(0, bounce(pose));
+    // 동그란 꼬리
+    oval(c, 13, 78, 8, 8, WHITE);
+    cheerArms(c, pose, body);
+    // 길쭉한 두 귀. 뛸 때는 뒤로 눕는다.
+    const lean = pose === 'jump' ? -0.35 : pose === 'cheer' ? 0.1 : 0;
+    oval(c, 37, 22, 8.500, 18, body, -0.12 + lean);
+    oval(c, 63, 22, 8.500, 18, body, 0.12 + lean);
+    oval(c, 37, 23, 4, 12, inner, -0.12 + lean);
+    oval(c, 63, 23, 4, 12, inner, 0.12 + lean);
+    oval(c, 50, 65, 39, 32, body);
+    oval(c, 32, 50, 10, 5, WHITE, -0.42);
+    const x = faceX(pose);
+    face(c, x, 62, { gap: 30, eye: 4.4, mood: moodOf(pose), noMouth: true });
+    oval(c, x, 68.500, 3.200, 2.400, '#ff7fa3');
+    if (pose === 'jump' || pose === 'cheer') oval(c, x, 75.500, 3.600, 4, INK);
+    else strokePath(c, `M${x} 70.500v3M${x} 73.500q-3 3-6 .500M${x} 73.500q3 3 6 .500`, INK, 1.800);
+    c.restore();
+  },
+
+  bear(c, pose) {
+    const body = '#d9ab80';
+    const deep = '#c0906a';
+    feet(c, pose, deep, 10, 6);
+    c.save();
+    c.translate(0, bounce(pose));
+    cheerArms(c, pose, body);
+    // 동그란 두 귀
+    oval(c, 22, 36, 12, 12, body);
+    oval(c, 78, 36, 12, 12, body);
+    oval(c, 22, 36, 6, 6, '#f2cfae');
+    oval(c, 78, 36, 6, 6, '#f2cfae');
+    oval(c, 50, 64, 40, 33, body);
+    oval(c, 33, 46, 10, 5, '#e8c29d', -0.42);
+    const x = faceX(pose);
+    face(c, x, 58, { gap: 32, eye: 4.4, mood: moodOf(pose), noMouth: true });
+    // 밝은 주둥이와 코
+    oval(c, x, 72, 13, 10, '#f6dcc0');
+    oval(c, x, 67.500, 5, 3.600, INK);
+    if (pose === 'jump' || pose === 'cheer') oval(c, x, 76.500, 3.400, 4, INK);
+    else if (pose === 'hit') strokePath(c, `M${x - 5} 76q2.500-3 5 0t5 0`, INK, 2);
+    else strokePath(c, `M${x} 71v3.500M${x} 74.500q-3 3.500-6 1M${x} 74.500q3 3.500 6 1`, INK, 1.800);
+    c.restore();
+  },
+
+  penguin(c, pose) {
+    const body = '#7383bd';
+    const deep = '#5d6ca3';
+    const orange = '#ffa348';
+    feet(c, pose, orange, 10, 4.500);
+    c.save();
+    c.translate(0, bounce(pose));
+    // 짧은 두 날개. 기쁠 때는 번쩍 든다.
+    if (pose === 'cheer') {
+      oval(c, 11, 46, 7, 15, deep, -0.6);
+      oval(c, 89, 46, 7, 15, deep, 0.6);
+    } else {
+      oval(c, 12, 70, 7, 15, deep, 0.35);
+      oval(c, 88, 70, 7, 15, deep, -0.35);
+    }
+    oval(c, 50, 63, 39, 35, body);
+    // 하얀 얼굴과 배
+    oval(c, 50, 72, 29, 25, WHITE);
+    oval(c, 41, 56, 14, 13, WHITE);
+    oval(c, 59, 56, 14, 13, WHITE);
+    oval(c, 34, 42, 9, 4.500, '#9aa7d6', -0.42);
+    const x = faceX(pose);
+    face(c, x, 57, { gap: 26, eye: 4.2, mood: moodOf(pose), noMouth: true });
+    // 작은 세모 부리
+    softPath(c, `M${x - 6} 65h12l-6 7z`, orange, 2.500);
+    c.restore();
+  },
 };
 
 // ───────── 아이콘 ─────────
@@ -1199,6 +1307,20 @@ function drawCardBack(c: Ctx, look: CardBackLook): void {
         const y = 8.500 + row * 9;
         if (look.motif === 'diamond') {
           fillPath(c, `M${x} ${y - 3.200}l2.700 3.200-2.700 3.200-2.700-3.200z`, look.mark);
+        } else if (look.motif === 'hearts') {
+          fillPath(
+            c,
+            `M${x} ${y + 3}C${x - 4.500} ${y}${x - 3.600} ${y - 3.600}${x - 1.500} ${y - 3}C${x - 0.600} ${y - 2.700}${x} ${y - 1.800}${x} ${y - 1.200}C${x} ${y - 1.800}${x + 0.600} ${y - 2.700}${x + 1.500} ${y - 3}C${x + 3.600} ${y - 3.600}${x + 4.500} ${y}${x} ${y + 3}Z`,
+            look.mark,
+          );
+        } else if (look.motif === 'stars') {
+          const points: string[] = [];
+          for (let tip = 0; tip < 10; tip += 1) {
+            const radius = tip % 2 === 0 ? 3.400 : 1.400;
+            const angle = -Math.PI / 2 + (tip * Math.PI) / 5;
+            points.push(`${(x + Math.cos(angle) * radius).toFixed(2)} ${(y + Math.sin(angle) * radius).toFixed(2)}`);
+          }
+          fillPath(c, `M${points.join('L')}Z`, look.mark);
         } else {
           oval(c, x, y, 2.200, 2.200, look.mark);
         }
