@@ -8,21 +8,23 @@ from world import water
 from mathutils import noise
 
 WIDE, TALL = 240, 560
+NIGHT = 9  # 마을을 지키는 밤의 싸움터
 
 # 바다마다, 그리고 밤의 빛깔: 물(깊은 곳, 가운데, 얕은 곳), 하늘빛, 햇빛
 SEAS = {
     1: (('#232f66', '#34548c', '#4d86a6'), (0.42, 0.42, 0.85), (1, 0.86, 0.72)),
     2: (('#2c2a66', '#2f6a86', '#4aa59c'), (0.55, 0.42, 0.85), (1, 0.82, 0.8)),
     3: (('#33223f', '#5a3a52', '#8f5a50'), (0.62, 0.4, 0.55), (1, 0.66, 0.42)),
-    4: (('#171a3c', '#232a58', '#35487a'), (0.25, 0.27, 0.62), (0.62, 0.72, 1)),
+    4: (('#17324e', '#1f5f72', '#3f958f'), (0.34, 0.5, 0.72), (0.9, 0.95, 0.9)),
+    NIGHT: (('#171a3c', '#232a58', '#35487a'), (0.25, 0.27, 0.62), (0.62, 0.72, 1)),
 }
 
 
 def backdrop(look, power=3.2):
     reset()
     _, air, light = SEAS[look]
-    sky(air, 0.75 if look < 4 else 0.55)
-    sun(-132, 34, light, power if look < 4 else 2.0, 7)
+    sky(air, 0.75 if look < NIGHT else 0.55)
+    sun(-132, 34, light, power if look < NIGHT else 2.0, 7)
     camera(WIDE, TALL, TALL / 2)
 
 
@@ -45,6 +47,35 @@ def ocean(look):
     deep, mid, shallow = SEAS[look][0]
     ob = mesh('sea', verts, faces, water(deep, mid, shallow, False), smooth=True)
     ob.data.attributes.new('near', 'FLOAT', 'POINT').data.foreach_set('value', near)
+    if look == 4:
+        sunken(long)
+
+
+def sunken(long):
+    """물 위로 지붕과 탑만 남은 도시. 칸이 놓이는 가운데를 비우고 가장자리에 둔다."""
+    from town import tiles
+    walls = mat('drowned', '#8f9c9c', 0.85, 'noise', '#46585c', 2, 0.5)
+    roofs = [tiles(*c) for c in (('#4d8087', '#1f4249'), ('#8a5a52', '#47262a'), ('#6b7690', '#333b52'))]
+    for k in range(22):
+        y = (k / 21 - 0.5) * (long - 3) + rng.uniform(-1.3, 1.3)
+        side = -1 if k % 2 else 1
+        x = side * rng.uniform(8.0, 12.2)
+        if k % 5 == 2:
+            g = group((x, y, -0.6), rng.uniform(0, 60))
+            items = []
+            for r in range(7):
+                for c in range(8):
+                    a = (c + (r % 2) * 0.5) / 8 * math.tau
+                    items.append(((0.3, 0.68, 0.42), (math.cos(a) * 0.85, math.sin(a) * 0.85, r * 0.45 + 0.2), Matrix.Rotation(a, 3, 'Z')))
+            boxes(items, stone('#98a3a8', '#495a62'), g, 0.05)
+            lathe([(0.8, 0), (0.8, 3.1)], walls, (0, 0, 0), g, 24)
+            rod((0, 0, 3.1), (0, 0, 4.9), 1.2, roofs[k % 3], g, 0.02, 10)
+            ball((0, -0.86, 2.4), (0.2, 0.08, 0.28), mat('ghostlight', '#8ff0e6', 0.4, 'plain', glow=4), g, detail=2)
+        else:
+            gable(None, (x, y, -1.7 - rng.uniform(0, 0.5)), rng.uniform(2.4, 3.2), rng.uniform(2.8, 3.8), 1.6, 1.5, walls, roofs[k % 3], rng.uniform(-50, 50), base=0, chimney=(0.6, 0.6, 0.4) if k % 3 == 0 else None)
+    for k in range(9):
+        x, y = rng.choice((-1, 1)) * rng.uniform(3, 8), rng.uniform(-long / 2, long / 2)
+        ball((x, y, -0.32), (rng.uniform(0.7, 1.3), rng.uniform(0.9, 1.6), 0.3), mat('weedbed', '#2f6f62', 0.5, 'noise', '#16413e', 4, 0.3), None, 0.2, 3)
 
 
 def field(look):
@@ -53,7 +84,7 @@ def field(look):
     backdrop(look, 3.0)
     sin = math.sin(math.radians(PITCH))
     long = TALL / UNIT / sin + 4
-    low, high, bump = {1: ('#7d6a52', '#b8a27a', 0.5), 2: ('#5f6f78', '#b3a894', 0.6), 3: ('#2c2530', '#5c4b52', 1.2), 4: ('#2f4733', '#5d7a4b', 0.7)}[look]
+    low, high, bump = {1: ('#7d6a52', '#b8a27a', 0.5), 2: ('#5f6f78', '#b3a894', 0.6), 3: ('#2c2530', '#5c4b52', 1.2), 4: ('#4a5f5c', '#8f9a8a', 0.5), NIGHT: ('#2f4733', '#5d7a4b', 0.7)}[look]
     n, m = 110, 260
     verts, faces = [], []
     for j in range(m + 1):
@@ -68,15 +99,31 @@ def field(look):
             faces.append((a, a + 1, a + n + 2, a + n + 1))
     mesh('ground', verts, faces, mat('ground', high, 0.92, 'noise', low, 0.55, bump), smooth=True)
     mesh('grit', *grit(n * 14, long), mat('grit', high, 0.95, 'stone', low, 5, 0.3, vary=0.4))
+    if look == 4:
+        # 물이 찰랑이는 광장의 포석
+        items = []
+        y = -long / 2
+        row = 0
+        while y < long / 2:
+            x = -8.8 + rng.uniform(0, 1)
+            while x < 8.8:
+                wide = rng.uniform(1.5, 2.6)
+                # 가장자리로 갈수록 포석이 사라진다.
+                if rng.random() < 0.9 - 0.06 * max(0, abs(x) - 4):
+                    items.append(((wide - 0.1, 1.72, 0.12), (x + wide / 2, y, 0.16 + rng.uniform(-0.05, 0.05)), Matrix.Rotation(rng.uniform(-0.03, 0.03), 3, 'X')))
+                x += wide
+            y += 1.82
+            row += 1
+        boxes(items, stone('#a5a99f', '#7b837f'), None, 0.07)
     # 웅덩이
-    if look in (1, 2):
-        pool = mat('pool', '#3f7c96' if look == 1 else '#3c8f92', 0.05, 'plain', coat=1)
+    if look in (1, 2, 4):
+        pool = mat('pool', {1: '#3f7c96', 2: '#3c8f92', 4: '#2f8088'}[look], 0.05, 'plain', coat=1)
         for _ in range(16):
             x, y = rng.choice((-1, 1)) * rng.uniform(4, 12), rng.uniform(-long / 2, long / 2)
             ob = ball((x, y, -0.28), (rng.uniform(0.9, 2.2), rng.uniform(1.0, 2.6), 0.3), pool, None, 0.16, 4)
             ob.name = 'pool'
     edges = [(rng.choice((-1, 1)) * rng.uniform(8.3, 12.2), (k / 46 - 0.5) * long) for k in range(46)]
-    gray = stone(*{1: ('#8f8b9c', '#4d4a62'), 2: ('#8a93a0', '#485064'), 3: ('#4a414d', '#1f1a24'), 4: ('#7d7b90', '#3c3a52')}[look])
+    gray = stone(*{1: ('#8f8b9c', '#4d4a62'), 2: ('#8a93a0', '#485064'), 3: ('#4a414d', '#1f1a24'), 4: ('#94a2a6', '#48585f'), NIGHT: ('#7d7b90', '#3c3a52')}[look])
     for k, (x, y) in enumerate(edges):
         if k % 2 == 0:
             rock((x, y, -0.1), rng.uniform(0.5, 1.5), gray, squash=1.0)
@@ -94,6 +141,17 @@ def field(look):
             points = [(x + rng.uniform(-0.5, 0.5) * i, y + i * 0.9, 0.06) for i in range(5)]
             tube(points, 0.13, glow, None, [0.4, 1, 1.2, 0.8, 0.1])
             lamp(x, y + 1.5, 0.8, (1, 0.4, 0.1), 30, 0.4)
+        elif look == 4:
+            # 부러진 기둥과 푸른 등
+            tall = rng.uniform(1.6, 4.2)
+            lathe([(0.62, 0), (0.62, 0.3), (0.44, 0.4), (0.4, tall), (0.4, tall + 0.05)], gray, (x, y, 0), None, 14, False)
+            if k % 4 == 1:
+                lathe([(0.42, tall), (0.62, tall + 0.2), (0.62, tall + 0.4), (0.0, tall + 0.42)], gray, (x, y, 0), None, 14, False)
+                ball((x, y, tall + 0.72), 0.28, mat('ghostlight', '#8ff0e6', 0.4, 'plain', glow=8), None, detail=3)
+                lamp(x * 0.92, y - 0.6, tall + 0.9, (0.45, 0.95, 0.95), 60, 0.4)
+            for _ in range(3):
+                a = rng.uniform(0, 6)
+                tube([(x + math.cos(a) * 0.6, y - 0.5, 0), (x + math.cos(a) * 0.8, y - 0.6, 0.6), (x + math.cos(a) * 0.6, y - 0.6, 1.1), (x + math.cos(a) * 0.9, y - 0.6, 1.6)], 0.09, mat('weed', '#3f7f6a', 0.5, 'plain', coat=0.3), None, [1, 0.9, 0.7, 0.1])
         elif k % 6 == 1:
             lantern_post((x * 0.95, y, 0), None, 2.2, 60)
         else:
@@ -337,7 +395,149 @@ def i_hand(g):
     lathe([(0.0, -1.95), (0.72, -1.95), (0.8, -1.8), (0.8, -1.3), (0.7, -1.18), (0.0, -1.18)], cuff, (0, 0, 0), b)
 
 
-ICONS = {'hand': i_hand, 'wood': i_wood, 'fish': i_fish, 'stone': i_stone, 'oil': i_oil, 'shell': i_shell, 'chest': i_chest, 'story': i_story, 'harpoon': i_harpoon, 'compass': i_compass,
+def i_iron(g):
+    steel = mat('ingot', '#8d97ab', 0.3, 'noise', '#474f63', 4, 0.25, metal=0.9)
+    for x, y, z, yaw in ((-0.72, 0, -1.5, 14), (0.78, 0.1, -1.5, -8), (0.02, -0.2, -0.55, 6)):
+        b = group((x, y, z), yaw, g)
+        mesh('bar', [(-0.85, -1.0, 0), (0.85, -1.0, 0), (0.85, 1.0, 0), (-0.85, 1.0, 0), (-0.58, -0.8, 0.85), (0.58, -0.8, 0.85), (0.58, 0.8, 0.85), (-0.58, 0.8, 0.85)],
+             [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], steel, 0.08).parent = b
+
+
+GOLD = ('#e0b04a', 0.3, 'noise', '#8f6420', 3, 0.2)
+
+
+def gold():
+    return mat('gold', *GOLD, metal=1)
+
+
+def i_shield(g):
+    points = [(-1.35, 1.35), (0, 1.65), (1.35, 1.35), (1.35, 0.1), (0.8, -1.1), (0, -1.75), (-0.8, -1.1), (-1.35, 0.1)]
+    sheet([(x, 0, z) for x, z in points], mat('face', '#4f7f9c', 0.35, 'noise', '#24455c', 2, 0.2, coat=0.3), g, 0.2)
+    tube([(x, -0.12, z) for x, z in points + points[:1]], 0.19, gold(), g, closed=False)
+    for a, b in (((0, -0.14, 1.5), (0, -0.14, -1.55)), ((-1.25, -0.14, 0.45), (1.25, -0.14, 0.45))):
+        rod(a, b, 0.12, gold(), g)
+    ball((0, -0.2, 0.45), 0.36, gold(), g, detail=3)
+
+
+def i_lantern(g):
+    iron = mat('metal', '#6a6f82', 0.35, 'noise', '#333748', 5, 0.15, metal=0.9)
+    lathe([(0, -1.6), (1.05, -1.6), (1.05, -1.3), (0.85, -1.2)], iron, (0, 0, 0), g, 8, False)
+    lathe([(0.72, -1.2), (0.78, -0.3), (0.72, 0.6)], mat('lampglow', '#ffc35a', 0.3, 'plain', glow=3), (0, 0, 0), g, 24)
+    lathe([(0.95, 0.55), (1.1, 0.7), (0.4, 1.25), (0.2, 1.3)], iron, (0, 0, 0), g, 8, False)
+    for k in range(6):
+        a = k / 6 * math.tau + 0.26
+        rod((math.cos(a) * 0.88, math.sin(a) * 0.88, -1.25), (math.cos(a) * 0.88, math.sin(a) * 0.88, 0.6), 0.08, iron, g)
+    tube([(-0.35, 0, 1.25), (-0.4, 0, 1.75), (0.4, 0, 1.75), (0.35, 0, 1.25)], 0.1, iron, g)
+
+
+def i_coat(g):
+    cloth_ = mat('coaty', '#d9a22c', 0.5, 'noise', '#9a6a16', 2, 0.2, coat=0.4)
+    trim = mat('coatt', '#8a5f1a', 0.6, 'noise', '#563a0e', 2, 0.2)
+    lathe([(1.15, -1.6), (1.18, -1.5), (0.85, 0.2), (0.95, 0.85), (0.55, 1.2), (0.4, 1.35)], cloth_, (0, 0, 0), g, 40).scale = (1, 0.6, 1)
+    for s in (-1, 1):
+        tube([(s * 0.75, 0, 0.9), (s * 1.3, -0.05, 0.3), (s * 1.5, -0.1, -0.6)], 0.38, cloth_, g, [1.1, 1, 0.95])
+        rod((s * 1.46, -0.1, -0.45), (s * 1.53, -0.1, -0.75), 0.42, trim, g)
+    lathe([(0.4, 1.15), (0.62, 1.2), (0.55, 1.5), (0.36, 1.5)], trim, (0, 0, 0), g, 32).scale = (1, 0.75, 1)
+    rod((0, -0.62, -1.5), (0, -0.5, 1.1), 0.05, trim, g)
+    for z in (-0.9, -0.2, 0.5):
+        ball((0.16, -0.62, z), 0.12, gold(), g, detail=2)
+
+
+def i_charm(g):
+    bag = mat('bag', '#b8405a', 0.8, 'cloth', '#6b1c30', 3, 0.3, sheen=0.3)
+    box((1.9, 0.5, 2.0), (0, 0, -1.7), bag, g, 0.22)
+    mesh('flap', [(-0.95, -0.26, 0.28), (0.95, -0.26, 0.28), (0.6, -0.1, 0.85), (-0.6, -0.1, 0.85), (-0.95, 0.26, 0.28), (0.95, 0.26, 0.28), (0.6, 0.1, 0.85), (-0.6, 0.1, 0.85)],
+         [(0, 1, 2, 3), (5, 4, 7, 6), (1, 5, 6, 2), (4, 0, 3, 7), (3, 2, 6, 7)], bag, 0.08).parent = g
+    box((1.1, 0.1, 1.2), (0, -0.28, -1.4), mat('label', '#f5e6bf', 0.8, 'plain'), g, 0.05)
+    s = group((0, -0.42, -0.72), 0, g, 0.3)
+    i_star(s)
+    for k in (-1, 1):
+        tube([(0, -0.1, 0.85), (k * 0.7, -0.15, 1.25), (k * 0.55, -0.15, 1.75), (0, -0.1, 1.05)], 0.11, gold(), g)
+        rod((k * 0.15, -0.2, 0.75), (k * 0.35, -0.3, 0.1), 0.08, gold(), g)
+
+
+def i_lens(g):
+    d = group((-0.2, 0, 0.25), 0, g)
+    d.rotation_euler = (math.radians(80), 0, 0)
+    lathe([(1.15, -0.15), (1.4, -0.15), (1.4, 0.15), (1.15, 0.15), (1.15, -0.15)], gold(), (0, 0, 0), d, 48)
+    for r, c in ((1.15, '#7fd6e6'), (0.8, '#a9ecf2'), (0.45, '#e6fdff')):
+        lathe([(0, 0.05 + (1.15 - r) * 0.25), (r, 0.02 + (1.15 - r) * 0.25), (r, 0)], mat('glass' + c, c, 0.05, 'plain', coat=1, glow=0.5), (0, 0, 0), d, 48)
+    rod((0.75, 0, -0.75), (1.55, 0, -1.65), 0.2, wood('#8a5b3a', '#43291a'), g)
+
+
+def i_bell(g):
+    lathe([(0, 1.35), (0.35, 1.3), (0.62, 0.9), (0.8, -0.2), (1.35, -1.0), (1.4, -1.15), (1.2, -1.15)], mat('coralbell', '#e8848c', 0.35, 'noise', '#a83a52', 3, 0.3, coat=0.5), (0, 0, 0), g, 40)
+    lathe([(0.82, -0.35), (0.98, -0.45), (1.05, -0.65), (0.98, -0.62)], gold(), (0, 0, 0), g, 40)
+    ball((0, -0.1, -1.35), 0.34, gold(), g, detail=3)
+    tube([(-0.3, 0, 1.25), (-0.35, 0, 1.8), (0.35, 0, 1.8), (0.3, 0, 1.25)], 0.12, gold(), g)
+
+
+def i_spark(g):
+    flame((0, 0, -0.9), 1.5, 3.0, g)
+    lathe([(0, -1.7), (0.8, -1.7), (1.3, -1.0), (1.35, -0.75), (1.1, -0.75), (0, -1.0)], mat('bowl', '#5b5568', 0.5, 'noise', '#2c2836', 4, 0.3, metal=0.6), (0, 0, 0), g, 32)
+
+
+def i_clock(g):
+    d = group((0, 0, -0.2), 0, g)
+    d.rotation_euler = (math.radians(74), 0, 0)
+    lathe([(0, -0.25), (1.35, -0.25), (1.55, 0), (1.5, 0.25), (1.28, 0.3), (1.24, 0.12), (0, 0.12)], gold(), (0, 0, 0), d, 48)
+    lathe([(0, 0.13), (1.24, 0.13), (1.24, 0.14), (0, 0.15)], mat('dial', '#fbf3dc', 0.5, 'plain'), (0, 0, 0), d, 48)
+    ink = mat('ink', '#3a2c3c', 0.5, 'plain')
+    for k in range(12):
+        a = k / 12 * math.tau
+        box((0.1, 0.24, 0.04), (math.cos(a) * 1.0, math.sin(a) * 1.0, 0.14), ink, d, 0, (0, 0, math.degrees(a) + 90))
+    rod((0, 0, 0.2), (0, 0.85, 0.2), 0.08, ink, d)
+    rod((0, 0, 0.2), (0.55, 0.25, 0.2), 0.09, ink, d)
+    lathe([(0.2, -0.1), (0.34, 0), (0.2, 0.1)], gold(), (0, 1.75, 0), d, 24)
+
+
+def i_map(g):
+    paper = mat('chart', '#efdca8', 0.9, 'noise', '#b8945a', 3, 0.3)
+    xs = (-1.6, -0.55, 0.55, 1.6)
+    for k in range(3):
+        a, b = (0.25 if k % 2 else -0.2), (-0.2 if k % 2 else 0.25)
+        sheet([(xs[k], a, -1.2), (xs[k + 1], b, -1.2), (xs[k + 1], b, 1.25), (xs[k], a, 1.25)], paper, g, 0.07)
+    sea = mat('chartsea', '#4f97ad', 0.8, 'plain')
+    for x, z, r in ((-0.95, 0.5, 0.36), (0.4, -0.45, 0.42), (1.1, 0.65, 0.26)):
+        ball((x, -0.22, z), (r, 0.07, r * 0.75), sea, g, 0.2, 3)
+    red = mat('route', '#c8352f', 0.6, 'plain')
+    for k in range(5):
+        ball((-0.75 + k * 0.36, -0.3, -0.75 + abs(k - 2) * 0.1), 0.09, red, g, detail=2)
+    for s in (-1, 1):
+        rod((0.92, -0.32, -0.55 - s * 0.25), (1.42, -0.32, -0.55 + s * 0.25), 0.09, red, g)
+
+
+def i_key(g):
+    k = group((0, 0, 0), 0, g)
+    k.rotation_euler = (0, math.radians(40), 0)
+    ring = lathe([(0.4, -0.16), (0.78, -0.16), (0.78, 0.16), (0.4, 0.16), (0.4, -0.16)], gold(), (0, 0, 1.25), k, 32)
+    ring.rotation_euler = (math.radians(90), 0, 0)
+    rod((0, 0, 0.6), (0, 0, -2.0), 0.2, gold(), k)
+    for z, w in ((-1.85, 0.85), (-1.35, 0.6)):
+        box((w, 0.24, 0.32), (w / 2, 0, z), gold(), k, 0.05)
+    ball((0, -0.1, 1.25), 0.3, mat('gemk', '#3fc0c8', 0.05, 'plain', glow=0.8, coat=1), k, detail=3)
+
+
+def i_pouch(g):
+    bag = mat('pouch', '#a9744a', 0.85, 'noise', '#5f3a22', 3, 0.5)
+    lathe([(0, -1.6), (1.0, -1.55), (1.45, -0.9), (1.3, -0.1), (0.6, 0.55), (0.55, 0.75), (1.0, 1.2), (0.85, 1.2), (0.4, 0.8)], bag, (0, 0, 0), g, 40)
+    lathe([(0.56, 0.5), (0.72, 0.62), (0.56, 0.76)], gold(), (0, 0, 0), g, 32)
+    s = group((0, -1.5, -0.65), 0, g, 0.42)
+    i_shell(s)
+
+
+def i_crown(g):
+    lathe([(1.25, -1.2), (1.4, -1.1), (1.4, -0.55), (1.25, -0.5), (1.25, -1.2)], gold(), (0, 0, 0), g, 40)
+    for k in range(7):
+        a = k / 7 * math.tau - math.pi / 2
+        p = Vector((math.cos(a) * 1.3, math.sin(a) * 1.3, -0.65))
+        rod(p, p + Vector((math.cos(a) * 0.2, math.sin(a) * 0.2, 1.5)), 0.42, gold(), g, 0.04, 4)
+        ball(p + Vector((math.cos(a) * 0.22, math.sin(a) * 0.22, 1.6)), 0.2, mat('gemc' + str(k % 2), ('#3fc0c8', '#f05a7c')[k % 2], 0.05, 'plain', glow=0.9, coat=1), g, detail=2)
+    ball((0, -1.42, -0.82), (0.26, 0.12, 0.26), mat('gemc0', '#3fc0c8', 0.05, 'plain', glow=0.9, coat=1), g, detail=2)
+
+
+ICONS = {'iron': i_iron, 'shield': i_shield, 'lantern': i_lantern, 'coat': i_coat, 'charm': i_charm, 'lens': i_lens, 'bell': i_bell, 'spark': i_spark,
+         'clock': i_clock, 'map': i_map, 'key': i_key, 'pouch': i_pouch, 'crown': i_crown, 'hand': i_hand, 'wood': i_wood, 'fish': i_fish, 'stone': i_stone, 'oil': i_oil, 'shell': i_shell, 'chest': i_chest, 'story': i_story, 'harpoon': i_harpoon, 'compass': i_compass,
          'hammer': i_hammer, 'wall': i_wall, 'frame': i_frame, 'flask': i_flask, 'star': i_star, 'star-off': i_star_off, 'moon': i_moon}
 
 
@@ -345,7 +545,7 @@ def bake(name, tier, folder, density=3, samples=64):
     seed(name + str(tier))
     if name in ('ocean', 'field'):
         (ocean if name == 'ocean' else field)(tier)
-        render(f'{folder}/{name}-{tier}.png', WIDE, TALL, min(density, 2.5), samples)
+        render(f'{folder}/{name}-{"night" if tier == NIGHT else tier}.png', WIDE, TALL, min(density, 2.5), samples)
     elif name.startswith('hex-'):
         tile(name[4:])
         render(f'{folder}/{name}.png', 44, 44, 5, samples)

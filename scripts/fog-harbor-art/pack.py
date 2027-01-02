@@ -8,7 +8,7 @@ import os
 import numpy as np
 from PIL import Image
 
-from names import BEASTS, BOSSES, HEROES, ICONS, TOWN
+from names import BEASTS, BOSSES, DECOR, HEROES, ICONS, TOWN
 
 OUT = os.environ.get('OUT', '/tmp/fog-art')
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -17,19 +17,20 @@ LIMIT = 2048
 
 # (묶음, 이름들, 논리 너비, 논리 높이, 논리 픽셀당 화소, 그림자 가장자리를 흐리는 폭)
 JOBS = [
-    ('town', [f'{b}-{t}' for b in TOWN for t in range(1, 6)], 84, 84, 4, 7),
-    ('town', [f'{b}-{t}' for b in ('light', 'lightoff') for t in range(1, 6)], 84, 138, 4, 7),
+    ('town', [f'{b}-{t}' for b in TOWN for t in range(1, 7)], 84, 84, 4, 7),
+    ('town', [f'{b}-{t}' for b in ('light', 'lightoff') for t in range(1, 7)], 84, 138, 4, 7),
     ('figure', [f'hero-{h}' for h in HEROES], 48, 54, 6, 7),
     ('figure', [f'beast-{b}' for b in BEASTS], 54, 50, 6, 7),
     ('figure', [f'beast-{b}' for b in BOSSES], 108, 84, 4, 9),
     ('figure', [f'{k}-{i}' for k in ('folk', 'sick') for i in range(6)], 20, 26, 6, 4),
     ('figure', ['plot'], 64, 44, 4, 5),
     ('figure', ['scaffold'], 84, 64, 4, 0),
+    ('figure', [f'decor-{d}' for d in DECOR], 34, 40, 6, 5),
     ('figure', ['drift'], 34, 32, 5, 0),
     ('figure', [f'hex-{h}' for h in ('home', 'cleared', 'open', 'dim', 'far')], 44, 44, 4, 0),
     ('figure', [f'icon-{i}' for i in ICONS], 16, 16, 8, 0),
 ]
-SCENES = [('island-152', 84), ('island-123', 84), ('ocean-1', 78), ('ocean-2', 78), ('ocean-3', 78), ('field-1', 78), ('field-2', 78), ('field-3', 78), ('field-4', 78)]
+SCENES = [('island-152', 84), ('island-123', 84), ('ocean-1', 78), ('ocean-2', 78), ('ocean-3', 78), ('ocean-4', 78), ('field-1', 78), ('field-2', 78), ('field-3', 78), ('field-4', 78), ('field-night', 78)]
 
 
 def soften(image, reach):

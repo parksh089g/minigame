@@ -14,7 +14,7 @@ const FRAMES = table.frames as unknown as Readonly<Record<string, Frame>>;
 /** 마을 화면에 없어서는 안 되는 모음 */
 const TOWN: readonly string[] = table.sheets;
 /** 안개 지도와 전투의 바탕. 늦게 와도 민무늬 바다로 먼저 그린다. */
-const SEAS = ['ocean-1', 'ocean-2', 'ocean-3', 'field-1', 'field-2', 'field-3', 'field-4'] as const;
+const SEAS = ['ocean-1', 'ocean-2', 'ocean-3', 'ocean-4', 'field-1', 'field-2', 'field-3', 'field-4', 'field-night'] as const;
 
 export type SeaPage = (typeof SEAS)[number];
 export type IslandPage = 'island-152' | 'island-123';

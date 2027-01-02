@@ -4,7 +4,8 @@
  */
 import type Phaser from 'phaser';
 import { addHiResCanvas, renderScale } from '../../core/hidpi';
-import type { BuildingId, Resource, Weather } from './data';
+import type { BuildingId, DecorId, Resource, Weather } from './data';
+import { RELICS, type RelicId } from './hero-data';
 import { pageOf, stamp, stampInto, type IslandPage } from './sheet';
 
 export type Ctx = CanvasRenderingContext2D;
@@ -74,8 +75,8 @@ export const SCAFFOLD_SIZE = { width: 84, height: 64, foot: 14 } as const;
 /** 그림에서 바닥이 닿는 높이(그림 높이에 대한 비율). 텍스처의 기준점으로 쓴다. */
 export const standing = (size: { height: number; foot: number }): number => (size.height - size.foot) / size.height;
 
-/** 레벨 묶음: 1~3, 4~6, 7~9, 10~12, 13~15 */
-export const tierOf = (level: number): number => (level >= 13 ? 5 : level >= 10 ? 4 : level >= 7 ? 3 : level >= 4 ? 2 : 1);
+/** 레벨 묶음: 1~3, 4~6, 7~9, 10~12, 13~15, 16~20 */
+export const tierOf = (level: number): number => (level >= 16 ? 6 : level >= 13 ? 5 : level >= 10 ? 4 : level >= 7 ? 3 : level >= 4 ? 2 : 1);
 
 export function buildingTexture(scene: Scene, id: Exclude<BuildingId, 'light'>, level: number): string {
   const tier = tierOf(level);
@@ -233,14 +234,18 @@ export function folkTexture(scene: Scene, kind: number, sick = false): string {
   return paint(scene, `fh-folk:${who}:${sick}`, FOLK_SIZE.width, FOLK_SIZE.height, (ctx) => stamp(ctx, `${sick ? 'sick' : 'folk'}-${who}`), 1.6);
 }
 
+/** 마을에 놓는 꾸밈. 바닥에서 foot만큼 위가 놓이는 자리다. */
+export const DECOR_SIZE = { width: 34, height: 40, foot: 9 } as const;
+export const decorTexture = (scene: Scene, id: DecorId): string => paint(scene, `fh-decor:${id}`, DECOR_SIZE.width, DECOR_SIZE.height, (ctx) => stamp(ctx, `decor-${id}`), 1.5);
+
 export const crateTexture = (scene: Scene): string => paint(scene, 'fh-crate', 34, 32, (ctx) => stamp(ctx, 'drift'), 1.5);
 
 // ───────── 작은 그림 ─────────
 
-export type FogIcon = Resource | 'shell' | 'person' | 'sick' | 'mood-good' | 'mood-soso' | 'mood-bad' | `weather-${Weather}` | 'up' | 'hammer' | 'harpoon' | 'compass' | 'star' | 'star-off' | 'friend' | 'chest' | 'story' | 'wall' | 'frame' | 'moon' | 'flask';
+export type FogIcon = Resource | 'shell' | 'person' | 'sick' | 'mood-good' | 'mood-soso' | 'mood-bad' | `weather-${Weather}` | 'up' | 'hammer' | 'harpoon' | 'compass' | 'star' | 'star-off' | 'friend' | 'chest' | 'story' | 'wall' | 'frame' | 'moon' | 'flask' | 'iron' | 'shield' | 'lantern' | 'coat' | 'charm' | RelicId;
 
 /** 입체로 구워 둔 작은 그림 */
-const BAKED = ['wood', 'fish', 'stone', 'oil', 'shell', 'harpoon', 'compass', 'star', 'star-off', 'chest', 'story', 'wall', 'frame', 'moon', 'flask', 'hammer'] as const satisfies readonly FogIcon[];
+const BAKED = ['wood', 'fish', 'stone', 'oil', 'shell', 'harpoon', 'compass', 'star', 'star-off', 'chest', 'story', 'wall', 'frame', 'moon', 'flask', 'hammer', 'iron', 'shield', 'lantern', 'coat', 'charm', ...RELICS] as const satisfies readonly FogIcon[];
 const isBaked = (icon: FogIcon): icon is (typeof BAKED)[number] => (BAKED as readonly FogIcon[]).includes(icon);
 
 /** 작은 칸에서도 또렷해야 하는 표시는 그려서 쓴다. */

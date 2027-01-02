@@ -32,7 +32,7 @@ export const JOBS = ['lumber', 'fisher', 'oil', 'quarry', 'herb'] as const;
 export type JobId = (typeof JOBS)[number];
 
 /** 지금까지 만든 가장 높은 레벨. 다음 섬이 나오면 올린다. */
-export const TOP_LEVEL = 15;
+export const TOP_LEVEL = 20;
 
 export type Cost = Partial<Record<Resource, number>>;
 
@@ -63,16 +63,17 @@ export const BUILDING: Readonly<Record<BuildingId, BuildingDef>> = {
   wall: { name: '방벽', about: '짙은 안개 밤에 몰려오는 짐승을 막아요', unlock: 7, cost: { wood: 12, stone: 14 } },
 };
 
-/** 레벨마다 짓는 값이 이만큼 곱해진다. 첫 바다를 지난 LATE.from레벨 뒤로는 LATE.growth배로 천천히 는다. */
+/** 레벨마다 짓는 값이 이만큼 곱해진다. 첫 바다를 지난 LATE.from레벨 뒤로는 LATE.growth배로, LAST.from레벨 뒤로는 LAST.growth배로 천천히 는다. */
 export const COST_GROWTH = 2.25;
 export const LATE = { from: 10, growth: 1.8 } as const;
+export const LAST = { from: 15, growth: 1.4 } as const;
 /** 돌과 기름은 이 레벨로 올릴 때부터 든다. 채석장과 기름집을 짓기 전에 막히지 않게 한다. */
 export const COST_FROM: Readonly<Partial<Record<Resource, number>>> = { stone: 4, oil: 6, fish: 2 };
 /** 레벨마다 한 사람이 만드는 양이 이만큼 곱해진다. */
 export const RATE_GROWTH = 1.2;
 
 /** 등대를 그 레벨로 올리는 데 걸리는 시간(초). 첫 칸이 1레벨이다. */
-export const LIGHT_SECONDS = [0, 15, 60, 3 * MINUTE, 7 * MINUTE, 20 * MINUTE, 45 * MINUTE, 80 * MINUTE, 2 * HOUR, 3 * HOUR, 3 * HOUR, 3.5 * HOUR, 4 * HOUR, 4 * HOUR, 4.5 * HOUR] as const;
+export const LIGHT_SECONDS = [0, 15, 60, 3 * MINUTE, 7 * MINUTE, 20 * MINUTE, 45 * MINUTE, 80 * MINUTE, 2 * HOUR, 3 * HOUR, 3 * HOUR, 3.5 * HOUR, 4 * HOUR, 4 * HOUR, 4.5 * HOUR, 5 * HOUR, 5 * HOUR, 5.5 * HOUR, 5.5 * HOUR, 6 * HOUR] as const;
 /** 다른 건물은 등대의 이만큼이 걸린다. 새로 짓는 것은 FOUND_SECONDS다. */
 export const OTHER_SECONDS = 0.5;
 export const FOUND_SECONDS = 6;
@@ -95,6 +96,11 @@ export const LIGHT_NEEDS: ReadonlyArray<Readonly<Partial<Record<BuildingId, numb
   { quarry: 12, herb: 10 },
   { oil: 13, wall: 12 },
   { hut: 14, fisher: 14, bench: 13 },
+  { quarry: 15, dock: 15 },
+  { lumber: 16, wall: 15 },
+  { hut: 17, herb: 15 },
+  { quarry: 18, oil: 17, bench: 17 },
+  { hut: 19, fisher: 19, wall: 18 },
 ];
 
 // ───────── 초반 길잡이 ─────────
@@ -177,10 +183,10 @@ export const RESEARCH: Readonly<Record<ResearchId, { name: string; about: string
   mortar: { name: '조개 반죽', about: '방벽이 더 단단해져요', each: 0.08, cost: { stone: 12, oil: 3 } },
 };
 /** 연구마다 1단계부터 필요한 작업대 레벨 */
-export const RESEARCH_NEEDS = [1, 2, 4, 5, 7, 8, 10, 11, 13, 15] as const;
+export const RESEARCH_NEEDS = [1, 2, 4, 5, 7, 8, 10, 11, 13, 15, 17, 19] as const;
 export const RESEARCH_TOP = RESEARCH_NEEDS.length;
 /** 단계마다의 값과 시간은 이 레벨의 건물을 따른다. 시간은 그 레벨의 등대 공사에 RESEARCH_TIME을 곱한다. */
-export const RESEARCH_WORTH = [5, 6, 7, 8, 9, 10, 11, 12, 13, 15] as const;
+export const RESEARCH_WORTH = [5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 17, 19] as const;
 export const RESEARCH_TIME = 0.5;
 
 // ───────── 날씨 ─────────
@@ -219,17 +225,22 @@ export const NIGHT = {
   from: 6,
   /** 밤이 시작되는 시각(한국 시각). 자정까지 직접 지킬 수 있고, 그때까지 안 했으면 저절로 치른다. */
   hour: 21,
-  /** 등대가 from레벨일 때의 세기와, 레벨마다 곱해지는 값 */
+  /** 등대가 from레벨일 때의 세기와, 레벨마다 곱해지는 값. late.from레벨 뒤로는 late.growth배다. */
   need: 1700,
   growth: 1.42,
+  late: { from: 15, growth: 1.34 },
   /** 물결마다의 세기. 하나를 놓치면 그 밤은 거기서 끝난다. */
   waves: [0.75, 1, 1.4],
   /** 막은 물결 수마다 받는 별조개와 조각, 그리고 자원(일터를 다 채우고 이만큼(분) 만드는 양) */
   shells: [1, 2, 4, 6],
   shards: [0, 2, 4, 6],
+  /** 장비를 벼릴 수 있게 되면 함께 받는 무쇠 */
+  iron: [0, 3, 6, 12],
   minutes: [0, 6, 12, 20],
   /** 놓친 물결마다 앓아눕는 주민의 비율 */
   sick: 0.08,
+  /** 자정 전에 나선 밤은 자정이 지나고도 이만큼(초)은 이어서 지킬 수 있다 */
+  grace: 30 * MINUTE,
   /** 오래 비웠으면 가장 가까운 이만큼의 밤만 치른다 */
   most: 2,
 } as const;
@@ -281,3 +292,37 @@ export type QuestId = keyof typeof QUESTS;
 export const QUEST_IDS = Object.keys(QUESTS) as QuestId[];
 export const QUESTS_A_DAY = 3;
 export const QUEST_SHELLS = 4;
+
+// ───────── 남는 것을 쓰는 곳 ─────────
+
+/** 별조개 교환소: 하루에 몇 번, 한 번에 몇 개를 주는지. 처음 값은 일터를 다 채우고 minutes분 만드는 양이고, 그날 바꿀 때마다 두 배가 된다. */
+export const TRADE = {
+  from: 6,
+  aDay: 4,
+  shells: 2,
+  minutes: 60,
+  /** 일터를 일부러 낮게 두어도 값은 등대보다 이만큼 낮은 레벨 아래로 싸지지 않는다. */
+  behind: 3,
+} as const;
+
+/** 별을 다 단 영웅의 조각은 each개마다 무쇠나 별조개로 바꿀 수 있다. */
+export const SPARE = { each: 5, iron: 3, shells: 1 } as const;
+
+export const DECORS = ['flowers', 'lamps', 'seat', 'fountain', 'whale', 'boat'] as const;
+export type DecorId = (typeof DECORS)[number];
+
+/** 마을 꾸미기. 값은 그 등대 레벨의 건물 하나쯤이고, 놓을 때마다 주민의 기분이 DECOR_MOOD만큼 오른다. */
+export const DECOR: Readonly<Record<DecorId, { name: string; about: string; unlock: number; cost: Cost }>> = {
+  flowers: { name: '꽃밭', about: '바닷바람에도 잘 피는 꽃이에요', unlock: 5, cost: { wood: 12, fish: 14 } },
+  lamps: { name: '가로등', about: '밤길이 무섭지 않아요', unlock: 7, cost: { stone: 12, oil: 4 } },
+  seat: { name: '쉼터 벤치', about: '나무 그늘에서 쉬어 가요', unlock: 9, cost: { wood: 24, fish: 8 } },
+  fountain: { name: '분수대', about: '물소리가 시원해요', unlock: 12, cost: { stone: 16, fish: 12 } },
+  whale: { name: '고래 조각상', about: '바닷가 바위에서 배들을 반겨요', unlock: 15, cost: { stone: 20, wood: 12 } },
+  boat: { name: '소원 등불배', about: '소원을 적은 등불이 바다에 떠 있어요', unlock: 18, cost: { wood: 22, oil: 7 } },
+};
+export const DECOR_MOOD = 2;
+
+// ───────── 이번 주 활약 ─────────
+
+/** 주간 랭킹에 오르는 점수. 월요일(한국 시각)에 새로 시작한다. */
+export const DEEDS = { tile: 10, wave: 20, hunt: 5, quest: 5 } as const;
