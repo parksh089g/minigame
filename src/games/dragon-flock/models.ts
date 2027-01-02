@@ -145,25 +145,25 @@ export function dragonGeometry(kind: Kind | 'leader'): BufferGeometry {
   const slim = kind === 'bolt';
   const wide = kind === 'rock';
   const parts: BufferGeometry[] = [
-    part(ball(12), look.body, { scale: [wide ? 0.4 : slim ? 0.28 : 0.34, 0.32, slim ? 0.5 : 0.44] }),
-    part(ball(8), look.belly, { at: [0, -0.1, -0.06], scale: [0.26, 0.25, 0.36] }),
+    part(ball(18), look.body, { scale: [wide ? 0.4 : slim ? 0.28 : 0.34, 0.32, slim ? 0.5 : 0.44] }),
+    part(ball(12), look.belly, { at: [0, -0.1, -0.06], scale: [0.26, 0.25, 0.36] }),
     // 머리는 몸보다 크게 해서 아기처럼 보인다.
-    part(ball(12), look.body, { at: [0, 0.28, -0.5], scale: [0.37, 0.34, 0.35] }),
-    part(ball(8), look.belly, { at: [0, 0.18, -0.78], scale: [0.21, 0.15, 0.16] }),
-    part(ball(6), '#3d2b45', { at: [0.17, 0.34, -0.79], scale: [0.065, 0.085, 0.05] }),
-    part(ball(6), '#3d2b45', { at: [-0.17, 0.34, -0.79], scale: [0.065, 0.085, 0.05] }),
+    part(ball(18), look.body, { at: [0, 0.28, -0.5], scale: [0.37, 0.34, 0.35] }),
+    part(ball(12), look.belly, { at: [0, 0.18, -0.78], scale: [0.21, 0.15, 0.16] }),
+    part(ball(9), '#3d2b45', { at: [0.17, 0.34, -0.79], scale: [0.065, 0.085, 0.05] }),
+    part(ball(9), '#3d2b45', { at: [-0.17, 0.34, -0.79], scale: [0.065, 0.085, 0.05] }),
     part(ball(5), '#ffffff', { at: [0.185, 0.37, -0.83], scale: 0.025 }),
     part(ball(5), '#ffffff', { at: [-0.155, 0.37, -0.83], scale: 0.025 }),
-    part(ball(6), '#ff9fae', { at: [0.27, 0.2, -0.72], scale: [0.06, 0.045, 0.05] }),
-    part(ball(6), '#ff9fae', { at: [-0.27, 0.2, -0.72], scale: [0.06, 0.045, 0.05] }),
+    part(ball(9), '#ff9fae', { at: [0.27, 0.2, -0.72], scale: [0.06, 0.045, 0.05] }),
+    part(ball(9), '#ff9fae', { at: [-0.27, 0.2, -0.72], scale: [0.06, 0.045, 0.05] }),
     part(cone(6), look.horn, { at: [0.2, 0.66, -0.4], turn: [0.5, 0, -0.3], scale: [0.075, slim ? 0.4 : 0.28, 0.075] }),
     part(cone(6), look.horn, { at: [-0.2, 0.66, -0.4], turn: [0.5, 0, 0.3], scale: [0.075, slim ? 0.4 : 0.28, 0.075] }),
     // 꼬리는 뒤로 가늘어지며 살짝 들린다.
-    part(ball(8), look.body, { at: [0, 0, 0.48], scale: [0.17, 0.16, 0.24] }),
-    part(ball(8), look.body, { at: [0, 0.07, 0.74], scale: [0.115, 0.11, 0.2] }),
-    part(ball(6), look.body, { at: [0, 0.17, 0.95], scale: [0.08, 0.08, 0.15] }),
-    part(ball(6), look.body, { at: [0.2, -0.3, 0.12], scale: [0.11, 0.1, 0.16] }),
-    part(ball(6), look.body, { at: [-0.2, -0.3, 0.12], scale: [0.11, 0.1, 0.16] }),
+    part(ball(12), look.body, { at: [0, 0, 0.48], scale: [0.17, 0.16, 0.24] }),
+    part(ball(12), look.body, { at: [0, 0.07, 0.74], scale: [0.115, 0.11, 0.2] }),
+    part(ball(9), look.body, { at: [0, 0.17, 0.95], scale: [0.08, 0.08, 0.15] }),
+    part(ball(9), look.body, { at: [0.2, -0.3, 0.12], scale: [0.11, 0.1, 0.16] }),
+    part(ball(9), look.body, { at: [-0.2, -0.3, 0.12], scale: [0.11, 0.1, 0.16] }),
     ...wings(look.wing, look.bone),
   ];
   if (kind === 'rock') {
@@ -185,7 +185,7 @@ export function dragonGeometry(kind: Kind | 'leader'): BufferGeometry {
     parts.push(
       part(ball(7), '#ff5a2e', { at: [0, 0.32, 1.1], scale: [0.16, 0.2, 0.16] }),
       part(cone(7), '#ff7a2e', { at: [0, 0.56, 1.13], scale: [0.14, 0.34, 0.14] }),
-      part(ball(6), '#ffe066', { at: [0, 0.31, 1.19], scale: [0.09, 0.13, 0.1] }),
+      part(ball(9), '#ffe066', { at: [0, 0.31, 1.19], scale: [0.09, 0.13, 0.1] }),
     );
   }
   if (kind === 'bolt') parts.push(part(zigzag(), '#fff27a', { at: [0, 0.42, 1.08], turn: [0, 0, -0.2], scale: 0.72 }));
@@ -213,8 +213,8 @@ export function liteDragonGeometry(kind: Kind): BufferGeometry {
   const slim = kind === 'bolt';
   const wide = kind === 'rock';
   const parts: BufferGeometry[] = [
-    part(ball(7), look.body, { scale: [wide ? 0.4 : slim ? 0.28 : 0.34, 0.32, slim ? 0.5 : 0.44] }),
-    part(ball(7), look.body, { at: [0, 0.28, -0.5], scale: [0.37, 0.34, 0.35] }),
+    part(ball(9), look.body, { scale: [wide ? 0.4 : slim ? 0.28 : 0.34, 0.32, slim ? 0.5 : 0.44] }),
+    part(ball(9), look.body, { at: [0, 0.28, -0.5], scale: [0.37, 0.34, 0.35] }),
     part(cone(5), look.body, { at: [0, 0.06, 0.72], turn: [Math.PI / 2 - 0.18, 0, 0], scale: [0.17, 0.66, 0.16] }),
     part(cone(4), look.horn, { at: [0.2, 0.66, -0.4], turn: [0.5, 0, -0.3], scale: [0.085, slim ? 0.4 : 0.28, 0.085] }),
     part(cone(4), look.horn, { at: [-0.2, 0.66, -0.4], turn: [0.5, 0, 0.3], scale: [0.085, slim ? 0.4 : 0.28, 0.085] }),
@@ -270,7 +270,7 @@ export function cloudGeometry(): BufferGeometry {
     [0.2, 0.26, -0.06, 0.32],
     [-0.2, 0.22, -0.08, 0.28],
   ] as const).map(([x, y, z, r], i) =>
-    part(ball(7), i > 2 ? '#8d95c4' : '#737cb0', { at: [x, y, z], scale: [r, r * 0.9, r] }),
+    part(ball(9), i > 2 ? '#8d95c4' : '#737cb0', { at: [x, y, z], scale: [r, r * 0.9, r] }),
   );
   return merge([...parts, ...grumpy(0.42, 0.06, 0.1, 0.17)]);
 }
@@ -368,12 +368,12 @@ export function bossGeometry(king: boolean): BufferGeometry {
     [0.75, 0.85, -0.2, 1],
     [-0.75, 0.8, -0.2, 0.95],
     [0, 1.15, -0.3, 0.85],
-  ] as const).map(([x, y, z, r], i) => part(ball(12), i > 4 ? light : dark, { at: [x, y, z], scale: [r, r * 0.88, r * 0.9] }));
+  ] as const).map(([x, y, z, r], i) => part(ball(20), i > 4 ? light : dark, { at: [x, y, z], scale: [r, r * 0.88, r * 0.9] }));
   parts.push(
     ...grumpy(1.24, 0.22, 0.32, 0.56),
-    part(ball(8), '#33294f', { at: [0, -0.5, 1.22], scale: [0.34, 0.2, 0.12] }),
-    part(ball(7), '#ff9fae', { at: [1.05, -0.2, 0.95], scale: [0.2, 0.13, 0.1] }),
-    part(ball(7), '#ff9fae', { at: [-1.05, -0.2, 0.95], scale: [0.2, 0.13, 0.1] }),
+    part(ball(14), '#33294f', { at: [0, -0.5, 1.22], scale: [0.34, 0.2, 0.12] }),
+    part(ball(14), '#ff9fae', { at: [1.05, -0.2, 0.95], scale: [0.2, 0.13, 0.1] }),
+    part(ball(14), '#ff9fae', { at: [-1.05, -0.2, 0.95], scale: [0.2, 0.13, 0.1] }),
     part(zigzag(), '#ffe14d', { at: [1.5, -1.25, 0.6], scale: 1.1 }),
     part(zigzag(), '#ffe14d', { at: [-1.5, -1.25, 0.6], turn: [0, Math.PI, 0], scale: 1.1 }),
   );
@@ -387,7 +387,7 @@ export function bossGeometry(king: boolean): BufferGeometry {
           scale: [0.17, 0.55, 0.17],
         });
       }),
-      part(ball(7), '#ff6f91', { at: [0, 2.02, 0.7], scale: 0.15 }),
+      part(ball(14), '#ff6f91', { at: [0, 2.02, 0.7], scale: 0.15 }),
     );
   }
   return merge(parts);
@@ -405,15 +405,15 @@ export function snowBossGeometry(): BufferGeometry {
     [-0.75, 0.8, -0.2, 0.95],
     [0, 1.15, -0.3, 0.85],
   ] as const).map(([x, y, z, r], i) =>
-    part(ball(12), i > 4 ? '#dcebfb' : '#a3bfe6', { at: [x, y, z], scale: [r, r * 0.88, r * 0.9] }),
+    part(ball(20), i > 4 ? '#dcebfb' : '#a3bfe6', { at: [x, y, z], scale: [r, r * 0.88, r * 0.9] }),
   );
   parts.push(
     ...grumpy(1.24, 0.22, 0.32, 0.56),
-    part(ball(8), '#33294f', { at: [0, -0.5, 1.22], scale: [0.34, 0.2, 0.12] }),
-    part(ball(7), '#ff9fae', { at: [1.05, -0.2, 0.95], scale: [0.2, 0.13, 0.1] }),
-    part(ball(7), '#ff9fae', { at: [-1.05, -0.2, 0.95], scale: [0.2, 0.13, 0.1] }),
+    part(ball(14), '#33294f', { at: [0, -0.5, 1.22], scale: [0.34, 0.2, 0.12] }),
+    part(ball(14), '#ff9fae', { at: [1.05, -0.2, 0.95], scale: [0.2, 0.13, 0.1] }),
+    part(ball(14), '#ff9fae', { at: [-1.05, -0.2, 0.95], scale: [0.2, 0.13, 0.1] }),
     part(new TorusGeometry(1.62, 0.12, 6, 16, Math.PI), '#ff7f96', { at: [0, 0.72, 0.05], scale: [1, 0.86, 1] }),
-    ...[1, -1].map((side) => part(ball(9), '#ff9fb5', { at: [side * 1.66, 0.62, 0.4], scale: [0.42, 0.5, 0.42] })),
+    ...[1, -1].map((side) => part(ball(14), '#ff9fb5', { at: [side * 1.66, 0.62, 0.4], scale: [0.42, 0.5, 0.42] })),
     ...[-1.7, -0.95, -0.2, 0.6, 1.35].map((x, i) =>
       part(cone(5), i % 2 === 0 ? '#e9f8ff' : '#bfe6fa', { at: [x, -1.5 - (i % 2) * 0.12, 0.35], turn: [Math.PI, 0, 0], scale: [0.2, 0.85 + (i % 2) * 0.3, 0.2] }),
     ),
@@ -427,25 +427,25 @@ export function whaleGeometry(): BufferGeometry {
   const back = '#3d66a8';
   const belly = '#e8f3ff';
   const parts = [
-    part(ball(16), body, { at: [0, 0, 0], scale: [2, 1.5, 1.7] }),
-    part(ball(14), belly, { at: [0, -0.5, 0.28], scale: [1.72, 1.08, 1.55] }),
-    part(ball(12), body, { at: [0, 0.15, -1.7], scale: [1.15, 0.95, 1.3] }),
-    part(ball(10), back, { at: [0, 0.6, -2.9], scale: [0.55, 0.5, 0.8] }),
+    part(ball(20), body, { at: [0, 0, 0], scale: [2, 1.5, 1.7] }),
+    part(ball(20), belly, { at: [0, -0.5, 0.28], scale: [1.72, 1.08, 1.55] }),
+    part(ball(20), body, { at: [0, 0.15, -1.7], scale: [1.15, 0.95, 1.3] }),
+    part(ball(20), back, { at: [0, 0.6, -2.9], scale: [0.55, 0.5, 0.8] }),
     // 배의 주름
-    ...[-0.8, -0.4, 0, 0.4, 0.8].map((x) => part(ball(6), '#c3d9f2', { at: [x, -0.86, 1.4 - Math.abs(x) * 0.28], scale: [0.05, 0.42, 0.12] })),
+    ...[-0.8, -0.4, 0, 0.4, 0.8].map((x) => part(ball(14), '#c3d9f2', { at: [x, -0.86, 1.4 - Math.abs(x) * 0.28], scale: [0.05, 0.42, 0.12] })),
     // 웃지 않는 큰 입
     part(new TorusGeometry(0.75, 0.06, 5, 14, Math.PI), '#2d3f6b', { at: [0, -0.66, 1.84], scale: [1, 0.36, 1] }),
-    part(ball(7), '#ff9fae', { at: [1.2, -0.12, 1.24], scale: [0.24, 0.15, 0.12] }),
-    part(ball(7), '#ff9fae', { at: [-1.2, -0.12, 1.24], scale: [0.24, 0.15, 0.12] }),
+    part(ball(14), '#ff9fae', { at: [1.2, -0.12, 1.24], scale: [0.24, 0.15, 0.12] }),
+    part(ball(14), '#ff9fae', { at: [-1.2, -0.12, 1.24], scale: [0.24, 0.15, 0.12] }),
     ...grumpy(1.5, 0.28, 0.26, 0.82),
     // 물줄기
     part(new CylinderGeometry(0.09, 0.14, 0.7, 7), '#dff4ff', { at: [0, 2.45, 0.35] }),
-    ...[1, -1].map((side) => part(ball(8), '#ffffff', { at: [side * 0.32, 2.85, 0.35], scale: [0.36, 0.2, 0.26] })),
+    ...[1, -1].map((side) => part(ball(14), '#ffffff', { at: [side * 0.32, 2.85, 0.35], scale: [0.36, 0.2, 0.26] })),
   ];
   for (const side of [1, -1]) {
     parts.push(
-      part(ball(9), back, { at: [side * 2.15, -0.45, 0.25], turn: [0.2, 0, side * -0.5], scale: [0.95, 0.18, 0.5] }),
-      part(ball(9), back, { at: [side * 0.62, 1.05, -3.5], turn: [0.5, side * 0.5, side * 0.4], scale: [0.8, 0.14, 0.42] }),
+      part(ball(14), back, { at: [side * 2.15, -0.45, 0.25], turn: [0.2, 0, side * -0.5], scale: [0.95, 0.18, 0.5] }),
+      part(ball(14), back, { at: [side * 0.62, 1.05, -3.5], turn: [0.5, side * 0.5, side * 0.4], scale: [0.8, 0.14, 0.42] }),
     );
   }
   // 등에 돋은 얼음
@@ -578,15 +578,15 @@ export function ashBossGeometry(): BufferGeometry {
     [0.75, 0.85, -0.2, 1],
     [-0.75, 0.8, -0.2, 0.95],
     [0, 1.15, -0.3, 0.85],
-  ] as const).map(([x, y, z, r], i) => part(ball(12), i > 4 ? '#8d7f8f' : '#6e6274', { at: [x, y, z], scale: [r, r * 0.88, r * 0.9] }));
+  ] as const).map(([x, y, z, r], i) => part(ball(20), i > 4 ? '#8d7f8f' : '#6e6274', { at: [x, y, z], scale: [r, r * 0.88, r * 0.9] }));
   parts.push(
     ...grumpy(1.24, 0.22, 0.32, 0.56),
-    part(ball(8), '#33294f', { at: [0, -0.5, 1.22], scale: [0.34, 0.2, 0.12] }),
-    part(ball(7), '#ff9f7a', { at: [1.05, -0.2, 0.95], scale: [0.2, 0.13, 0.1] }),
-    part(ball(7), '#ff9f7a', { at: [-1.05, -0.2, 0.95], scale: [0.2, 0.13, 0.1] }),
+    part(ball(14), '#33294f', { at: [0, -0.5, 1.22], scale: [0.34, 0.2, 0.12] }),
+    part(ball(14), '#ff9f7a', { at: [1.05, -0.2, 0.95], scale: [0.2, 0.13, 0.1] }),
+    part(ball(14), '#ff9f7a', { at: [-1.05, -0.2, 0.95], scale: [0.2, 0.13, 0.1] }),
     part(cone(8), '#7d5a50', { at: [0, 2.05, -0.2], scale: [0.7, 0.75, 0.7] }),
     part(new CylinderGeometry(0.28, 0.3, 0.12, 8), '#ff7a2e', { at: [0, 2.42, -0.2] }),
-    ...[-1.6, -0.6, 0.5, 1.5].map((x, i) => part(ball(6), i % 2 === 0 ? '#ff8a3d' : '#ffc14d', { at: [x, -1.15 - (i % 2) * 0.2, 0.7], scale: 0.2 })),
+    ...[-1.6, -0.6, 0.5, 1.5].map((x, i) => part(ball(14), i % 2 === 0 ? '#ff8a3d' : '#ffc14d', { at: [x, -1.15 - (i % 2) * 0.2, 0.7], scale: 0.2 })),
   );
   return merge(parts);
 }
@@ -597,8 +597,8 @@ export function turtleGeometry(): BufferGeometry {
   const shell = '#8a5a4f';
   const parts = [
     // 등딱지와 그 위의 화산
-    part(ball(16), shell, { at: [0, 0.3, -0.4], scale: [2.3, 1.3, 2] }),
-    part(ball(14), '#c98a5a', { at: [0, -0.35, -0.2], scale: [2.15, 0.55, 1.9] }),
+    part(ball(20), shell, { at: [0, 0.3, -0.4], scale: [2.3, 1.3, 2] }),
+    part(ball(20), '#c98a5a', { at: [0, -0.35, -0.2], scale: [2.15, 0.55, 1.9] }),
     ...[
       [0, 0.9, 0.9],
       [1.1, 0.5, 0.6],
@@ -608,20 +608,20 @@ export function turtleGeometry(): BufferGeometry {
     ].map(([x, y, z]) => part(new CylinderGeometry(0.45, 0.5, 0.12, 6), '#6e4340', { at: [x, y, z], turn: [0.9 - y * 0.3, 0, x * -0.35] })),
     part(cone(10), '#9c6656', { at: [0, 1.95, -0.5], scale: [1, 1.2, 1] }),
     part(new CylinderGeometry(0.45, 0.5, 0.2, 10), '#ff6a2b', { at: [0, 2.5, -0.5] }),
-    part(ball(8), '#ffd45c', { at: [0, 2.62, -0.5], scale: [0.4, 0.15, 0.4] }),
+    part(ball(14), '#ffd45c', { at: [0, 2.62, -0.5], scale: [0.4, 0.15, 0.4] }),
     part(new BoxGeometry(0.16, 1.1, 0.1), '#ff8a3d', { at: [0.35, 1.9, 0.02], turn: [0.6, 0, -0.35] }),
     // 머리
-    part(ball(12), skin, { at: [0, -0.05, 1.75], scale: [0.95, 0.8, 0.85] }),
-    part(ball(8), '#b9d9a8', { at: [0, -0.32, 2.25], scale: [0.55, 0.3, 0.3] }),
+    part(ball(20), skin, { at: [0, -0.05, 1.75], scale: [0.95, 0.8, 0.85] }),
+    part(ball(14), '#b9d9a8', { at: [0, -0.32, 2.25], scale: [0.55, 0.3, 0.3] }),
     part(new TorusGeometry(0.34, 0.05, 5, 12, Math.PI), '#33294f', { at: [0, -0.42, 2.5], turn: [0, 0, Math.PI], scale: [1, 0.5, 1] }),
-    part(ball(7), '#ff9fae', { at: [0.62, -0.18, 2.18], scale: [0.16, 0.1, 0.08] }),
-    part(ball(7), '#ff9fae', { at: [-0.62, -0.18, 2.18], scale: [0.16, 0.1, 0.08] }),
+    part(ball(14), '#ff9fae', { at: [0.62, -0.18, 2.18], scale: [0.16, 0.1, 0.08] }),
+    part(ball(14), '#ff9fae', { at: [-0.62, -0.18, 2.18], scale: [0.16, 0.1, 0.08] }),
     ...grumpy(2.42, 0.2, 0.17, 0.36),
   ];
   for (const side of [1, -1]) {
     parts.push(
-      part(ball(9), skin, { at: [side * 2.1, -0.5, 0.9], turn: [0.3, 0, side * -0.5], scale: [0.85, 0.28, 0.5] }),
-      part(ball(9), skin, { at: [side * 1.8, -0.6, -1.6], turn: [-0.3, 0, side * -0.4], scale: [0.6, 0.24, 0.42] }),
+      part(ball(14), skin, { at: [side * 2.1, -0.5, 0.9], turn: [0.3, 0, side * -0.5], scale: [0.85, 0.28, 0.5] }),
+      part(ball(14), skin, { at: [side * 1.8, -0.6, -1.6], turn: [-0.3, 0, side * -0.4], scale: [0.6, 0.24, 0.42] }),
     );
   }
   return merge(parts);
@@ -629,10 +629,10 @@ export function turtleGeometry(): BufferGeometry {
 
 export function puffGeometry(): BufferGeometry {
   return merge([
-    part(ball(8), '#ffffff', { scale: [1.5, 0.62, 1] }),
-    part(ball(8), '#ffffff', { at: [1.05, -0.08, 0.1], scale: [0.95, 0.48, 0.8] }),
-    part(ball(8), '#ffffff', { at: [-1.1, -0.05, 0], scale: [1, 0.5, 0.85] }),
-    part(ball(8), '#ffffff', { at: [0.25, 0.4, -0.1], scale: [0.8, 0.5, 0.7] }),
+    part(ball(12), '#ffffff', { scale: [1.5, 0.62, 1] }),
+    part(ball(12), '#ffffff', { at: [1.05, -0.08, 0.1], scale: [0.95, 0.48, 0.8] }),
+    part(ball(12), '#ffffff', { at: [-1.1, -0.05, 0], scale: [1, 0.5, 0.85] }),
+    part(ball(12), '#ffffff', { at: [0.25, 0.4, -0.1], scale: [0.8, 0.5, 0.7] }),
   ]);
 }
 
