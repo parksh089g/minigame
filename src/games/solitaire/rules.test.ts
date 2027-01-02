@@ -15,6 +15,7 @@ import {
   nextFoundationMove,
   POINTS,
   SOLITAIRE_GAME_ID,
+  SUITS,
   timeBonus,
   undoPenalty,
   type Board,
@@ -97,6 +98,40 @@ describe('더미', () => {
     board = drawStock(drawStock(drawStock(board) as Board) as Board) as Board;
     expect(board.recycles).toBe(2);
     expect(board.score).toBe(POINTS.recycle);
+  });
+
+  it('세 장씩 판은 세 장(남은 만큼)을 넘기고, 네 번째 뒤집기부터 점수가 깎이며, 이기면 판 보너스가 크다', () => {
+    let board: Board = { ...empty(), drawCount: 3 };
+    board.stock = [1, 2, 3, 4].map((rank) => card(0, rank, false));
+    board = drawStock(board) as Board;
+    expect(board.waste.map((item) => item.rank)).toEqual([4, 3, 2]);
+    expect(board.waste.every((item) => item.up)).toBe(true);
+    board = drawStock(board) as Board;
+    expect(board.waste.map((item) => item.rank)).toEqual([4, 3, 2, 1]);
+    expect(board.stock).toEqual([]);
+    for (let pass = 1; pass <= 4; pass += 1) {
+      board = drawStock(board) as Board; // 다시 뒤집기
+      expect(board.recycles).toBe(pass);
+      expect(board.score).toBe(pass <= 3 ? 0 : POINTS.recycle);
+      board = drawStock(drawStock(board) as Board) as Board;
+    }
+    expect(board.drawCount).toBe(3);
+    const won: Board = { ...empty(), drawCount: 3 };
+    won.foundations = SUITS.map((suit) => Array.from({ length: 13 }, (_, i) => card(suit, i + 1)));
+    expect(finalScore(won, 900)).toBe(POINTS.winThree);
+  });
+
+  it('세 장씩 판도 언제나 풀리는 판을 고른다', () => {
+    let seed = 7;
+    const random = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let i = 0; i < 3; i += 1) {
+      const board = freshDeal(random, 3);
+      expect(board.drawCount).toBe(3);
+      expect(solve(board, 4000)).toBe('solved');
+    }
   });
 
   it('더미와 버림 칸이 다 비었으면 넘길 수 없다', () => {

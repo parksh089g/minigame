@@ -101,3 +101,15 @@ it('솔리테어: 오늘의 판은 날마다 같은 판이고, 오늘의 랭킹 
   await startScene(page, SOLITAIRE_SCENE, { mode: 'rank' });
   await expect.poll(() => hiddenTexts(page, SOLITAIRE_SCENE), WAIT).toEqual([]);
 });
+
+it('솔리테어 세 장씩 넘기기: 시작 화면에서 고르면 더미가 세 장씩 넘어간다', async ({ page }) => {
+  await openApp(page);
+  await startScene(page, SOLITAIRE_SCENE);
+  await tapText(page, SOLITAIRE_SCENE, '세 장씩 넘기기');
+  await expect.poll(async () => (await boardOf(page))?.stock.length, WAIT).toBe(24);
+  expect(((await boardOf(page)) as BoardData & { drawCount?: number }).drawCount).toBe(3);
+  expect(await hiddenTexts(page, SOLITAIRE_SCENE), '세 장씩 판').toEqual([]);
+  await tapAt(page, colLeft(0) + CARD.w / 2, 40 + CARD.h / 2);
+  await expect.poll(async () => (await boardOf(page))?.waste.length, WAIT).toBe(3);
+  expect((await boardOf(page))?.stock.length).toBe(21);
+});

@@ -177,11 +177,11 @@ export const STAFF = {
   chick: { name: '병아리', look: 'runner-chick', specialty: 'test', trait: { key: 'income', amount: 0.1 }, skill: 'peppy' },
   dog: { name: '강아지', look: 'runner-dog', specialty: 'plan', trait: { key: 'bonus', amount: 0.1 }, skill: 'aura' },
   ghost: { name: '꼬마 유령', look: 'runner-ghost', specialty: 'code', trait: { key: 'income', amount: 0.1 }, skill: 'lucky' },
-  cat: { name: '고양이', look: null, texture: 'card-cat', specialty: 'art', trait: { key: 'workSpeed', amount: 0.1 }, skill: 'focus' },
-  bear: { name: '곰', look: null, texture: 'sc-staff-bear', specialty: 'test', trait: { key: 'income', amount: 0.1 }, skill: 'fixer' },
-  rabbit: { name: '토끼', look: null, texture: 'sc-staff-rabbit', specialty: 'plan', trait: { key: 'workSpeed', amount: 0.1 }, skill: 'dash' },
+  cat: { name: '고양이', look: 'runner-cat', specialty: 'art', trait: { key: 'workSpeed', amount: 0.1 }, skill: 'focus' },
+  bear: { name: '곰', look: 'runner-bear', specialty: 'test', trait: { key: 'income', amount: 0.1 }, skill: 'fixer' },
+  rabbit: { name: '토끼', look: 'runner-rabbit', specialty: 'plan', trait: { key: 'workSpeed', amount: 0.1 }, skill: 'dash' },
   frog: { name: '개구리', look: null, texture: 'sc-staff-frog', specialty: 'art', trait: { key: 'bonus', amount: 0.1 }, skill: 'handy' },
-  penguin: { name: '펭귄', look: null, texture: 'sc-staff-penguin', specialty: 'code', trait: { key: 'workSpeed', amount: 0.1 }, skill: 'team' },
+  penguin: { name: '펭귄', look: 'runner-penguin', specialty: 'code', trait: { key: 'workSpeed', amount: 0.1 }, skill: 'team' },
   fox: { name: '여우', look: null, texture: 'sc-staff-fox', specialty: 'test', trait: { key: 'bonus', amount: 0.1 }, skill: 'trader' },
 } as const satisfies Record<string, StaffDef>;
 

@@ -35,9 +35,11 @@ import {
   type RelicId,
   type TreasureId,
   type UpgradeId,
+  TOWER_GAME_ID,
 } from './data';
 import { addPotion, isPotionId, POTION_SLOTS, POTIONS, potionsOf, rollPotionDrop, shopPotions, type PotionId } from './potions';
 import { cardName } from './text';
+import { seededRandom } from '../../core/stages';
 import { applyDifficultyBattle, applyDifficultyStart, clampDifficulty, DIFFICULTY_SHARDS, difficultyOf, difficultyPrice, hpAfterBoss } from './difficulty';
 
 // ───────── 판 ─────────
@@ -123,6 +125,8 @@ export interface RunState {
   result: null | 'win' | 'lose';
   /** 난이도(0이 보통). 난이도가 생기기 전에 저장한 판에는 없다. */
   difficulty?: number;
+  /** 오늘의 탑이면 그 날(한국 시각으로 센 날, online/protocol.ts의 rankDayOf). 여느 판이면 없다. */
+  daily?: number;
 }
 
 export interface Met {
@@ -210,6 +214,27 @@ export function createRun(options: RunOptions): RunState {
   if (levelOf(levels, 'relic') > 0) gainTreasure(run, pick(run.rng, COMMON_TREASURES));
   run.choices = choicesFor(run, 1);
   return run;
+}
+
+/**
+ * 오늘의 탑: 날마다 누구에게나 같은 탑(같은 씨앗)을, 영구 강화와 유물 없이 보통 난이도로 오른다.
+ * 씨앗이 같아서 첫 갈림길과 싸움, 보상이 같고, 고른 길과 카드에 따라 그 뒤가 갈린다.
+ */
+export function createDailyRun(day: number): RunState {
+  const seed = Math.floor(seededRandom(`${TOWER_GAME_ID}:daily:${day}`)() * 0x7fffffff);
+  const run = createRun({ seed, levels: {}, relics: {}, difficulty: 0 });
+  run.daily = day;
+  return run;
+}
+
+/** 오늘의 탑에서 물리친 적마다, 꼭대기에 올랐을 때 남은 체력마다 더하는 점수. 같은 층에서 끝난 사람끼리도 순위가 갈린다. */
+export const DAILY_KILL_SCORE = 2;
+export const DAILY_HP_SCORE = 5;
+
+/** 오늘의 탑의 점수: 마친 층마다 100점, 물리친 적마다 2점, 꼭대기에 오르면 500점과 남은 체력마다 5점 */
+export function dailyScore(run: RunState): number {
+  const top = run.result === 'win' ? TOP_SCORE + Math.max(0, run.hp) * DAILY_HP_SCORE : 0;
+  return floorsCleared(run) * 100 + run.stats.kills * DAILY_KILL_SCORE + top;
 }
 
 /** 판에서 마친 층 수. 갈림길이나 그 층의 일을 마친 뒤면 지금 층까지, 일을 하는 중이면 그 앞 층까지다. */
@@ -820,6 +845,8 @@ export function normalizeMeta(raw: unknown): TowerMeta {
   // 도감을 만들기 전에 저장한 판은 만난 것이 비어 있는 채로 이어 한다.
   if (run && (!run.relics || typeof run.relics !== 'object')) run.relics = {};
   if (run && !(run.met && Array.isArray(run.met.cards) && Array.isArray(run.met.foes))) run.met = { cards: [], foes: [] };
+  // 오늘의 탑의 날이 망가져 있으면 여느 판으로 잇는다.
+  if (run && run.daily !== undefined && !(typeof run.daily === 'number' && Number.isInteger(run.daily) && run.daily > 0)) delete run.daily;
   const rawCodex = value.codex && typeof value.codex === 'object' ? (value.codex as Record<string, unknown>) : {};
   return {
     version: META_VERSION,

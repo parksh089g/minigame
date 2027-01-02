@@ -6,6 +6,7 @@ import { initStage } from './core/stage-watch';
 import { HiDpiPlugin, pickRenderScale, renderScale, setRenderScale } from './core/hidpi';
 import { initInstall } from './core/install-guide';
 import { initMotionGuard } from './core/motion-guard';
+import { initNotifier } from './core/notify';
 import { initPwa, isStandalone } from './core/pwa';
 import { initAudioUnlock } from './core/sfx';
 import { store } from './core/store';
@@ -165,6 +166,8 @@ async function boot(): Promise<void> {
   initAudioUnlock();
   initMotionGuard();
   initPwa();
+  // 설정에서 알림을 켠 사람에게만, 앱이 뒤로 가 있는 동안 등대마을의 일을 알린다.
+  initNotifier();
   initAppShell(game, parent);
   // 안내 문구와 입력 창의 크기를 캔버스에 맞춘다.
   initStage(game);

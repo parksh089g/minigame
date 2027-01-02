@@ -4,6 +4,7 @@ import { exportBundleText, importBundleText, resetParts } from '../core/bundle';
 import { promptText, showCode } from '../core/dialog';
 import { dateStamp, downloadText, pickTextFile } from '../core/files';
 import { canVibrate, vibrate } from '../core/haptics';
+import { notifyState, setNotify, type NotifyState } from '../core/notify';
 import { showInstallGuide } from '../core/install-guide';
 import { getOfflineStatus, isStandalone, onOfflineStatus, type OfflineStatus } from '../core/pwa';
 import { sfx } from '../core/sfx';
@@ -23,12 +24,21 @@ const RESET_CONFIRM_MS = 3000;
  * 구역마다의 세로 자리. 화면이 가장 짧을 때(400)에도 맨 아래 줄까지 들어가게 맞춘 값이다.
  * notice는 방금 한 일의 결과를 알리는 두 줄짜리 자리다.
  */
-const TOP = { sound: 44, data: 124, transfer: 214, notice: 266, info: 298 } as const;
+const TOP = { sound: 44, data: 154, transfer: 214, notice: 266, info: 298 } as const;
 const TRANSFER_MINUTES = Math.round(TRANSFER_TTL_MS / 60000);
 
 /** 색 구분 도우미를 켰을 때 무엇이 달라지는지 알려 주는 안내 */
 const ASSIST_ON = '색깔 물 나누기와 길 잇기에서\n색마다 무늬를 또렷하게 보여 줘요.';
 const ASSIST_OFF = '색 구분 도우미를 껐어요.';
+
+/** 알림을 켜고 끌 때 보여 주는 안내 */
+const NOTIFY_TEXT: Record<NotifyState, string> = {
+  on: '앱을 열어 둔 채 다른 일을 할 때\n등대마을의 공사 끝과 안개 밤을 알려요.',
+  off: '알림을 껐어요.',
+  denied: '알림이 막혀 있어요.\n브라우저 설정에서 허락해 주세요.',
+  unsupported: '이 브라우저는 알림을 띄울 수 없어요.\n아이폰은 홈 화면에 설치하면 돼요.',
+};
+const NOTIFY_LABEL: Record<NotifyState, string> = { on: '켜짐', off: '꺼짐', denied: '막힘', unsupported: '안 됨' };
 
 /** 기록을 초기화한 뒤에 보여 주는 안내 */
 const RESET_DONE = '기록, 코인, 꾸미기, 업적과\n등불지기, 새싹 컴퍼니, 텃밭까지 모두 지웠어요.';
@@ -154,6 +164,8 @@ export class SettingsScene extends Phaser.Scene {
       rightHalf,
     );
 
+    this.addNotifyRow(TOP.sound + 76);
+
     this.addSection(TOP.data, '저장 데이터');
     this.addDataButtons(TOP.data + 16);
 
@@ -228,21 +240,54 @@ export class SettingsScene extends Phaser.Scene {
     refresh();
   }
 
+  /**
+   * 원하는 사람만 켜는 알림(core/notify.ts). 켤 때 브라우저가 허락을 묻고, 막혔거나 안 되는 기기면 까닭을 아래에 알린다.
+   */
+  private addNotifyRow(y: number): void {
+    addText(this, LEFT, y + 6, '알림');
+    addText(this, LEFT + 34, y + 8, '공사 끝, 안개 밤', { size: FONT_SIZE.small, color: THEME_CSS.sub });
+    const width = 64;
+    let busy = false;
+    const button = new PixelButton(this, {
+      x: RIGHT - width,
+      y,
+      width,
+      height: 26,
+      label: '',
+      onTap: () => {
+        if (busy) return;
+        busy = true;
+        sfx.click();
+        void setNotify(notifyState() !== 'on').then((state) => {
+          busy = false;
+          if (!this.scene.isActive()) return;
+          refresh(state);
+          this.showNotice(NOTIFY_TEXT[state], state === 'on' || state === 'off');
+        });
+      },
+    });
+    const refresh = (state: NotifyState): void => {
+      button.setLabel(NOTIFY_LABEL[state]).setStyle(state === 'on' ? 'green' : 'neutral');
+    };
+    refresh(notifyState());
+  }
+
   private addDataButtons(y: number): void {
-    const half = (CONTENT_WIDTH - 8) / 2;
+    // 내보내기, 가져오기, 기록 초기화를 한 줄에 셋 나란히 둔다.
+    const third = (CONTENT_WIDTH - 12) / 3;
     new PixelButton(this, {
       x: LEFT,
       y,
-      width: half,
+      width: third,
       height: 28,
       label: '내보내기',
       style: 'green',
       onTap: () => void this.exportSave(),
     });
     new PixelButton(this, {
-      x: LEFT + half + 8,
+      x: LEFT + third + 6,
       y,
-      width: half,
+      width: third,
       height: 28,
       label: '가져오기',
       style: 'green',
@@ -250,9 +295,9 @@ export class SettingsScene extends Phaser.Scene {
     });
 
     const resetButton = new PixelButton(this, {
-      x: LEFT,
-      y: y + 36,
-      width: CONTENT_WIDTH,
+      x: LEFT + (third + 6) * 2,
+      y,
+      width: third,
       height: 28,
       label: '기록 초기화',
       style: 'red',
@@ -264,7 +309,7 @@ export class SettingsScene extends Phaser.Scene {
         }
         // 실수로 지우지 않도록 두 번 눌러야 초기화된다. 무엇이 지워지는지도 미리 알린다.
         this.resetArmedUntil = this.time.now + RESET_CONFIRM_MS;
-        resetButton.setLabel('한 번 더 누르면 지워져요').setStyle('yellow');
+        resetButton.setLabel('한 번 더!').setStyle('yellow');
         const before = { text: this.noticeText.text, size: this.noticeText.style.fontSize, color: this.noticeText.style.color };
         this.showNotice(RESET_WARNING, false);
         this.time.delayedCall(RESET_CONFIRM_MS, () => {
