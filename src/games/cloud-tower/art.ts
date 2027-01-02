@@ -1,9 +1,10 @@
 /**
  * 구름 탑 모험 전용 그림. 공용 art/ 폴더를 건드리지 않도록 이 게임 안에서 만든다.
- * 등불지기처럼 픽셀 그림(sprites.ts의 문자열)을 어두운 바탕에 놓는다. 크기는 모두 논리 픽셀이다.
- * 기기의 화면 밀도에 맞춰 한 칸을 정수 개의 실제 픽셀로 칠해서, 확대해도 칸이 번지지 않는다.
+ * 토끼와 적, 아이콘은 입체 모형을 구운 모음(baked.ts)에서 화면에 놓을 크기로 옮겨 텍스처로 쓴다.
+ * 모음을 받지 못했을 때만 예전 픽셀 그림(sprites.ts)으로 그린다. 크기는 모두 논리 픽셀이다.
  */
 import Phaser from 'phaser';
+import { addBaked, addParts, hasSheets } from './baked';
 import { COLOR, PALETTE } from '../../config';
 import { addHiResCanvas, renderScale } from '../../core/hidpi';
 import type { CardType, EnemyLook, NodeKind, RelicId, StatusId, TreasureId, UpgradeId } from './data';
@@ -98,7 +99,8 @@ export const TEX = {
   spark: 'ct-spark',
 } as const;
 
-// ───────── 등록 ─────────
+// ───────── 예전 픽셀 그림(모음을 받지 못했을 때) ─────────
+
 
 /** 테두리를 붙인 그림을 논리 크기 width × height로 등록한다. */
 function addRows(scene: Phaser.Scene, key: string, rows: Rows, width: number, height: number): void {
@@ -150,7 +152,35 @@ const ITEM_SIZE: Readonly<Record<keyof typeof ITEM_ROWS, number>> = {
   spark: 10,
 };
 
+/** 텍스처마다 더 곱게 그리는 배수: 싸움에서 적은 1.7배까지, 상자의 보물은 3배, 쉼터 그림은 2.4배로 키워 보인다. */
+const OVER = { foe: 2, hero: 1.5, status: 1.5, node: 2.6, treasure: 3, upgrade: 1.5, type: 1.5, potion: 1.5, item: 1.6 } as const;
+
 export function registerTowerTextures(scene: Phaser.Scene): void {
+  if (registerBaked(scene)) return;
+  registerPixels(scene);
+}
+
+/** 구운 그림으로 모두 만든다. 모음이 하나라도 없으면 false */
+function registerBaked(scene: Phaser.Scene): boolean {
+  if (!hasSheets(scene)) return false;
+  addBaked(scene, TEX.bunny, 'foe-bunny', 48, 48, OVER.hero);
+  for (const look of Object.keys(FOES)) addBaked(scene, enemyTexture(look as EnemyLook), `foe-${look}`, SIZE.foe, SIZE.foe, OVER.foe);
+  for (const id of Object.keys(STATUS_ROWS)) addBaked(scene, statusTexture(id as StatusId), `st-${id}`, SIZE.status, SIZE.status, OVER.status);
+  for (const kind of Object.keys(NODE_ROWS)) addBaked(scene, nodeTexture(kind as NodeKind), `node-${kind}`, SIZE.node, SIZE.node, OVER.node);
+  for (const id of Object.keys(TREASURE_ROWS)) addBaked(scene, treasureTexture(id as TreasureId), `tr-${id}`, SIZE.treasure, SIZE.treasure, OVER.treasure);
+  for (const id of Object.keys(UPGRADE_ROWS)) addBaked(scene, upgradeTexture(id as UpgradeId), `up-${id}`, SIZE.upgrade, SIZE.upgrade, OVER.upgrade);
+  for (const id of Object.keys(POTION_ROWS)) addBaked(scene, potionTexture(id as PotionId), `po-${id}`, SIZE.potion, SIZE.potion, OVER.potion);
+  for (const id of Object.keys(RELIC_ROWS)) addBaked(scene, relicTexture(id as RelicId), `re-${id}`, SIZE.upgrade, SIZE.upgrade, OVER.upgrade);
+  for (const type of Object.keys(CARD_TYPE_ROWS)) addBaked(scene, cardTypeTexture(type as CardType), `ty-${type}`, SIZE.type, SIZE.type, OVER.type);
+  for (const name of Object.keys(ITEM_ROWS)) {
+    const size = ITEM_SIZE[name as keyof typeof ITEM_ROWS];
+    addBaked(scene, TEX[name as keyof typeof ITEM_ROWS], `it-${name}`, size, size, OVER.item);
+  }
+  addParts(scene);
+  return true;
+}
+
+function registerPixels(scene: Phaser.Scene): void {
   const hero = withOutline(HERO);
   addRows(scene, TEX.bunny, hero, (hero[0].length * 8) / 3, (hero.length * 8) / 3);
   for (const [look, rows] of Object.entries(FOES)) {

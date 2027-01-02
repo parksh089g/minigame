@@ -6,6 +6,7 @@ import { GAME_WIDTH } from '../../config';
 import { clampPage, layoutPages, pageSlice } from '../../core/paging';
 import { addTapZone, addText, drawPanel, Pager, PAGER_HEIGHT, type PanelColors } from '../../core/ui';
 import { CARD_COLOR, cardTypeTexture, PX, PX_CSS, TEX } from './art';
+import { SKY_SIZE, SKY_TOP, skyTexture } from './baked';
 import { CARDS, RARITY_NAME, type CardId } from './data';
 import type { RunState } from './run';
 import { actOf } from './run';
@@ -43,15 +44,27 @@ export function pxPanel(
   return graphics;
 }
 
-/** 구역마다의 밤하늘: 위는 짙은 색, 아래로 갈수록 검게. 작은 별을 몇 개 띄운다. */
+/** 구역마다의 밤하늘: 구운 그림을 받지 못했을 때 쓰는 빛깔. 위는 짙은 색, 아래로 갈수록 검게. */
 const SKY: readonly (readonly [number, number])[] = [
   [0x29366f, 0x1a1c2c],
   [0x5d275d, 0x1a1c2c],
   [0x257179, 0x1a1c2c],
 ];
 
+/**
+ * 구역마다의 하늘: 별이 뜬 밤하늘 아래 구름바다가 깔리고 먼 섬이 떠 있다(구운 그림).
+ * 그림은 화면 아래에 붙이고, 화면이 그림보다 길면 위를 하늘의 맨 위 빛깔로 채운다.
+ */
 export function drawSky(scene: Phaser.Scene, act: number): void {
   const { height } = scene.scale;
+  const key = skyTexture(scene, act);
+  if (key) {
+    const scale = GAME_WIDTH / SKY_SIZE.width;
+    const tall = SKY_SIZE.height * scale;
+    if (height > tall) scene.add.rectangle(0, 0, GAME_WIDTH, height - tall + 1, SKY_TOP[act] ?? SKY_TOP[0]).setOrigin(0).setDepth(DEPTH.back);
+    scene.add.image(0, height, key).setOrigin(0, 1).setDisplaySize(GAME_WIDTH, tall).setDepth(DEPTH.back);
+    return;
+  }
   const g = scene.add.graphics().setDepth(DEPTH.back);
   const [top, bottom] = SKY[act] ?? SKY[0];
   // 띠를 몇 줄로 나눠 칠해서 픽셀 느낌의 계단 그러데이션을 만든다.
@@ -62,23 +75,6 @@ export function drawSky(scene: Phaser.Scene, act: number): void {
     const mixed = Phaser.Display.Color.Interpolate.ColorWithColor(from, to, bands - 1, i);
     g.fillStyle(Phaser.Display.Color.GetColor(mixed.r, mixed.g, mixed.b), 1);
     g.fillRect(0, Math.floor((height * i) / bands), GAME_WIDTH, Math.ceil(height / bands) + 1);
-  }
-  // 별: 자리를 고정해서 화면이 바뀌어도 그대로 있다.
-  const stars: readonly (readonly [number, number, number])[] = [
-    [18, 46, 0xf4f4f4],
-    [64, 80, 0x94b0c2],
-    [210, 60, 0xffcd75],
-    [150, 104, 0x94b0c2],
-    [226, 150, 0xf4f4f4],
-    [12, 190, 0x94b0c2],
-    [100, 40, 0x73eff7],
-    [180, 220, 0x94b0c2],
-    [40, 300, 0xf4f4f4],
-    [222, 340, 0x94b0c2],
-  ];
-  for (const [x, y, color] of stars) {
-    g.fillStyle(color, 0.8);
-    g.fillRect(x, y, 2, 2);
   }
 }
 
