@@ -294,6 +294,7 @@ src/
     solitaire/         솔리테어 (rules.ts에 판 나누기와 놓는 규칙, 점수, 눌렀을 때 옮길 곳 고르기, 막힌 판 알아보기. solver.ts에 판이 끝까지 풀리는지 찾아보는 풀이기와 풀리는 판 고르기, daily.ts에 오늘의 판, art.ts에 픽셀 카드 그림, rank-page.ts에 오늘의 랭킹 쪽)
     duel/              둘이서 대결 (rules.ts에 세 종목과 경기 흐름, 동시에 누른 터치 가리기)
     lantern-keeper/    등불지기 (아래 "등불지기 구조" 참고)
+    cloud-tower/       구름 탑 모험 (data.ts의 표에 카드·적·보물, battle.ts가 싸움, run.ts가 판의 흐름, screens.ts·tower-map.ts·battle-view.ts가 화면, art.ts가 텍스처이고 구워 둔 모음은 art/와 baked.ts(굽는 법은 scripts/cloud-tower-art/bake.py). 모음을 받지 못하면 sprites.ts의 예전 픽셀 그림으로 그림)
     sprout-company/    새싹 컴퍼니 (data.ts의 표에 직원·기술·단짝·장비·사무실·프로젝트·부서·본사의 힘·꾸미기를 한 줄씩 더하면 내용이 늘어남. rules.ts가 계산, store.ts가 저장, goals.ts가 오늘의 목표, link.ts가 미니게임의 기록을 별로 바꾸는 일, guide.ts가 처음 하는 사람의 길잡이, tips.ts가 처음 안내, music.ts와 sound.ts가 소리, bot.ts는 진행 속도를 재는 자동 플레이(부지런히 하면 오 분쯤에 작은 사무실, 삼십 분쯤에 한 층 사무실, 한 시간 반쯤에 두 층 사무실, 네다섯 시간쯤에 사옥에 닿고 여섯 시간쯤에 첫 자회사를 세우도록 맞춤))
     fog-harbor/        안개섬 등대마을 (data.ts의 표가 건물·날씨·의뢰의 수, rules.ts가 계산, store.ts가 저장, panels.ts가 겹쳐 뜨는 창, guide.ts와 guide-view.ts가 초반 길잡이, art.ts가 그림이고 구워 둔 모음은 art/와 sheet.ts(굽는 법은 scripts/fog-harbor-art/bake.py). 탐험은 hero-data.ts가 영웅·짐승·지도의 표, heroes.ts가 성장과 편성, battle.ts가 우연 없는 전투, voyage.ts가 지도와 보상, night.ts가 짙은 안개 밤, research.ts가 작업대의 연구, goal.ts가 할 일 줄, market.ts가 교환소와 꾸미기, voyage-view.ts와 battle-view.ts가 화면, voyage-art.ts가 그림. bot.ts는 진행 속도를 재는 자동 플레이(첫날 한 시간이면 등대 5레벨, 하루 네 번 들르면 사흘 안팎에 10레벨, 두 주 안에 15레벨, 다섯 주 안팎에 20레벨, 우두머리는 이틀, 네댓새, 두세 주, 다섯 주 안팎이 되도록 맞춤))
 scripts/gen-icons.mjs  앱 아이콘을 코드로 생성

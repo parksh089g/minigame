@@ -27,11 +27,15 @@ import {
   type Fighter,
   type Who,
 } from './battle';
+import { hasPart, PART } from './baked';
 import { DEPTH, drawTopBar, MARGIN, TOP_BAR, WIDTH, pxPanel } from './bits';
 import { CARDS, ENEMIES, STATUS_ORDER, STATUSES, TREASURES, type Act } from './data';
 import { POTION_SLOTS, POTIONS, potionsOf } from './potions';
-import { runEndTurn, runPlayCard, runUsePotion, type RunState } from './run';
+import { actOf, runEndTurn, runPlayCard, runUsePotion, type RunState } from './run';
 import { cardName, cardText, moveText, POTION_TEXT, potionText, type CardTextContext } from './text';
+
+/** 구름 발판 그림에서 윗면(적이 서는 곳)이 위 가장자리에서 얼마나 내려와 있는지 */
+const GROUND_SURFACE = 30;
 
 /** 손패 카드 한 장의 크기 */
 export const HAND_CARD = { width: 44, height: 74, lift: 12 } as const;
@@ -176,6 +180,10 @@ export class BattleView {
     this.foeSprites = [];
     this.foeCenters = [];
     const room = foeGround - foeTop - 26;
+    // 적이 선 구름 발판. 구운 그림의 윗면(위에서 32)이 발 디딜 곳이고, 적의 그림자도 그림에 들어 있다.
+    const ground = PART.ground(actOf(this.run.floor));
+    const baked = hasPart(this.scene, ground);
+    if (baked) this.scene.add.image(GAME_WIDTH / 2, foeGround - GROUND_SURFACE, ground).setOrigin(0.5, 0);
     battle.foes.forEach((foe, index) => {
       const def = ENEMIES[foe.id];
       const cx = MARGIN + slot * (index + 0.5);
@@ -194,9 +202,11 @@ export class BattleView {
         ring.lineStyle(2, PX.yellow, 0.9);
         ring.strokeEllipse(cx, foeGround - 2, size * 0.9, 10);
       }
-      const shadow = this.scene.add.graphics();
-      shadow.fillStyle(PX.ink, 0.6);
-      shadow.fillEllipse(cx, foeGround, size * 0.8, 7);
+      if (!baked) {
+        const shadow = this.scene.add.graphics();
+        shadow.fillStyle(PX.ink, 0.6);
+        shadow.fillEllipse(cx, foeGround, size * 0.8, 7);
+      }
       const sprite = this.scene.add.image(cx, cy, enemyTexture(def.look)).setScale(scale);
       this.foeSprites.push(sprite);
       // 다음 행동
@@ -293,9 +303,13 @@ export class BattleView {
   private drawMe(battle: Battle): void {
     const { meTop } = this.layout;
     const me = battle.me;
-    const g = this.scene.add.graphics();
-    g.fillStyle(PX.ink, 0.6);
-    g.fillEllipse(MARGIN + 22, meTop + 47, 34, 6);
+    if (hasPart(this.scene, PART.pad)) {
+      this.scene.add.image(MARGIN + 22, meTop + 46, PART.pad).setScale(0.75);
+    } else {
+      const g = this.scene.add.graphics();
+      g.fillStyle(PX.ink, 0.6);
+      g.fillEllipse(MARGIN + 22, meTop + 47, 34, 6);
+    }
     this.meSprite = this.scene.add.image(MARGIN + 22, meTop + 24, TEX.bunny).setScale(0.9);
     this.drawHpBar(MARGIN + 52, meTop + 10, 100, me, LOOK.hpMe);
     this.drawStatuses(me, MARGIN + 50, meTop + 32, 110, 'left');

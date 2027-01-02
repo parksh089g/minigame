@@ -33,6 +33,7 @@ import {
 import { buildMap } from './tower-map';
 import { buildCodex, type CodexTab } from './codex-view';
 import { towerStore } from './store';
+import { queueTowerArt } from './baked';
 
 /** 판 안에서 덱을 고르는 화면처럼, 판의 화면 위에 잠깐 여는 것 */
 export type Overlay = 'deck' | 'upgrade' | 'remove' | 'event';
@@ -70,6 +71,11 @@ export class CloudTowerScene extends MiniGameScene {
 
   constructor() {
     super(TOWER_SCENE);
+  }
+
+  /** 구운 그림 모음을 받는다. 처음 한 번만 받고, 다시 시작할 때는 있는 것을 쓴다. */
+  preload(): void {
+    queueTowerArt(this);
   }
 
   create(data: TowerStart = {}): void {
