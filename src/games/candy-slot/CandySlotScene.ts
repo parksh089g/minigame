@@ -14,20 +14,24 @@ import {
   CHARM_BOX,
   charmChipTexture,
   charmTexture,
-  drawBulbs,
-  drawFelt,
+  bulbLit,
+  bulbSpots,
+  bulbTexture,
   drawHoldFrame,
   drawLock,
-  drawMachine,
   emptySlotTexture,
+  feltTexture,
   LOOK,
   MINI_BOX,
+  machineTexture,
   miniSymbolTexture,
+  reelShadeTexture,
   SYMBOL_BOX,
   symbolColor,
   symbolTexture,
 } from './art';
 import { wholePercents } from './percent';
+import { preloadArt } from './sheet';
 import {
   addDailyRun,
   DAILY_LABEL,
@@ -259,6 +263,8 @@ const DEPTH = {
   /** 맞은 줄을 긋는 선. 그림 밑에 깔려서, 선이 지나가도 무슨 그림인지 그대로 보인다. */
   line: 2.5,
   cell: 3,
+  /** 릴이 둥글게 말려 보이게 그림 위에 덮는 그늘 */
+  reelShade: 3.2,
   /** 잠근 열을 두르는 금테와 자물쇠. 그림 위에 놓인다. */
   hold: 3.5,
   panel: 8,
@@ -502,7 +508,7 @@ export class CandySlotScene extends MiniGameScene {
   private holdTold = false;
   /** 결과가 저절로 다 보여서 다음 스핀을 받기 시작한 때(씬의 시계) */
   private idleAt = 0;
-  private bulbs!: Graphics;
+  private bulbs: Image[] = [];
   private bulbPhase = 0;
   /** 전구가 돌아가며 켜지는 중인지(크게 맞았을 때) */
   private bulbChase = false;
@@ -561,6 +567,11 @@ export class CandySlotScene extends MiniGameScene {
 
   constructor() {
     super(SCENE.candySlot);
+  }
+
+  /** 미리 구운 그림(scripts/candy-slot-art)을 받아 둔다. 한 번 받으면 다시 받지 않는다. */
+  preload(): void {
+    preloadArt(this);
   }
 
   create(): void {
@@ -689,15 +700,18 @@ export class CandySlotScene extends MiniGameScene {
     const { width, height } = this.scale;
     const { machine } = this.layout;
     const focus = { x: machine.x + machine.width / 2, y: machine.y + machine.height / 2 };
-    drawFelt(this.add.graphics(), width, height, focus, machine.width * 0.78);
+    this.add.image(0, 0, feltTexture(this, width, height, focus, machine.width * 0.78)).setOrigin(0, 0);
   }
 
   private addMachine(): void {
     const { machine, cell } = this.layout;
-    const body = this.add.graphics().setDepth(DEPTH.machine);
-    drawMachine(body, machine.x, machine.y, cell, MACHINE_FRAME);
+    this.add.image(machine.x, machine.y, machineTexture(this, cell, MACHINE_FRAME)).setOrigin(0, 0).setDepth(DEPTH.machine);
+    // 릴이 둥글게 말려 보이게 그림 위에 그늘을 덮는다.
+    this.add.image(machine.x + MACHINE_FRAME, machine.y + MACHINE_FRAME, reelShadeTexture(this, cell)).setOrigin(0, 0).setDepth(DEPTH.reelShade);
     // 몸통의 전구는 하나 걸러 하나씩 번갈아 깜빡인다. 움직임을 줄인 기기에서는 깜빡이지 않는다.
-    this.bulbs = this.add.graphics().setDepth(DEPTH.machine);
+    this.bulbs = bulbSpots(machine.x, machine.y, cell, MACHINE_FRAME).map((spot) =>
+      this.add.image(spot.x, spot.y, bulbTexture(this, true)).setDepth(DEPTH.machine),
+    );
     this.blinkBulbs();
     this.paceBulbs(BULB_MS);
     this.glow = this.add.graphics().setDepth(DEPTH.glow);
@@ -1391,9 +1405,7 @@ export class CandySlotScene extends MiniGameScene {
 
   /** 전구를 지금 차례대로 그리고 차례를 넘긴다. */
   private blinkBulbs(): void {
-    const { machine, cell } = this.layout;
-    this.bulbs.clear();
-    drawBulbs(this.bulbs, machine.x, machine.y, cell, MACHINE_FRAME, this.bulbPhase, this.bulbChase);
+    this.bulbs.forEach((bulb, index) => bulb.setTexture(bulbTexture(this, bulbLit(index, this.bulbPhase, this.bulbChase))));
     // 번갈아 켤 때(둘)와 돌아가며 켤 때(셋)에 모두 맞게 여섯 차례로 돈다.
     this.bulbPhase = (this.bulbPhase + 1) % 6;
   }
