@@ -471,8 +471,13 @@ export function icicleGeometry(): BufferGeometry {
   ]);
 }
 
-/** 길 옆을 흘러가는 하늘섬. variant 0은 집이 있는 섬, 1은 나무섬. snow면 눈에 덮여 있다. */
-export function islandGeometry(variant: number, snow = false): BufferGeometry {
+/**
+ * 길 옆을 흘러가는 하늘섬. variant 0은 집이 있는 섬, 1은 나무섬. region은 지역(0부터)이고,
+ * 서리 하늘(1)의 섬은 눈에 덮여 있고, 노을 화산(2)의 섬은 작은 화산과 용암 줄기가 흐르는 붉은 바위섬이다.
+ */
+export function islandGeometry(variant: number, region = 0): BufferGeometry {
+  if (region === 2) return emberIslandGeometry(variant);
+  const snow = region === 1;
   const parts = [
     part(new CylinderGeometry(1.7, 0.95, 0.9, 9), '#c79a78', { at: [0, -0.5, 0] }),
     part(cone(8), '#a97d61', { at: [0, -1.7, 0], turn: [Math.PI, 0, 0], scale: [0.95, 1.6, 0.95] }),
@@ -500,6 +505,124 @@ export function islandGeometry(variant: number, snow = false): BufferGeometry {
     tree(-0.6, 0.2, 1.15, snow ? '#7fb9b4' : '#5fbf86');
     tree(0.5, -0.4, 1.4, snow ? '#94c9c6' : '#79cf8e');
     tree(0.75, 0.6, 0.8, snow ? '#a9d6d4' : '#ffb0c4');
+  }
+  return merge(parts);
+}
+
+/** 노을 화산의 섬: 붉은 바위 땅에 김이 나는 작은 화산(0)이나 야자수와 선인장(1) */
+function emberIslandGeometry(variant: number): BufferGeometry {
+  const parts = [
+    part(new CylinderGeometry(1.7, 0.95, 0.9, 9), '#8a5a4f', { at: [0, -0.5, 0] }),
+    part(cone(8), '#6e4340', { at: [0, -1.7, 0], turn: [Math.PI, 0, 0], scale: [0.95, 1.6, 0.95] }),
+    part(ball(12), '#e0a46f', { at: [0, 0, 0], scale: [1.85, 0.34, 1.85] }),
+    part(ball(8), '#f3c48d', { at: [0.7, 0.16, 0.6], scale: [0.6, 0.2, 0.5] }),
+    // 섬 옆으로 흘러내리는 용암 줄기
+    part(new BoxGeometry(0.16, 0.9, 0.1), '#ff8a3d', { at: [0.9, -0.55, 1.35], turn: [0.35, 0, 0.1] }),
+  ];
+  if (variant === 0) {
+    parts.push(
+      part(cone(9), '#9c6656', { at: [-0.25, 0.75, -0.1], scale: [1.05, 1.3, 1.05] }),
+      part(new CylinderGeometry(0.34, 0.42, 0.18, 9), '#ff7a2e', { at: [-0.25, 1.38, -0.1] }),
+      part(ball(7), '#ffd45c', { at: [-0.25, 1.5, -0.1], scale: [0.26, 0.12, 0.26] }),
+      part(new BoxGeometry(0.12, 0.9, 0.08), '#ff9a4a', { at: [0.05, 0.85, 0.45], turn: [0.55, 0, -0.35] }),
+    );
+  } else {
+    const palm = (x: number, z: number, s: number): void => {
+      parts.push(part(new CylinderGeometry(0.07, 0.11, 1.3, 5), '#a9774f', { at: [x, 0.65 * s, z], turn: [0, 0, 0.12], scale: s }));
+      for (let i = 0; i < 5; i += 1) {
+        const a = (i / 5) * Math.PI * 2;
+        parts.push(part(ball(6), '#5fbf86', { at: [x + Math.cos(a) * 0.32 * s + 0.08, 1.32 * s, z + Math.sin(a) * 0.32 * s], turn: [Math.sin(a) * 0.5, a, Math.cos(a) * 0.5], scale: [0.42 * s, 0.07 * s, 0.16 * s] }));
+      }
+    };
+    palm(-0.5, 0.1, 1.1);
+    palm(0.55, -0.45, 0.9);
+    parts.push(
+      part(new CylinderGeometry(0.13, 0.15, 0.6, 7), '#7cc47a', { at: [0.8, 0.45, 0.6] }),
+      part(new CylinderGeometry(0.07, 0.08, 0.3, 6), '#7cc47a', { at: [0.98, 0.55, 0.6], turn: [0, 0, -0.9] }),
+    );
+  }
+  return merge(parts);
+}
+
+/** 도깨비불: 주황 불꽃 안에 노란 속불, 심술 난 눈. 빛나는 재질로 그려서 노을 하늘에서도 잘 보인다. */
+export function wispGeometry(): BufferGeometry {
+  return merge([
+    part(ball(10), '#ff7a3c', { at: [0, -0.05, 0], scale: [0.5, 0.48, 0.46] }),
+    part(cone(8), '#ff7a3c', { at: [0, 0.5, -0.02], scale: [0.36, 0.75, 0.34] }),
+    part(cone(6), '#ff9a4a', { at: [0.26, 0.32, -0.05], turn: [0, 0, -0.5], scale: [0.16, 0.42, 0.16] }),
+    part(cone(6), '#ff9a4a', { at: [-0.26, 0.3, -0.05], turn: [0, 0, 0.5], scale: [0.16, 0.42, 0.16] }),
+    part(ball(8), '#ffd45c', { at: [0, -0.02, 0.12], scale: [0.32, 0.3, 0.32] }),
+    ...grumpy(0.42, 0.05, 0.09, 0.15),
+  ]);
+}
+
+/** 솟는 용암 분수: 바닥에서 위로 가늘어지는 주황 기둥과 노란 속, 꼭대기의 방울 */
+export function lavaGeometry(): BufferGeometry {
+  return merge([
+    part(new CylinderGeometry(0.35, 0.8, 3.2, 9), '#ff6a2b', { at: [0, 1.6, 0] }),
+    part(new CylinderGeometry(0.18, 0.45, 3.4, 8), '#ffd45c', { at: [0, 1.75, 0.15] }),
+    part(ball(8), '#ff8a3d', { at: [0.15, 3.5, 0], scale: [0.6, 0.45, 0.6] }),
+    part(ball(6), '#ffb35c', { at: [-0.45, 3.1, 0.2], scale: 0.3 }),
+    part(ball(6), '#ffb35c', { at: [0.55, 2.7, -0.1], scale: 0.24 }),
+  ]);
+}
+
+/** 노을 화산의 대장: 속에서 불씨가 비치는 잿빛 구름. 머리에 작은 화산을 이고 있다. */
+export function ashBossGeometry(): BufferGeometry {
+  const parts = ([
+    [0, 0, 0, 1.45],
+    [1.35, -0.25, 0, 1],
+    [-1.35, -0.2, 0, 1.05],
+    [2.1, -0.55, 0.1, 0.62],
+    [-2.1, -0.5, 0.1, 0.66],
+    [0.75, 0.85, -0.2, 1],
+    [-0.75, 0.8, -0.2, 0.95],
+    [0, 1.15, -0.3, 0.85],
+  ] as const).map(([x, y, z, r], i) => part(ball(12), i > 4 ? '#8d7f8f' : '#6e6274', { at: [x, y, z], scale: [r, r * 0.88, r * 0.9] }));
+  parts.push(
+    ...grumpy(1.24, 0.22, 0.32, 0.56),
+    part(ball(8), '#33294f', { at: [0, -0.5, 1.22], scale: [0.34, 0.2, 0.12] }),
+    part(ball(7), '#ff9f7a', { at: [1.05, -0.2, 0.95], scale: [0.2, 0.13, 0.1] }),
+    part(ball(7), '#ff9f7a', { at: [-1.05, -0.2, 0.95], scale: [0.2, 0.13, 0.1] }),
+    part(cone(8), '#7d5a50', { at: [0, 2.05, -0.2], scale: [0.7, 0.75, 0.7] }),
+    part(new CylinderGeometry(0.28, 0.3, 0.12, 8), '#ff7a2e', { at: [0, 2.42, -0.2] }),
+    ...[-1.6, -0.6, 0.5, 1.5].map((x, i) => part(ball(6), i % 2 === 0 ? '#ff8a3d' : '#ffc14d', { at: [x, -1.15 - (i % 2) * 0.2, 0.7], scale: 0.2 })),
+  );
+  return merge(parts);
+}
+
+/** 용암 거북: 등딱지가 화산인 큰 하늘 거북. 카메라 쪽(+z)을 본다. */
+export function turtleGeometry(): BufferGeometry {
+  const skin = '#7fae7a';
+  const shell = '#8a5a4f';
+  const parts = [
+    // 등딱지와 그 위의 화산
+    part(ball(16), shell, { at: [0, 0.3, -0.4], scale: [2.3, 1.3, 2] }),
+    part(ball(14), '#c98a5a', { at: [0, -0.35, -0.2], scale: [2.15, 0.55, 1.9] }),
+    ...[
+      [0, 0.9, 0.9],
+      [1.1, 0.5, 0.6],
+      [-1.1, 0.5, 0.6],
+      [0.6, 1.2, -0.5],
+      [-0.6, 1.2, -0.5],
+    ].map(([x, y, z]) => part(new CylinderGeometry(0.45, 0.5, 0.12, 6), '#6e4340', { at: [x, y, z], turn: [0.9 - y * 0.3, 0, x * -0.35] })),
+    part(cone(10), '#9c6656', { at: [0, 1.95, -0.5], scale: [1, 1.2, 1] }),
+    part(new CylinderGeometry(0.45, 0.5, 0.2, 10), '#ff6a2b', { at: [0, 2.5, -0.5] }),
+    part(ball(8), '#ffd45c', { at: [0, 2.62, -0.5], scale: [0.4, 0.15, 0.4] }),
+    part(new BoxGeometry(0.16, 1.1, 0.1), '#ff8a3d', { at: [0.35, 1.9, 0.02], turn: [0.6, 0, -0.35] }),
+    // 머리
+    part(ball(12), skin, { at: [0, -0.05, 1.75], scale: [0.95, 0.8, 0.85] }),
+    part(ball(8), '#b9d9a8', { at: [0, -0.32, 2.25], scale: [0.55, 0.3, 0.3] }),
+    part(new TorusGeometry(0.34, 0.05, 5, 12, Math.PI), '#33294f', { at: [0, -0.42, 2.5], turn: [0, 0, Math.PI], scale: [1, 0.5, 1] }),
+    part(ball(7), '#ff9fae', { at: [0.62, -0.18, 2.18], scale: [0.16, 0.1, 0.08] }),
+    part(ball(7), '#ff9fae', { at: [-0.62, -0.18, 2.18], scale: [0.16, 0.1, 0.08] }),
+    ...grumpy(2.42, 0.2, 0.17, 0.36),
+  ];
+  for (const side of [1, -1]) {
+    parts.push(
+      part(ball(9), skin, { at: [side * 2.1, -0.5, 0.9], turn: [0.3, 0, side * -0.5], scale: [0.85, 0.28, 0.5] }),
+      part(ball(9), skin, { at: [side * 1.8, -0.6, -1.6], turn: [-0.3, 0, side * -0.4], scale: [0.6, 0.24, 0.42] }),
+    );
   }
   return merge(parts);
 }

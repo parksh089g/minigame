@@ -68,6 +68,41 @@ export const FROST_SONG: Song = {
   drumVolume: 0.22,
 };
 
+/** 노을 화산: 통통 튀는 가락. 화음은 Am, F, G, E로 돌고, 둘째 바퀴에 높이 오른다. 하늘길보다 조금 빠르다. */
+export const EMBER_SONG: Song = {
+  bpm: 120,
+  bars: 8,
+  voices: [
+    {
+      wave: 'triangle',
+      volume: 0.24,
+      gate: 0.55,
+      bars: ['a2 . e3 . a3 . e3 . a2 . e3 . a3 . e3 .', 'f2 . c3 . f3 . c3 . f2 . c3 . f3 . c3 .', 'g2 . d3 . g3 . d3 . g2 . d3 . g3 . d3 .', 'e2 . b2 . e3 . g#3 . e2 . b2 . e3 . g#3 .'],
+    },
+    {
+      wave: 'square',
+      volume: 0.07,
+      gate: 0.6,
+      bars: [
+        'e5*2 a5*2 c6*2 b5*2 a5*4 e5*4',
+        'f5*2 a5*2 c6*4 a5*2 f5*6',
+        'g5*2 b5*2 d6*2 c6*2 b5*4 g5*4',
+        'g#5*4 b5*2 e5*2 g#5*8',
+        'a5*2 c6*2 e6*4 d6*2 c6*6',
+        'c6*2 a5*2 f5*4 a5*2 c6*6',
+        'b5*2 d6*2 g6*4 f6*2 d6*6',
+        'e6*2 d6*2 b5*2 g#5*2 a5*8',
+      ],
+    },
+    { wave: 'sine', volume: 0.11, soft: true, bars: ['c5*16', 'a4*16', 'b4*16', 'g#4*16'] },
+  ],
+  drums: ['k . h k s . h . k . h k s . h h'],
+  drumVolume: 0.32,
+};
+
+/** 지역마다의 하늘길 음악 */
+export const REGION_SONGS: readonly Song[] = [SKY_SONG, FROST_SONG, EMBER_SONG];
+
 /** 대장: 낮은 음을 잇달아 두드리고, 짧은 가락이 두 마디마다 묻고 답한다. */
 export const BOSS_SONG: Song = {
   bpm: 138,

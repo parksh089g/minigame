@@ -171,6 +171,28 @@ describe('아기 용 비행대의 할 일', () => {
     expect(dragonTodo({ ...meta, candy: 40 })).toEqual({ text: '강화 가능', start: { village: true } });
     expect(dragonTodo({ ...meta, candy: 9999, nests: { rock: 5, fire: 5, bolt: 5, hatch: 5, candy: 5 } })).toBeNull();
   });
+
+  it('오늘의 비행을 해 본 사람에게만, 오늘 아직 날지 않았으면 알리고 누르면 오늘의 비행 쪽을 연다', () => {
+    const open = { ...createDragonMeta(), stars: [1, 1, 1, 1, ...Array<number>(12).fill(0)] };
+    const today = 20_820;
+    expect(dragonTodo(open, today)).toBeNull();
+    const yesterday = { ...open, daily: { day: today - 1, best: 300, plays: 2 } };
+    expect(dragonTodo(yesterday, today)).toEqual({ text: '오늘의 비행 아직', start: { daily: true } });
+    expect(dragonTodo({ ...open, daily: { day: today, best: 300, plays: 1 } }, today)).toBeNull();
+  });
+
+  it('별사탕으로 들어줄 수 있는 주민의 부탁이 있으면 알리고, 누르면 부탁 화면을 연다', () => {
+    const today = 20_820;
+    const homed = {
+      ...createDragonMeta(),
+      stars: [1, 1, ...Array<number>(22).fill(0)],
+      homes: [1, 1, ...Array<number>(22).fill(0)],
+      nests: { rock: 5, fire: 5, bolt: 5, hatch: 5, candy: 5 },
+      candy: 29,
+    };
+    expect(dragonTodo(homed, today)).toBeNull();
+    expect(dragonTodo({ ...homed, candy: 60 }, today)).toEqual({ text: '주민의 부탁', start: { requests: true } });
+  });
 });
 
 describe('안개섬 등대마을의 할 일', () => {
